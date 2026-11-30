@@ -13,6 +13,7 @@ import {
   VAULT_MUTATED_EVENT,
   type VaultMutatedDetail,
 } from "../vaultRefresh";
+import { MCP_APP_DISMISS_FULLSCREEN_EVENT } from "../mcpAppDisplay";
 
 interface Props {
   app: McpAppPayload;
@@ -238,6 +239,13 @@ export function McpAppFrame({ app }: Props) {
       if (timer !== null) window.clearTimeout(timer);
     };
   }, [app.mcpServer, app.tool, post]);
+
+  // Sidebar / task navigation asks every open MCP App to leave fullscreen.
+  useEffect(() => {
+    const onDismiss = () => changeMode("inline");
+    window.addEventListener(MCP_APP_DISMISS_FULLSCREEN_EVENT, onDismiss);
+    return () => window.removeEventListener(MCP_APP_DISMISS_FULLSCREEN_EVENT, onDismiss);
+  }, [changeMode]);
 
   // Fullscreen: follow the chat column, close with Esc. Key events inside the (opaque-origin)
   // iframe never reach this page, so focus the host-side close button on entry; once the user

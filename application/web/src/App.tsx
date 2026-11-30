@@ -35,6 +35,7 @@ import {
   getSidebarWidth,
   setSidebarWidth as persistSidebarWidth,
 } from "./sidebarSettings";
+import { dismissMcpAppFullscreen } from "./mcpAppDisplay";
 
 type DrawerKind = "skill" | "mcp" | "model" | "appearance" | "wiki" | "knowledge" | "documents" | null;
 
@@ -454,6 +455,7 @@ export default function App() {
 
   async function handleNewTask() {
     if (!hasAuthenticatedConfig(config)) return;
+    dismissMcpAppFullscreen();
     try {
       // Use per-user Settings defaults (shared across tasks), not activeTask.
       const task = await appDataService.createTask(
@@ -482,6 +484,8 @@ export default function App() {
   }
 
   async function handleSelectTask(id: string) {
+    // Leave vault / MCP App fullscreen so the task chat is visible again.
+    dismissMcpAppFullscreen();
     setView("chat");
     setActiveTaskId(id);
     setSidebarOpen(false);
@@ -934,6 +938,7 @@ export default function App() {
         onOpenDashboard={
           config?.is_admin
             ? () => {
+                dismissMcpAppFullscreen();
                 setView("dashboard");
                 setSidebarOpen(false);
               }
