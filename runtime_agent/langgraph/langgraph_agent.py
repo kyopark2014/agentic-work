@@ -1954,6 +1954,26 @@ def trim_messages_by_human_turns(messages: list, max_turns: int) -> list:
     return messages[human_indices[-max_turns]:]
 
 
+def _is_retryable_llm_502(exc: BaseException) -> bool:
+    """True for transient gateway/provider 502s (Anthropic SDK / HTTP wrappers)."""
+    status = getattr(exc, "status_code", None)
+    if status == 502:
+        return True
+    response = getattr(exc, "response", None)
+    if response is not None and getattr(response, "status_code", None) == 502:
+        return True
+    text = f"{type(exc).__name__}: {exc}"
+    cause = getattr(exc, "__cause__", None)
+    if cause is not None:
+        text = f"{text} | cause={type(cause).__name__}: {cause}"
+    lower = text.lower()
+    return (
+        "error code: 502" in lower
+        or "backend returned 502" in lower
+        or ("502" in lower and "provider_error" in lower)
+    )
+
+
 async def call_model(state: State, config):
     logger.info(f"###### call_model ######")
 
@@ -1993,6 +2013,10 @@ async def call_model(state: State, config):
             prompt_cache_key=_gpt_prompt_cache_key(config, tools),
             prompt_cache_options=GPT_PROMPT_CACHE_OPTIONS,
         )
+
+    # Initial attempt + 2 retries for transient provider/gateway 502s.
+    llm_stream_max_attempts = 3
+    llm_stream_retry_base_sec = 1.0
 
     try:
         raw = state["messages"]
@@ -2063,14 +2087,37 @@ async def call_model(state: State, config):
 
         # Stream tokens/chunks to the graph via astream (use with stream_mode="messages")
         accumulated: AIMessageChunk | None = None
-        async for chunk in model.astream(model_messages):
-            if run_cancel.is_cancelled(cancel_id):
-                logger.info(f"call_model stream aborted: cancelled ({cancel_id})")
+        for attempt in range(1, llm_stream_max_attempts + 1):
+            try:
+                accumulated = None
+                async for chunk in model.astream(model_messages):
+                    if run_cancel.is_cancelled(cancel_id):
+                        logger.info(
+                            f"call_model stream aborted: cancelled ({cancel_id})"
+                        )
+                        break
+                    if accumulated is None:
+                        accumulated = chunk
+                    else:
+                        accumulated = accumulated + chunk
                 break
-            if accumulated is None:
-                accumulated = chunk
-            else:
-                accumulated = accumulated + chunk
+            except Exception as stream_err:
+                if (
+                    attempt < llm_stream_max_attempts
+                    and _is_retryable_llm_502(stream_err)
+                    and not run_cancel.is_cancelled(cancel_id)
+                ):
+                    delay = llm_stream_retry_base_sec * (2 ** (attempt - 1))
+                    next_attempt = attempt + 1
+                    logger.info(
+                        "retrying LLM stream due to HTTP 502 "
+                        f"(attempt {attempt}/{llm_stream_max_attempts} failed; "
+                        f"next={next_attempt}/{llm_stream_max_attempts}; "
+                        f"sleep={delay:.1f}s; error={stream_err})"
+                    )
+                    await asyncio.sleep(delay)
+                    continue
+                raise
 
         if run_cancel.is_cancelled(cancel_id) and accumulated is None:
             response = AIMessage(content="")
