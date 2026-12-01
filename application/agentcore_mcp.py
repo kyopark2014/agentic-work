@@ -1,6 +1,6 @@
 """IAM (SigV4) access from ECS to an MCP server hosted on AgentCore Runtime (use-vault).
 
-The ECS task role already allows ``InvokeAgentRuntime`` on ``runtime/use_vault_of_ob_note*``
+The ECS task role already allows ``InvokeAgentRuntime`` on ``runtime/use_vault*``
 (see ``ecs-task-agentcore-policy-for-*`` in installer.py) and ``ListAgentRuntimes``, so the
 runtime ARN can be discovered by name when it is not configured.
 """
@@ -17,7 +17,7 @@ import httpx2
 
 logger = logging.getLogger("agentcore_mcp")
 
-VAULT_RUNTIME_NAMES = ("use_vault_of_ob_note", "use_vault_of_ob_docs")
+VAULT_RUNTIME_NAMES = ("use_vault",)
 _lock = threading.Lock()
 _resolved: dict[str, tuple[str, str]] = {}  # key -> (url, region)
 

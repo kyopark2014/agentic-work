@@ -1529,8 +1529,18 @@ def _ecs_agent_runtime_resource_arns() -> List[str]:
                 seen.add(search_endpoint)
                 arns.append(search_endpoint)
 
-    # Always allow ob-note (and legacy ob-docs) use-vault / search-note MCP by name.
+    # Always allow ob-note (and legacy names) use-vault / search-note MCP by name.
     for pattern_arn in (
+        f"arn:aws:bedrock-agentcore:{region}:{account_id}:runtime/use_vault",
+        f"arn:aws:bedrock-agentcore:{region}:{account_id}:runtime/use_vault-*",
+        (
+            f"arn:aws:bedrock-agentcore:{region}:{account_id}:"
+            f"runtime/use_vault/runtime-endpoint/*"
+        ),
+        (
+            f"arn:aws:bedrock-agentcore:{region}:{account_id}:"
+            f"runtime/use_vault-*/runtime-endpoint/*"
+        ),
         f"arn:aws:bedrock-agentcore:{region}:{account_id}:runtime/use_vault_of_ob_note",
         f"arn:aws:bedrock-agentcore:{region}:{account_id}:runtime/use_vault_of_ob_note-*",
         (
@@ -1550,6 +1560,16 @@ def _ecs_agent_runtime_resource_arns() -> List[str]:
         (
             f"arn:aws:bedrock-agentcore:{region}:{account_id}:"
             f"runtime/use_vault_of_ob_docs-*/runtime-endpoint/*"
+        ),
+        f"arn:aws:bedrock-agentcore:{region}:{account_id}:runtime/search_note",
+        f"arn:aws:bedrock-agentcore:{region}:{account_id}:runtime/search_note-*",
+        (
+            f"arn:aws:bedrock-agentcore:{region}:{account_id}:"
+            f"runtime/search_note/runtime-endpoint/*"
+        ),
+        (
+            f"arn:aws:bedrock-agentcore:{region}:{account_id}:"
+            f"runtime/search_note-*/runtime-endpoint/*"
         ),
         f"arn:aws:bedrock-agentcore:{region}:{account_id}:runtime/search_note_of_ob_note",
         f"arn:aws:bedrock-agentcore:{region}:{account_id}:runtime/search_note_of_ob_note-*",

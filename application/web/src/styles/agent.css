@@ -1065,13 +1065,31 @@ body.is-resizing-sidebar iframe {
 .tool-card-stack {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  /* margin-top instead of gap so a collapsed .mcp-app-slot.is-empty adds no space. */
+  gap: 0;
   width: 100%;
   min-width: 0;
 }
 
+.tool-card-stack > * + * {
+  margin-top: 8px;
+}
+
+.tool-card-stack > .mcp-app-slot.is-empty,
+.tool-card-stack > .mcp-app-slot.is-empty + * {
+  margin-top: 0;
+}
+
 .mcp-app-slot {
   width: 100%;
+}
+
+/* Empty inline apps (vault list/search []) collapse to zero; keep iframe alive for refresh. */
+.mcp-app-slot.is-empty {
+  height: 0;
+  margin: 0;
+  overflow: hidden;
+  pointer-events: none;
 }
 
 /* Borderless by default (the host chat surface shows through); `has-border` follows the
@@ -1208,17 +1226,6 @@ body.is-resizing-sidebar iframe {
 
 .tool-card {
   margin-top: 0;
-}
-
-.tool-card-stack {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  width: 100%;
-  min-width: 0;
-}
-
-.tool-card {
   border: 1px solid var(--border);
   border-radius: 8px;
   background: var(--bg-secondary);

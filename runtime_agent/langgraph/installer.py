@@ -92,14 +92,12 @@ def _discover_ob_note_mcp_runtime(
 
 def _discover_use_vault_runtime(region: str) -> tuple[str, str] | tuple[None, None]:
     """Return ``(arn, streamable-http url)`` for ob-note use-vault MCP, if present."""
-    return _discover_ob_note_mcp_runtime(
-        region, ("use_vault_of_ob_note", "use_vault_of_ob_docs")
-    )
+    return _discover_ob_note_mcp_runtime(region, ("use_vault",))
 
 
 def _discover_search_note_runtime(region: str) -> tuple[str, str] | tuple[None, None]:
     """Return ``(arn, streamable-http url)`` for ob-note search-note MCP, if present."""
-    return _discover_ob_note_mcp_runtime(region, ("search_note_of_ob_note",))
+    return _discover_ob_note_mcp_runtime(region, ("search_note",))
 
 
 def _persist_app_mcp_keys(keys: dict[str, str]) -> None:
@@ -472,9 +470,9 @@ def _project_agent_runtime_resource_arns(config) -> list:
 
     arns = _runtime_arns(runtime_name)
 
-    # Remote use-vault MCP (ob-note AgentCore Runtime; legacy ob-docs also allowed)
+    # Remote use-vault MCP (ob-note AgentCore Runtime; use_vault* covers legacy names)
     vault_arn = (config.get("use_vault_mcp_runtime_arn") or "").strip()
-    for vault_name in ("use_vault_of_ob_note", "use_vault_of_ob_docs"):
+    for vault_name in ("use_vault",):
         arns.extend(_runtime_arns(vault_name))
     if vault_arn and vault_arn not in arns:
         arns.append(vault_arn)
@@ -484,7 +482,7 @@ def _project_agent_runtime_resource_arns(config) -> list:
 
     # Remote search-note MCP (Notes graph query)
     search_arn = (config.get("search_note_mcp_runtime_arn") or "").strip()
-    for search_name in ("search_note_of_ob_note",):
+    for search_name in ("search_note",):
         arns.extend(_runtime_arns(search_name))
     if search_arn and search_arn not in arns:
         arns.append(search_arn)

@@ -56,8 +56,8 @@ def get_agentcore_gateway_mcp_url(gateway_name: str, gateway_region: str) -> str
     return None
 
 
-_VAULT_RUNTIME_NAMES = ("use_vault_of_ob_note", "use_vault_of_ob_docs")
-_SEARCH_NOTE_RUNTIME_NAMES = ("search_note_of_ob_note",)
+_VAULT_RUNTIME_NAMES = ("use_vault",)
+_SEARCH_NOTE_RUNTIME_NAMES = ("search_note",)
 
 
 def _find_agent_runtime_arn(vault_region: str, names: tuple[str, ...]) -> str | None:

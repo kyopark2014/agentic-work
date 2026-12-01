@@ -32,6 +32,13 @@ type DisplayMode = "inline" | "fullscreen";
 
 const PROTOCOL_VERSION = "2026-01-26";
 const INLINE_MAX_HEIGHT = 720;
+/** Placeholder while the app boots / before the first size-changed. */
+const INLINE_FALLBACK_HEIGHT = 160;
+/**
+ * After size-changed, treat near-zero heights as intentionally blank (e.g. vault
+ * empty list/search). Host must collapse — falling back to 160px leaves a gap.
+ */
+const EMPTY_INLINE_HEIGHT = 16;
 const HOST_MODES: DisplayMode[] = ["inline", "fullscreen"];
 
 /**
@@ -106,6 +113,8 @@ export function McpAppFrame({ app }: Props) {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [mode, setMode] = useState<DisplayMode>("inline");
   const [height, setHeight] = useState(0);
+  /** True once the app has reported at least one ui/notifications/size-changed. */
+  const [hasSize, setHasSize] = useState(false);
   const [booted, setBooted] = useState(false);
   const [status, setStatus] = useState("");
   const [fsRect, setFsRect] = useState(fullscreenInsets);
@@ -300,6 +309,7 @@ export function McpAppFrame({ app }: Props) {
     initializedRef.current = false;
     setBooted(false);
     setHeight(0);
+    setHasSize(false);
 
     function reply(id: string | number | undefined, result: unknown) {
       if (id === undefined) return;
@@ -386,8 +396,17 @@ export function McpAppFrame({ app }: Props) {
         case "ui/notifications/size-changed": {
           setBooted(true);
           const next = Number(data.params?.height);
-          if (modeRef.current === "inline" && Number.isFinite(next) && next > 0) {
-            setHeight(Math.min(Math.ceil(next) + 2, INLINE_MAX_HEIGHT * 1.25));
+          // Accept 0: empty inline apps (vault list []) must collapse, not keep the
+          // 160px fallback. Previously `next > 0` ignored blank reports.
+          if (modeRef.current === "inline" && Number.isFinite(next) && next >= 0) {
+            setHasSize(true);
+            const rounded = Math.max(0, Math.ceil(next));
+            setHeight(
+              Math.min(
+                rounded > 0 ? rounded + 2 : 0,
+                INLINE_MAX_HEIGHT * 1.25,
+              ),
+            );
           }
           return;
         }
@@ -440,13 +459,28 @@ export function McpAppFrame({ app }: Props) {
   }, [srcDoc, hostContext, changeMode, post]);
 
   const isFullscreen = mode === "fullscreen";
+  // Blank vault list/search still reported a host iframe (160px fallback + ⤢).
+  // Collapse visually but keep the iframe mounted so vault-refresh can revive it.
+  const isEmptyInline =
+    !isFullscreen && hasSize && height <= EMPTY_INLINE_HEIGHT;
+
   const frameStyle = isFullscreen
     ? { top: fsRect.top, left: fsRect.left, right: fsRect.right, bottom: fsRect.bottom }
     : undefined;
-  const iframeHeight = isFullscreen ? "100%" : height > 0 ? height : 160;
+  const iframeHeight = isFullscreen
+    ? "100%"
+    : isEmptyInline
+      ? 0
+      : height > 0
+        ? height
+        : INLINE_FALLBACK_HEIGHT;
 
   return (
-    <div className={`mcp-app-slot${isFullscreen ? " is-fullscreen" : ""}`}>
+    <div
+      className={`mcp-app-slot${isFullscreen ? " is-fullscreen" : ""}${isEmptyInline ? " is-empty" : ""}`}
+      aria-hidden={isEmptyInline || undefined}
+      style={isEmptyInline ? { height: 0, margin: 0, overflow: "hidden" } : undefined}
+    >
       <div
         ref={frameRef}
         className={`mcp-app-frame${prefersBorder ? " has-border" : ""}${isFullscreen ? " is-fullscreen" : ""}`}
@@ -461,7 +495,7 @@ export function McpAppFrame({ app }: Props) {
               닫기
             </button>
           </div>
-        ) : canExpand && booted && !loadError ? (
+        ) : canExpand && booted && !loadError && !isEmptyInline ? (
           <div className="mcp-app-bar">
             <button
               type="button"
