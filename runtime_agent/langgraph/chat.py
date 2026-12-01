@@ -2406,7 +2406,9 @@ def append_tool_guidance_to_prompt(system_prompt: str, mcp_servers: list) -> str
                 "ob-note vault 작업은 use-vault MCP 도구(vault_read, vault_search, "
                 "vault_write, vault_append, vault_str_replace, vault_upload 등)를 사용하세요. "
                 "상세 워크플로(폴더 규약·합니다체·deep link·이미지)는 Skills over MCP로 "
-                "제공되는 use-vault skill을 get_skill_instructions로 로드한 뒤 따르세요. "
+                "제공되는 my-vaults skill을 "
+                'get_skill_instructions(plugin_name="base", skill_name="my-vaults")로 '
+                "로드한 뒤 따르세요. "
                 f'모든 도구 호출에 actor_id="{uid}" 를 반드시 전달하세요 '
                 "(계정 로그인 email). 닉네임·표시 이름을 쓰지 마세요. "
                 "최근/목록/문서 리스트 요청에는 vault_list(또는 vault_search)를 우선 사용하세요. "

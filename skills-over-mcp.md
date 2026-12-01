@@ -6,7 +6,7 @@ use-vault MCP에 Agent Skills를 실어 보내고, agentic-work Runtime이 이�
 
 관련 코드:
 
-- 서버: [ob-note/MCP/use-vault/](https://github.com/kyopark2014/ob-note/tree/main/MCP/use-vault) (`vault_skills.py`, `skills/use-vault/SKILL.md`)
+- 서버: [ob-note/MCP/use-vault/](https://github.com/kyopark2014/ob-note/tree/main/MCP/use-vault) (`vault_skills.py`, `skills/my-vaults/SKILL.md`)
 - 클라이언트: [runtime_agent/langgraph/mcp_skills.py](https://github.com/kyopark2014/agentic-work/blob/main/runtime_agent/langgraph/mcp_skills.py), `skill.py`, `chat.py`
 - 이전 로컬 스킬 `runtime_agent/langgraph/skills/my-vaults/` 는 **삭제됨** (2절은 이력)
 
@@ -19,6 +19,7 @@ use-vault MCP에 Agent Skills를 실어 보내고, agentic-work Runtime이 이�
 3. [통합 설계](#3-통합-설계-skills-over-mcp) — use-vault + agentic-work 구현
 4. [SEP-2640 대비 갭 검토](#4-sep-2640-대비-갭-검토)
 5. [검증 체크리스트](#5-검증-체크리스트)
+6. [이슈사항: `capabilities.extensions` 유실](#6-이슈사항-capabilitiesextensions-유실) — handshake vs `server/discover` · 호스트 discover-first
 
 ---
 
@@ -68,7 +69,7 @@ Skills 확장은 파일 제공을 두 갈래로 나눕니다.
 
 **use-vault에서 `false`인 이유**
 
-- 게시 대상이 `skills/use-vault/SKILL.md` **한 패키지**(현재는 SKILL.md 단일 파일)뿐
+- 게시 대상이 `skills/my-vaults/SKILL.md` **한 패키지**(현재는 SKILL.md 단일 파일)뿐
 - 서버 기동 시 디렉터리를 읽어 메모리 카탈로그·SHA-256 digest/size를 고정 (`vault_skills.load_skill_catalog`)
 - list entry가 complete라 호스트가 추가 파일 탐색을 할 일이 없음
 - 내용이 바뀌면 **이미지 재배포·프로세스 재시작**으로 매니페스트가 갱신됨 → `resources/directory/read` 불필요
@@ -96,16 +97,15 @@ Skills 확장은 파일 제공을 두 갈래로 나눕니다.
 
 다음에서는 [use-vault MCP server](https://github.com/kyopark2014/ob-note/tree/main/MCP/use-vault)에서 정의하고 있는 capability의 예입니다.
 
-`capabilities` 딕셔너리를 직접 쓰지 않습니다. `MCPServer(extensions=[apps, skills])`에 Extension을 넘기면 SDK가 `initialize` 응답에 자동으로 넣습니다.
+`capabilities` 딕셔너리를 직접 쓰지 않습니다. `MCPServer(extensions=[apps, skills])`에 Extension을 넘기면 SDK가 `get_capabilities()`에 넣고, **현대 프로토콜에서는 `server/discover` 응답**으로 advertise합니다. (handshake `initialize` surface에는 `extensions` 필드가 없음 — [§6](#6-이슈사항-capabilitiesextensions-유실).)
 
 | Extension | `identifier` | `settings()` | advertise 위치 |
 | --- | --- | --- | --- |
-| `Skills` (`vault_skills.py`) | `io.modelcontextprotocol/skills` | `{"directoryRead": False}` | `capabilities.extensions[…]` |
+| `Skills` (`vault_skills.py`) | `io.modelcontextprotocol/skills` | `{"directoryRead": False}` | `DiscoverResult.capabilities.extensions[…]` |
 | `Apps` (`vault_apps.py`) | `io.modelcontextprotocol/ui` | `{}` | 동일 |
 
 SDK `_apply_extension`이 각 Extension의 tools / resources / methods를 등록하고  
-`ServerCapabilities.extensions[identifier] = settings()` 로 advertise합니다.  
-`initialize` 시 `get_capabilities()`가 핸들러 유무 + extension map을 합칩니다.
+`ServerCapabilities.extensions[identifier] = settings()` 로 advertise합니다.
 
 use-vault가 실제로 advertise하는 형태(요약):
 
@@ -146,8 +146,8 @@ use-vault가 실제로 advertise하는 형태(요약):
 
 - Skill = `SKILL.md` + (선택) 부속 파일 디렉터리
 - YAML frontmatter 필수: `name`, `description`
-- **상위 폴더명의 마지막 세그먼트 =** `name` (예: `skills/use-vault/` → `name: use-vault`)
-- 상대경로 참조는 스킬 루트 기준 (예: `references/a.md` → `skill://use-vault/references/a.md`)
+- **상위 폴더명의 마지막 세그먼트 =** `name` (예: `skills/my-vaults/` → `name: my-vaults`)
+- 상대경로 참조는 스킬 루트 기준 (예: `references/a.md` → `skill://my-vaults/references/a.md`)
 - 발견·조회는 기존 **Resources** 프리미티브를 그대로 사용
 
 #### Identity
@@ -173,7 +173,8 @@ sequenceDiagram
     participant MCP as MCP
 
     UI->>Host: MCP 선택 후 세션 시작
-    Host->>MCP: initialize (extensions: skills)
+    Host->>MCP: server/discover (2026-07-28)
+    MCP-->>Host: capabilities.extensions (skills, ui)
     Host->>MCP: skills/list
     MCP-->>Host: uri, frontmatter, resources(digest/size)
     Note over Host: 메타만 등록 (본문 pre-fetch 금지)
@@ -195,7 +196,7 @@ sequenceDiagram
 
 | 단계 | 누가 | 무엇을 |
 | --- | --- | --- |
-| 1. 연결 | Host ↔ MCP | `initialize`로 skills extension 확인 |
+| 1. 연결 | Host ↔ MCP | `server/discover`로 skills extension 확인 |
 | 2. 발견 | Host → MCP | `skills/list` — 카탈로그·매니페스트만 |
 | 3. 노출 | Host → 모델 | system prompt에 **description**만 (`<available_skills>`) |
 | 4. 필요 시 로드 | 모델 → Host | `get_skill_instructions` |
@@ -402,7 +403,7 @@ def _discover(self, skills_dir: str):
 | harness skill | `ob-note/skills/use-vault` (삭제됨) | Open Agent용 짧은 SKILL |
 | Runtime skill | `agentic-work/.../my-vaults` (삭제됨) | 상세 규칙 + 스크립트 |
 
-지침이 삼중으로 갈라져 갱신이 어려웠습니다. 현재는 `MCP/use-vault/skills/use-vault/SKILL.md` 단일 소스이며, harness S3 업로드도 이 경로를 사용합니다.
+지침이 삼중으로 갈라져 갱신이 어려웠습니다. 현재는 `MCP/use-vault/skills/my-vaults/SKILL.md` 단일 소스이며, harness S3 업로드도 이 경로를 사용합니다.
 
 ---
 
@@ -421,11 +422,11 @@ agentic-work Runtime
         ▼
 use-vault MCP (ob-note AgentCore)
   ├─ Apps extension (ui://vault/viewer.html)
-  ├─ Skills extension (skill://use-vault/SKILL.md)
+  ├─ Skills extension (skill://my-vaults/SKILL.md)
   └─ vault_* → vault HTTP API
 ```
 
-- vault 워크플로 **단일 소스**: `ob-note/MCP/use-vault/skills/use-vault/SKILL.md`
+- vault 워크플로 **단일 소스**: `ob-note/MCP/use-vault/skills/my-vaults/SKILL.md`
 - use-vault MCP만 선택해도 skill이 available_skills에 자동 포함
 - 로컬 `my-vaults` 디렉터리와 `skills.list` 항목은 **제거됨**
 
@@ -437,7 +438,7 @@ use-vault MCP (ob-note AgentCore)
 | 서버 | `skills/list` · `skills/get` | 카탈로그 / URI 단건 | MethodBinding |
 | 서버 | Resource Provider | `skill://…` 바이트 | `TextResource` |
 | 서버 | Digest/Manifest | SHA-256 + size | 디렉터리 바이트 계산 |
-| 서버 | Skill 패키지 | `SKILL.md` (+부속) | `skills/use-vault/` |
+| 서버 | Skill 패키지 | `SKILL.md` (+부속) | `skills/my-vaults/` |
 | 클라이언트 | Discovery | capability 확인 → `skills/list`만 | `mcp_skills.discover_*` |
 | 클라이언트 | Skill Registry | identity = server + URI | `skill.py` |
 | 클라이언트 | Lazy Loader | `get_skill_instructions` → `resources/read` | `skill.py` / `mcp_skills` |
@@ -454,7 +455,7 @@ use-vault MCP (ob-note AgentCore)
 | --- | --- | --- | --- |
 | `skills/list` | `ob-note/MCP/use-vault/vault_skills.py` — `MethodBinding` → `_handle_list` | `runtime_agent/langgraph/mcp_skills.py` — `ListSkillsRequest` · `_list_skills` → `discover_mcp_skills` | discover 시 메타만. 본문 pre-fetch 금지 |
 | `skills/get` | 동 파일 — `MethodBinding` → `_handle_get` (`GetSkillRequestParams.uri`) | **호출 코드 없음** | 서버는 스펙대로 구현. 호스트는 list entry가 complete라 get을 쓰지 않음 |
-| `resources/read` | 동 파일 — `TextResource` / `ResourceBinding` (`skill://use-vault/…`) | `mcp_skills._read_resource_bytes` → `load_verified_skill_md` (+ `verify_skill_md_bytes`) | lazy load. size·SHA-256·frontmatter 검증 후 본문 사용 |
+| `resources/read` | 동 파일 — `TextResource` / `ResourceBinding` (`skill://my-vaults/…`) | `mcp_skills._read_resource_bytes` → `load_verified_skill_md` (+ `verify_skill_md_bytes`) | lazy load. size·SHA-256·frontmatter 검증 후 본문 사용 |
 
 호출 체인 (agentic-work):
 
@@ -486,7 +487,7 @@ mcp = MCPServer(
 
 - `Extension.identifier = "io.modelcontextprotocol/skills"`
 - `skills/list`, `skills/get` MethodBinding (`methods()`)
-- `TextResource`로 `skill://use-vault/...` 제공 (`resources()` → `resources/read`)
+- `TextResource`로 `skill://my-vaults/...` 제공 (`resources()` → `resources/read`)
 - 디렉터리 바이트로 SHA-256 digest / size 매니페스트 계산
 - `settings()` → `{"directoryRead": false}`  
   — 스킬 파일 목록을 디렉터리 실시간 조회로 열지 않음. Skills 확장 기본이 정적 매니페스트이고, use-vault는 기동 시 번들을 메모리에 고정하므로 `resources/directory/read`가 필요 없음
@@ -500,14 +501,14 @@ mcp = MCPServer(
   "cacheScope": "public",
   "skills": [
     {
-      "uri": "skill://use-vault/SKILL.md",
+      "uri": "skill://my-vaults/SKILL.md",
       "frontmatter": {
-        "name": "use-vault",
+        "name": "my-vaults",
         "description": "ob-note(Obsidian형 vault)에 저장된 마크다운 노트를 조회·검색·생성·수정합니다. …"
       },
       "resources": [
         {
-          "uri": "skill://use-vault/SKILL.md",
+          "uri": "skill://my-vaults/SKILL.md",
           "digest": "sha256:…",
           "size": 8705
         }
@@ -525,10 +526,11 @@ mcp = MCPServer(
 
 `mcp_skills.py` (SEP-2640 host MUST):
 
-1. 선택된 서버 connection으로 streamable HTTP(+SigV4) 세션 오픈
-2. `server_capabilities.extensions`에 skills가 있으면 `skills/list`만 호출 (**파일 pre-fetch 금지**)
+1. 선택된 서버 connection으로 streamable HTTP(+SigV4) 세션 오픈 → **`server/discover` 우선** (실패 시 handshake `initialize` 폴백)
+2. `server_supports_skills(caps)`로 `io.modelcontextprotocol/skills` advertise 확인 후 `skills/list` (**파일 pre-fetch 금지**) — 상세는 [§6](#6-이슈사항-capabilitiesextensions-유실)
 3. 메타만 등록: `name` / `description` / `uri` / `frontmatter` / `resources`(digest·size) / `connection`
-4. `get_skill_instructions` 시 `resources/read(uri)` → **size·SHA-256 digest·frontmatter 필드 단위 검증** 후 본문 사용
+4. `get_skill_instructions(plugin_name="base", skill_name="my-vaults")` 시 `resources/read(uri)` → **size·SHA-256 digest·frontmatter 필드 단위 검증** 후 본문 사용  
+   (skill 패키지: `ob-note/MCP/use-vault/skills/my-vaults/`, URI `skill://my-vaults/SKILL.md`)
 5. 검증 실패 시 본문을 쓰지 않음 (`ValueError` → 도구 오류 메시지)
 
 `skill.py`:
@@ -544,8 +546,8 @@ mcp = MCPServer(
 
 ### 3.5 Skill 본문 방침
 
-MCP-served `use-vault` skill은 **실행 경로를 MCP tools**로 적습니다 (`vault_read`, `vault_write`, `vault_str_replace`, `vault_upload` …).  
-스크립트 CLI는 agentic-work Runtime 경로에서 더 이상 1순위가 아닙니다. my-vaults에 있던 한글체·폴더·deep link·이미지 규칙(및 `upload`)은 MCP `vault_upload`로 옮깁니다.
+MCP-served **`my-vaults`** skill(use-vault 서버가 Skills over MCP로 게시)은 **실행 경로를 MCP tools**로 적습니다 (`vault_read`, `vault_write`, `vault_str_replace`, `vault_upload` …).  
+스크립트 CLI는 agentic-work Runtime 경로에서 더 이상 1순위가 아닙니다. 예전 로컬 my-vaults에 있던 한글체·폴더·deep link·이미지 규칙(및 `upload`)은 MCP `vault_upload`로 옮깁니다.
 
 ### 3.6 도구 호출과 응답 (use-vault)
 
@@ -553,7 +555,7 @@ Skill 지침은 vault를 직접 치지 않습니다. 모델이 지침을 읽은 
 
 ```text
 모델
-  → get_skill_instructions("base", "use-vault")   # skill 본문만
+  → get_skill_instructions("base", "my-vaults")   # skill 본문만
   → vault_read / vault_search / vault_upload / …  # 실제 작업
        │
        ▼
@@ -638,7 +640,7 @@ use-vault MCP
 - `skills/list` / `skills/get` + `skill://…` `resources/read`
 - list entry에 `uri` / `frontmatter` / digest·size manifest, `resultType`·`ttlMs`·`cacheScope`
 - `directoryRead: false` (옵션 미구현은 정상)
-- frontmatter `name`/`description`, 폴더명=`use-vault` 일치
+- frontmatter `name`/`description`, 폴더명=`my-vaults` 일치
 - discover는 메타만, 본문은 `get_skill_instructions`에서 lazy load + 검증
 
 ### 4.2 갭과 대응
@@ -647,6 +649,7 @@ use-vault MCP
 | --- | --- | --- | --- |
 | **P0** | 연결·listing 시 SKILL.md **eager fetch** | Hosts MUST NOT retrieve files ahead of need | **수정함** — discover는 메타만 |
 | **P0** | digest/size/frontmatter 미검증 | 사용 전 SHA-256·size·frontmatter 필드 단위 검증 | **수정함** — `verify_skill_md_bytes` |
+| **P0** | handshake(`2025-11-25`) `initialize`에서 `extensions` 필드 드롭 → skills skip | 현대 프로토콜은 `server/discover`에 extensions advertise | **수정함** — 호스트 discover-first ([§6](#6-이슈사항-capabilitiesextensions-유실)) |
 | **P1** | registry를 `name`만으로 덮어씀 | identity = **server + URI** | **부분** — `{server}:{name}` 분리 + `SKILL_IDENTITY`; 승인 UI 없음 |
 | **P1** | 사용자 승인·manifest 바인딩 | URI+digest 세트 묶고 변경 시 재승인 | **미구현** (MCP 선택으로 암묵 허용) |
 | **P2** | 클라이언트가 `skills/get` 미호출 | URI 단건 조회·갱신 | **의도적** — list entry complete; 서버 `_handle_get`만 존재 |
@@ -672,12 +675,240 @@ use-vault MCP
 
 ## 5. 검증 체크리스트
 
-1. 로컬/배포 use-vault: `skills/list`에 `use-vault` 엔트리, digest 일치하는 `resources/read`
-2. agentic-work: use-vault만 선택 → `<available_skills>`에 use-vault 등장 (**본문 미포함**)
-3. `get_skill_instructions(plugin_name="base", skill_name="use-vault")` → lazy `resources/read` + digest 검증 후 본문
+1. 로컬/배포 use-vault: `skills/list`에 `my-vaults` 엔트리, digest 일치하는 `resources/read`
+2. agentic-work: use-vault만 선택 → `<available_skills>`에 my-vaults 등장 (**본문 미포함**)
+3. `get_skill_instructions(plugin_name="base", skill_name="my-vaults")` → lazy `resources/read` + digest 검증 후 본문
 4. digest 변조 시 로드 거부 (본문 미사용)
 5. vault 요청 시 `vault_*`(+`vault_upload`) + actor_id, 한글체·카테고리 폴더 규칙 준수
-6. `skills.list` / `skills/my-vaults/` 없음 (디렉터리 삭제 확인)
+6. agentic-work 로컬 `skills/my-vaults/` / `skills.list` 항목 없음 (MCP skill만 사용)
+7. 호스트가 `server/discover`로 `capabilities.extensions[skills]`를 읽고 `<available_skills>`에 `my-vaults` 등록·lazy load 성공
+
+---
+
+## 6. 이슈사항: `capabilities.extensions` 유실 → `server/discover`로 해결
+
+**증상 (수정 전):** use-vault MCP를 켠 채 vault 작업을 요청하면 모델이 `get_skill_instructions`를 호출하지만 `Skill '…' not found`로 실패. `<available_skills>`에 MCP skill이 없고 로컬 builtin만 나열됨.
+
+**결론:** use-vault Skills 구현 버그가 아니라, 호스트가 handshake `initialize`만 보고 `capabilities.extensions`를 못 읽은 것입니다. **현대 프로토콜(`2026-07-28`)에서는 extensions가 `server/discover`에 advertise**됩니다. agentic-work 호스트는 discover-first로 전환했습니다.
+
+### 6.1 MCP 스펙: handshake `initialize` vs modern `server/discover`
+
+MCP는 프로토콜 **era**가 둘입니다.
+
+| | Handshake (`2025-11-25`) | Modern (`2026-07-28`) |
+| --- | --- | --- |
+| 능력 조회 RPC | `initialize` → `InitializeResult` | **`server/discover`** → `DiscoverResult` |
+| 세션 | `initialize` / `initialized` + 세션 헤더 | 요청마다 `_meta`(protocolVersion · clientInfo · clientCapabilities) |
+| `capabilities.extensions` | **surface에 필드 없음** (`extra="ignore"`로 dump 시 삭제) | **`DiscoverResult.capabilities.extensions`에 advertise** |
+| Skills (SEP-2640) / Extensions (SEP-2133) | handshake wire로는 안 보임 | discover로 확인 후 `skills/list` |
+
+근거 (`mcp_types.methods.serialize_server_result`):
+
+- 버전별 surface 모델은 `extra="ignore"` → 스키마에 없는 필드는 dump에서 삭제
+- handshake `ServerCapabilities` (`_v2025_11_25`):  
+  `completions`, `experimental`, `logging`, `prompts`, `resources`, `tasks`, `tools`  
+  → **`extensions` 없음**
+- modern `DiscoverResult.ServerCapabilities` (`2026-07-28`): **`extensions` 있음**
+- modern에는 `initialize` 키가 없고 capability 조회는 `server/discover`로 옮깁니다.
+
+서버 메모리는 extension을 갖고 있습니다.
+
+```text
+create_initialization_options().capabilities.extensions
+  = {
+      "io.modelcontextprotocol/ui": {},
+      "io.modelcontextprotocol/skills": { "directoryRead": false }
+    }
+```
+
+그러나 handshake wire `initialize` 예:
+
+```json
+{
+  "capabilities": {
+    "experimental": {},
+    "prompts": { "listChanged": false },
+    "resources": { "listChanged": false, "subscribe": false },
+    "tools": { "listChanged": false }
+  },
+  "protocolVersion": "2025-11-25",
+  "serverInfo": { "name": "use-vault-local-test", "version": "" }
+}
+```
+
+동일 서버의 `server/discover` (AgentCore use-vault 확인값 요약):
+
+```json
+{
+  "supportedVersions": ["2026-07-28"],
+  "capabilities": {
+    "tools": { "listChanged": false },
+    "resources": { "listChanged": false, "subscribe": false },
+    "extensions": {
+      "io.modelcontextprotocol/ui": {},
+      "io.modelcontextprotocol/skills": { "directoryRead": false }
+    }
+  }
+}
+```
+
+수정 전 호스트 로그:
+
+```text
+discover_mcp_skills
+  → session.initialize() @ 2025-11-25
+  → server_supports_skills(caps)  # extensions 없음 → False
+  → "MCP server use-vault has no skills extension; skip"
+  → get_skill_instructions → not found
+```
+
+### 6.2 호출 흐름 (클라이언트)
+
+```text
+1) HTTP로 MCP 엔드포인트 연결 (streamable-HTTP + SigV4 등)
+2) server/discover
+     params._meta:
+       protocolVersion: "2026-07-28"
+       clientInfo / clientCapabilities
+     headers:
+       Mcp-Protocol-Version: 2026-07-28
+3) DiscoverResult
+     - supportedVersions: ["2026-07-28", ...]
+     - capabilities.tools / resources / prompts / **extensions**
+     - instructions, ttlMs, cacheScope, serverInfo(_meta)
+4) ClientSession.adopt(result)
+     → protocol_version · server_capabilities · modern request stamp
+5) server_supports_skills(caps) == True 이면
+     skills/list → 메타만 registry 등록 (본문 pre-fetch 금지)
+6) 이후 resources/read / tools/call …
+     → 각 요청에 modern _meta + protocol 헤더
+```
+
+discover 실패(구서버 `METHOD_NOT_FOUND` 등) 시 SDK 권장대로 handshake `initialize`로 폴백합니다. 그 경로에서는 extensions가 없으므로 skills를 skip합니다 (capability 가드 유지).
+
+### 6.3 호스트 수정 (2026-12-02, agentic-work)
+
+임시 `skills/list` probe 폴백(`_list_skills_if_available`)은 제거했습니다.  
+정석은 **`server/discover`로 extensions를 읽고**, advertise된 서버에만 `skills/list`를 칩니다.
+
+#### (1) `_negotiate_mcp_session` — discover-first
+
+파일: [`runtime_agent/langgraph/mcp_skills.py`](runtime_agent/langgraph/mcp_skills.py)
+
+```python
+async def _negotiate_mcp_session(session: Any) -> None:
+    """Prefer modern server/discover (extensions advertise); fall back to handshake.
+
+    SEP-2133 / protocol 2026-07-28 put capabilities.extensions on DiscoverResult.
+    Handshake initialize (2025-11-25) surfaces omit that field.
+    """
+    try:
+        result = await session.discover()
+        logger.info(
+            "MCP negotiated via server/discover (protocol=%s, supported=%s)",
+            getattr(session, "protocol_version", None),
+            getattr(result, "supported_versions", None),
+        )
+        return
+    except Exception as exc:
+        logger.info(
+            "server/discover unavailable (%s); falling back to handshake initialize",
+            exc,
+        )
+    await session.initialize()
+```
+
+`_open_mcp_session`은 HTTP·stdio 모두 `initialize()` 대신 위 헬퍼를 호출합니다.
+
+```python
+async with mcp.ClientSession(streams[0], streams[1]) as session:
+    await _negotiate_mcp_session(session)
+    yield session
+```
+
+#### (2) `discover_mcp_skills` — capability 가드 복원
+
+```python
+async with _open_mcp_session(connection) as session:
+    caps = session.server_capabilities
+    if not server_supports_skills(caps):
+        logger.info("MCP server %s has no skills extension; skip", server_name)
+        continue
+    entries = await _list_skills(session)
+    if not entries:
+        continue
+    # … 메타만 registry에 등록 (instructions="" / body deferred)
+```
+
+`server_supports_skills`:
+
+```python
+SKILLS_EXTENSION_ID = "io.modelcontextprotocol/skills"
+
+def server_supports_skills(capabilities: Any) -> bool:
+    if capabilities is None:
+        return False
+    if isinstance(capabilities, dict):
+        extensions = capabilities.get("extensions") or {}
+    else:
+        extensions = getattr(capabilities, "extensions", None) or {}
+    if isinstance(extensions, dict):
+        return SKILLS_EXTENSION_ID in extensions
+    return False
+```
+
+#### (3) `skill.get_skill_instructions` — plugin_name 오인 완화
+
+파일: [`runtime_agent/langgraph/skill.py`](runtime_agent/langgraph/skill.py)
+
+MCP skill은 `base` SkillManager에 등록됩니다. 모델이 MCP 서버명·skill명을 `plugin_name`으로 넘기면 빈 `plugins/<name>/skills` manager를 만들기 전에 **base 레지스트리로 정규화**합니다.
+
+```python
+base_mgr = skill_managers.get("base")
+if plugin_name != "base" and base_mgr is not None:
+    if base_mgr.get_skill(skill_name) is not None or base_mgr.get_skill(plugin_name) is not None:
+        if base_mgr.get_skill(skill_name) is None and base_mgr.get_skill(plugin_name) is not None:
+            skill_name = plugin_name
+        plugin_name = "base"
+```
+
+정석 호출: `get_skill_instructions(plugin_name="base", skill_name="my-vaults")`.
+
+#### (4) 프롬프트 안내 · skill 패키지명
+
+- [`chat.py`](runtime_agent/langgraph/chat.py) `append_tool_guidance_to_prompt`: use-vault 선택 시  
+  `get_skill_instructions(plugin_name="base", skill_name="my-vaults")` 를 명시.
+- 서버 skill 패키지 이름: `ob-note/MCP/use-vault/skills/my-vaults/`  
+  (`name: my-vaults`, URI `skill://my-vaults/SKILL.md`). MCP **서버** 이름은 계속 `use-vault`.
+
+#### (5) 테스트
+
+[`test_mcp_skills.py`](runtime_agent/langgraph/test_mcp_skills.py) — `NegotiateMcpSessionTest`:
+
+- `discover()` 성공 → `initialize` 미호출
+- `discover()` 실패 → `initialize` 폴백
+
+### 6.4 수정 후 기대 흐름
+
+```text
+create_agent
+  → discover_mcp_skills(use-vault)
+      server/discover @ 2026-07-28
+        → capabilities.extensions[skills] 존재
+      skills/list → my-vaults 메타
+      register_mcp_skills → base registry
+  → <available_skills>에 my-vaults (description만)
+
+모델
+  → get_skill_instructions("base", "my-vaults")
+  → resources/read + digest/size/frontmatter 검증
+  → vault_* MCP tools
+```
+
+### 6.5 남은 일
+
+- use-vault MCP Runtime 재배포 시 skill 이름 `my-vaults` 반영 (호스트 discover와 별개)
+- LangChain MCP 도구 어댑터 경로가 여전히 handshake만 쓰면, 도구 세션과 skills 세션의 협상 era가 갈라질 수 있음 — skills 경로는 독립적으로 discover-first
 
 ---
 
@@ -686,3 +917,4 @@ use-vault MCP
 - [SEP-2640](https://modelcontextprotocol.io/seps/2640-skills-extension) · [ext-skills](https://github.com/modelcontextprotocol/ext-skills)
 - [Agent Skills specification](https://agentskills.io/specification)
 - [skills/overview](https://modelcontextprotocol.io/extensions/skills/overview)
+- [SEP-2133 Capability Extensions](https://modelcontextprotocol.io/seps) (extensions advertise·negotiation)

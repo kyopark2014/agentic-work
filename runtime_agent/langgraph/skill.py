@@ -648,14 +648,34 @@ def get_skill_instructions(plugin_name: str, skill_name: str) -> str:
     engine call with that assignment (command-local). Do not rely on a
     process-global $SKILL_DIR — skills may run in parallel. Builtin skills
     live under $SKILLS_DIR; execute_code can use SKILL_DIRS[name].
+    Skills-over-MCP skills (e.g. my-vaults from use-vault MCP) live under
+    plugin_name='base'.
 
     Args:
-        skill_name: The name of the skill to load (e.g. 'pdf').
+        plugin_name: Skill bundle namespace. Use 'base' for builtin skills and
+            for MCP-served skills listed in <available_skills>
+            (e.g. plugin_name='base', skill_name='my-vaults').
+        skill_name: The name of the skill to load (e.g. 'pdf', 'my-vaults').
 
     Returns:
         SKILL_DIR header plus full skill instructions, or an error message.
     """
-    logger.info(f"###### get_skill_instructions: {skill_name} ######")
+    logger.info(
+        "###### get_skill_instructions: plugin=%s skill=%s ######",
+        plugin_name,
+        skill_name,
+    )
+
+    # Builtin + Skills-over-MCP entries are registered on the "base" manager.
+    # Models sometimes pass an MCP server/skill name as plugin_name; resolve
+    # against base before creating an empty plugins/<name> manager.
+    base_mgr = skill_managers.get("base")
+    if plugin_name != "base" and base_mgr is not None:
+        if base_mgr.get_skill(skill_name) is not None or base_mgr.get_skill(plugin_name) is not None:
+            if base_mgr.get_skill(skill_name) is None and base_mgr.get_skill(plugin_name) is not None:
+                skill_name = plugin_name
+            plugin_name = "base"
+
     skill_manager = skill_managers.get(plugin_name)
     if skill_manager is None:
         if plugin_name == "base":  # base skills

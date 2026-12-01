@@ -42,10 +42,37 @@ _SkillsListAdapter = TypeAdapter(dict[str, Any])
 def server_supports_skills(capabilities: Any) -> bool:
     if capabilities is None:
         return False
-    extensions = getattr(capabilities, "extensions", None) or {}
+    if isinstance(capabilities, dict):
+        extensions = capabilities.get("extensions") or {}
+    else:
+        extensions = getattr(capabilities, "extensions", None) or {}
     if isinstance(extensions, dict):
         return SKILLS_EXTENSION_ID in extensions
     return False
+
+
+async def _negotiate_mcp_session(session: Any) -> None:
+    """Prefer modern ``server/discover`` (extensions advertise); fall back to handshake.
+
+    SEP-2133 / protocol ``2026-07-28`` put ``capabilities.extensions`` on
+    ``DiscoverResult``. Handshake ``initialize`` (``2025-11-25``) surfaces omit
+    that field, so Skills hosts MUST negotiate via discover when available.
+    SDK policy: ``discover()`` failure → caller may ``initialize()``.
+    """
+    try:
+        result = await session.discover()
+        logger.info(
+            "MCP negotiated via server/discover (protocol=%s, supported=%s)",
+            getattr(session, "protocol_version", None),
+            getattr(result, "supported_versions", None),
+        )
+        return
+    except Exception as exc:
+        logger.info(
+            "server/discover unavailable (%s); falling back to handshake initialize",
+            exc,
+        )
+    await session.initialize()
 
 
 @asynccontextmanager
@@ -66,7 +93,7 @@ async def _open_mcp_session(connection: dict[str, Any]) -> AsyncIterator[Any]:
         async with http:
             async with streamable_http_client(url, http_client=http) as streams:
                 async with mcp.ClientSession(streams[0], streams[1]) as session:
-                    await session.initialize()
+                    await _negotiate_mcp_session(session)
                     yield session
         return
 
@@ -80,7 +107,7 @@ async def _open_mcp_session(connection: dict[str, Any]) -> AsyncIterator[Any]:
         )
         async with stdio_client(params) as (read, write):
             async with mcp.ClientSession(read, write) as session:
-                await session.initialize()
+                await _negotiate_mcp_session(session)
                 yield session
         return
 
@@ -266,9 +293,14 @@ async def discover_mcp_skills(server_params: dict[str, dict[str, Any]]) -> list[
             async with _open_mcp_session(connection) as session:
                 caps = session.server_capabilities
                 if not server_supports_skills(caps):
-                    logger.info("MCP server %s has no skills extension; skip", server_name)
+                    logger.info(
+                        "MCP server %s has no skills extension; skip",
+                        server_name,
+                    )
                     continue
                 entries = await _list_skills(session)
+                if not entries:
+                    continue
                 logger.info(
                     "MCP server %s skills/list → %s skill(s) (metadata only)",
                     server_name,
