@@ -212,7 +212,7 @@ def _guardrail_config() -> dict | None:
 
 
 def uses_converse_guardrail() -> bool:
-    return bool(_guardrail_config() and model_type in ("claude", "nova"))
+    return bool(_guardrail_config() and model_type in ("claude", "nova", "ergo"))
 
 
 def check_input_guardrail(text: str) -> tuple[bool, str]:
@@ -570,6 +570,7 @@ def uses_adaptive_thinking(model_id: str | None = None) -> bool:
         or "claude-5-sonnet" in mid
         or "claude-opus-5" in mid
         or "claude-5-opus" in mid
+        or "ergo" in mid
     )
 
 
@@ -650,6 +651,8 @@ def get_max_output_tokens(model_id: str = "") -> int:
     mid = (model_id or "").lower()
     if is_fable_model(model_id):
         return 128000
+    if "ergo" in mid:
+        return 128000
     if "claude-sonnet-5" in mid or "claude-5-sonnet" in mid:
         return 128000
     if "claude-opus-5" in mid or "claude-5-opus" in mid:
@@ -712,6 +715,38 @@ def _build_kimi_chat(profile: dict, max_output_tokens: int):
         base_url=f"https://bedrock-runtime.{bedrock_region}.amazonaws.com/openai/v1",
         max_tokens=max_output_tokens,
     )
+
+
+def _build_ergo_chat(profile: dict, max_output_tokens: int, guardrail_cfg=None):
+    """Amazon Ergo via Bedrock Converse (US/Global cross-Region profiles).
+
+    Ergo is a reasoning model; Converse ``outputConfig.effort`` controls depth
+    (low|medium|high|xhigh|max). Thinking cannot be disabled.
+    """
+    bedrock_region = profile["bedrock_region"]
+    model_id = profile["model_id"]
+    boto3_bedrock = boto3.client(
+        service_name="bedrock-runtime",
+        region_name=bedrock_region,
+        config=Config(
+            retries={"max_attempts": 30},
+            read_timeout=300,
+        ),
+    )
+    converse_kwargs = {
+        "model_id": model_id,
+        "client": boto3_bedrock,
+        "max_tokens": max_output_tokens,
+        "region_name": bedrock_region,
+        "provider": "amazon",
+        # Default to high effort for agentic software work; omit temperature.
+        "output_config": {"effort": "high"},
+    }
+    if guardrail_cfg:
+        converse_kwargs["guardrail_config"] = guardrail_cfg
+    converse_chat = ChatBedrockConverse(**converse_kwargs)
+    converse_chat.streaming = False
+    return converse_chat
 
 
 def _build_llm_gateway_chat(profile: dict, max_output_tokens: int):
@@ -789,6 +824,8 @@ def get_chat():
     bedrock_region = profile['bedrock_region']
     if model_type == 'claude':
         maxOutputTokens = get_max_output_tokens(modelId)
+    elif model_type == 'ergo':
+        maxOutputTokens = get_max_output_tokens(modelId)
     elif model_type == 'kimi':
         maxOutputTokens = 16384
     else:
@@ -814,6 +851,9 @@ def get_chat():
         return _build_kimi_chat(profile, maxOutputTokens)
 
     guardrail_cfg = _guardrail_config()
+    if profile["model_type"] == "ergo":
+        return _build_ergo_chat(profile, maxOutputTokens, guardrail_cfg)
+
     if guardrail_cfg and profile["model_type"] in ("claude", "nova"):
         boto3_bedrock = boto3.client(
             service_name="bedrock-runtime",

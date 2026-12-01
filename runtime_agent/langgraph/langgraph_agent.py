@@ -1849,8 +1849,8 @@ GPT_PROMPT_CACHE_OPTIONS = {"mode": "explicit", "ttl": "30m"}
 
 
 def _supports_bedrock_prompt_caching(model_type: str | None) -> bool:
-    """Claude/Nova via ChatBedrock / ChatBedrockConverse cache_control."""
-    return model_type in ("claude", "nova")
+    """Claude/Nova/Ergo via ChatBedrock / ChatBedrockConverse cache_control."""
+    return model_type in ("claude", "nova", "ergo")
 
 
 def _supports_gpt_explicit_caching(model_type: str | None, model_id: str | None) -> bool:
@@ -2071,7 +2071,7 @@ async def call_model(state: State, config):
         # ran through the gateway's Responses API keeps raw 'function_call' blocks, which
         # ChatBedrockConverse rejects ("Unsupported content block type").
         if (
-            active_model_type in ("claude", "nova")
+            active_model_type in ("claude", "nova", "ergo")
             or chat.uses_adaptive_thinking(active_model_id)
             or chat.uses_bedrock_converse_openai()
         ):
@@ -2131,7 +2131,7 @@ async def call_model(state: State, config):
             if run_cancel.is_cancelled(cancel_id):
                 # Drop pending tool_calls so the graph can end cleanly.
                 response = AIMessage(content=_assistant_text_content(response) or "")
-        if active_model_type in ("claude", "nova") or chat.uses_adaptive_thinking(
+        if active_model_type in ("claude", "nova", "ergo") or chat.uses_adaptive_thinking(
             active_model_id
         ):
             response = chat.sanitize_adaptive_thinking_messages([response])[0]
