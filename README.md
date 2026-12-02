@@ -157,14 +157,14 @@ Endpoint 는 private subnet 에 배치되며, ECS security group 과 Agent Runti
 | **Web_fetch MCP** | `npx -y mcp-server-fetch-typescript` 가 **npm registry** (`registry.npmjs.org`) 접속 필요 |
 | **외부 URL fetch** | web_fetch·일반 HTTP 도구가 public 인터넷 대상에 접근 |
 
-Websearch gateway 는 installer 가 `AGENTCORE_GATEWAY_REGION = "us-west-2"` 에 `gateway-websearch` 이름으로 생성합니다 (`gw-websearch` 와는 별개).
+Websearch gateway 는 installer 가 `AGENTCORE_GATEWAY_REGION = "us-west-2"` 에 `managed-agent` 이름으로 생성합니다 (`gw-websearch` 와는 별개).
 
 #### Websearch / Web_fetch 동작 경로
 
 **Websearch** ([runtime_agent/langgraph/mcp_config.py](./runtime_agent/langgraph/mcp_config.py) → `websearch`):
 
 1. (선택) `bedrock-agentcore-control` us-west-2 에서 gateway URL 조회  
-2. `https://gateway-websearch-*.gateway.bedrock-agentcore.us-west-2.amazonaws.com/mcp` 로 MCP streamable HTTP 연결 (SigV4)
+2. `https://managed-agent-*.gateway.bedrock-agentcore.us-west-2.amazonaws.com/mcp` 로 MCP streamable HTTP 연결 (SigV4)
 
 **Web_fetch** (`mcp_config.py` → `web_fetch`):
 
