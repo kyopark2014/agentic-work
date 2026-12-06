@@ -8,9 +8,15 @@ Mirrors the document staging path from wiki/ESS sync:
 Working tree (per user)::
 
     .session_storage/{user}/documents/
-      projects/             project sources + extracted ``{stem}.md`` / ``{stem}.json``
+      projects/
+        docs/               originals (pdf, md, txt, …)
+        markdown/           extracted ``{stem}.md``
+        json/               extracted ``{stem}.json``
       project_list.json     project document registry
-      drawings/             drawing sources + extracted ``{stem}.md`` / ``{stem}.json``
+      drawings/
+        docs/
+        markdown/
+        json/
       drawings_list.json    drawings registry
       out/
         converted/          FMP intermediates (``.pdf_pages`` only)
@@ -76,16 +82,38 @@ def _safe_user(user_id: str) -> str:
 
 
 def _documents_dirs(user_id: str) -> tuple[Path, Path, Path, Path, Path]:
-    from doc_list import DRAWINGS_DIR_NAME, PROJECTS_DIR_NAME
+    from doc_list import (
+        DRAWINGS,
+        PROJECTS,
+        docs_dir,
+        ensure_registry_layout,
+        migrate_flat_registry_layout,
+    )
 
     root = _session_storage() / _safe_user(user_id) / "documents"
-    projects = root / PROJECTS_DIR_NAME
-    drawings = root / DRAWINGS_DIR_NAME
     out = root / "out"
     converted = out / "converted"
-    for path in (root, projects, drawings, out, converted):
+    for path in (root, out, converted):
         path.mkdir(parents=True, exist_ok=True)
+    for reg in (PROJECTS, DRAWINGS):
+        migrate_flat_registry_layout(root, reg)
+        ensure_registry_layout(root, reg)
+    projects = docs_dir(root, PROJECTS)  # …/projects/docs
+    drawings = docs_dir(root, DRAWINGS)  # …/drawings/docs
     return root, projects, drawings, out, converted
+
+
+def _extraction_dirs_for_source(src: Path) -> tuple[Path, Path]:
+    """Return ``(markdown_dir, json_dir)`` for a source under ``…/docs/``."""
+    from doc_list import JSON_SUBDIR_NAME, MARKDOWN_SUBDIR_NAME
+
+    # …/{projects|drawings}/docs/file.pdf → siblings markdown/ + json/
+    registry_root = src.parent.parent if src.parent.name == "docs" else src.parent
+    md_dir = registry_root / MARKDOWN_SUBDIR_NAME
+    json_folder = registry_root / JSON_SUBDIR_NAME
+    md_dir.mkdir(parents=True, exist_ok=True)
+    json_folder.mkdir(parents=True, exist_ok=True)
+    return md_dir, json_folder
 
 
 def _file_key(path: Path) -> str:
@@ -129,19 +157,22 @@ def _load_manifest(out_dir: Path) -> dict[str, Any]:
     return data if isinstance(data, dict) else {}
 
 
-def _has_non_md_source(docs_dir: Path, stem: str) -> bool:
+def _has_non_md_source(folder: Path, stem: str) -> bool:
     """True when ``stem.pdf`` / ``stem.txt`` / … exists (extraction sidecar peer)."""
     for ext in (".pdf", ".txt", ".text", ".rst", ".markdown"):
-        if (docs_dir / f"{stem}{ext}").is_file():
+        if (folder / f"{stem}{ext}").is_file():
             return True
     return False
 
 
 def _is_extraction_sidecar(path: Path) -> bool:
-    """Skip generated ``{stem}.md`` / ``{stem}.json`` sitting next to a source."""
+    """Skip leftover generated ``{stem}.md`` / ``{stem}.json`` under ``docs/``."""
     suf = path.suffix.lower()
     parent = path.parent
     stem = path.stem
+    # Split layout: markdown/ and json/ are never source inputs.
+    if parent.name in {"markdown", "json"}:
+        return True
     if suf == ".json":
         return _has_non_md_source(parent, stem) or (parent / f"{stem}.md").is_file()
     if suf == ".md":
@@ -149,13 +180,13 @@ def _is_extraction_sidecar(path: Path) -> bool:
     return False
 
 
-def _list_source_docs(docs_dir: Path) -> list[Path]:
-    """Source documents to convert (excludes extraction sidecars in ``docs/``)."""
-    if not docs_dir.is_dir():
+def _list_source_docs(sources_dir: Path) -> list[Path]:
+    """Source documents to convert (under ``…/docs/``; skips leftover sidecars)."""
+    if not sources_dir.is_dir():
         return []
     files = [
         p
-        for p in docs_dir.iterdir()
+        for p in sources_dir.iterdir()
         if p.is_file()
         and p.suffix.lower() in _DOC_EXTS
         and not _is_extraction_sidecar(p)
@@ -417,8 +448,17 @@ def _remove_staged_for_source(
     stem: str | None = None
     if src is not None:
         stem = src.stem
-        # Same-folder sidecars next to the source.
-        for path in (src.parent / f"{stem}.md", src.parent / f"{stem}.json"):
+        md_dir, json_folder = _extraction_dirs_for_source(src)
+        # Extracted sidecars under markdown/ + json/ (+ legacy next to source).
+        candidates = [
+            md_dir / f"{stem}.md",
+            md_dir / f"{stem}.md.metadata.json",
+            json_folder / f"{stem}.json",
+            src.parent / f"{stem}.md",
+            src.parent / f"{stem}.md.metadata.json",
+            src.parent / f"{stem}.json",
+        ]
+        for path in candidates:
             if src.suffix.lower() == ".md" and path.resolve() == src.resolve():
                 continue
             if path.is_file():
@@ -465,6 +505,13 @@ def _remove_staged_for_source(
                 pass
 
 
+def _kind_for_source(src: Path) -> str:
+    parts = {p.lower() for p in src.parts}
+    if "drawings" in parts:
+        return "drawing"
+    return "project"
+
+
 def _write_extraction_outputs(
     src: Path,
     body: str,
@@ -473,15 +520,19 @@ def _write_extraction_outputs(
     use_foundation_model: bool,
     pdf_work: Path | None,
 ) -> tuple[Path, Path]:
-    """Write ``{stem}.md`` + ``{stem}.json`` next to the source file."""
+    """Write ``markdown/{stem}.md`` + ``.md.metadata.json`` + ``json/{stem}.json``.
+
+    Immediately publishes markdown+metadata (+ json) to S3 so the sidecar is not
+    delayed until end-of-sync / UI enrich.
+    """
     extracted_at = datetime.now(timezone.utc).isoformat()
-    out_dir = src.parent
+    md_dir, json_folder = _extraction_dirs_for_source(src)
     md_name = f"{src.stem}.md"
     json_name = f"{src.stem}.json"
-    md_path = out_dir / md_name
-    json_path = out_dir / json_name
+    md_path = md_dir / md_name
+    json_path = json_folder / json_name
+    kind = _kind_for_source(src)
 
-    # Uploaded ``.md`` sources: refresh body in place; never delete the upload.
     header = (
         f"---\nsource_file: \"{str(src.resolve())}\"\n"
         f"extracted_by: \"{user_id}\"\n"
@@ -493,6 +544,7 @@ def _write_extraction_outputs(
     meta: dict[str, Any] = {
         "filename": md_name,
         "json_filename": json_name,
+        "metadata_filename": f"{md_name}.metadata.json",
         "extracted_at": extracted_at,
         "extracted_by": user_id,
         "source": _source_file_info(src),
@@ -519,6 +571,43 @@ def _write_extraction_outputs(
         json.dumps(meta, ensure_ascii=False, indent=2) + "\n",
         encoding="utf-8",
     )
+
+    # Write metadata + publish md/metadata/json to S3 right away (same moment).
+    try:
+        from application import utils as app_utils
+
+        app_utils.write_documents_md_metadata_sidecar(
+            str(md_path),
+            user_id=user_id,
+            source_file_name=src.name,
+            kind=kind,
+        )
+        pub = app_utils.publish_documents_markdown_to_artifacts(
+            str(md_path),
+            user_id=user_id,
+            file_name=md_name,
+            kind=kind,
+            source_file_name=src.name,
+        )
+        jpub = app_utils.publish_documents_json_to_s3(
+            str(json_path),
+            user_id=user_id,
+            file_name=json_name,
+            kind=kind,
+        )
+        md_ok = bool(pub and pub.get("uploaded"))
+        meta_ok = bool(pub and pub.get("metadata_uploaded"))
+        json_ok = bool(jpub and jpub.get("uploaded"))
+        print(
+            f"  s3 publish {src.name}: md={md_ok} metadata={meta_ok} json={json_ok}",
+            flush=True,
+        )
+    except Exception as exc:
+        print(
+            f"  WARNING: immediate S3 publish failed for {src.name}: {exc}",
+            flush=True,
+        )
+
     return md_path, json_path
 
 
@@ -595,7 +684,7 @@ def _stage_docs_as_markdown(
     use_foundation_model: bool = False,
     parallel_pages: bool = True,
 ) -> dict[str, str]:
-    """Convert docs and write ``{stem}.md`` / ``{stem}.json`` next to each source.
+    """Convert docs and write ``markdown/{stem}.md`` + ``json/{stem}.json``.
 
     ``stage`` (``out/converted``) holds FMP ``.pdf_pages`` intermediates only.
     Returns mapping of staged markdown absolute path → original source path.
@@ -624,8 +713,9 @@ def _stage_docs_as_markdown(
 
         original = str(src.resolve())
         pdf_work: Path | None = None
-        md_out = src.parent / f"{src.stem}.md"
-        json_out = src.parent / f"{src.stem}.json"
+        md_dir, json_folder = _extraction_dirs_for_source(src)
+        md_out = md_dir / f"{src.stem}.md"
+        json_out = json_folder / f"{src.stem}.json"
 
         if use_foundation_model and suffix == ".pdf":
             pdf_work = _resolve_pdf_work_dir(pdf_pages_root, src, create=True)
@@ -639,6 +729,35 @@ def _stage_docs_as_markdown(
                         f"→ {md_out.name}",
                         flush=True,
                     )
+                    try:
+                        from application import utils as app_utils
+
+                        kind = _kind_for_source(src)
+                        app_utils.write_documents_md_metadata_sidecar(
+                            str(md_out),
+                            user_id=user_id,
+                            source_file_name=src.name,
+                            kind=kind,
+                        )
+                        app_utils.publish_documents_markdown_to_artifacts(
+                            str(md_out),
+                            user_id=user_id,
+                            file_name=md_out.name,
+                            kind=kind,
+                            source_file_name=src.name,
+                        )
+                        if json_out.is_file():
+                            app_utils.publish_documents_json_to_s3(
+                                str(json_out),
+                                user_id=user_id,
+                                file_name=json_out.name,
+                                kind=kind,
+                            )
+                    except Exception as exc:
+                        print(
+                            f"  WARNING: skip-path S3 publish failed: {exc}",
+                            flush=True,
+                        )
                     path_map[str(md_out.resolve())] = original
                     print(
                         f'[documents progress] name="{src.name}" fi={idx} fn={len(files)} pct='
@@ -880,8 +999,8 @@ def sync_user(
         print("[documents sync] Parallel page processing disabled — sequential pages", flush=True)
 
     print(
-        f"[documents sync] staging {len(to_stage)} file(s) → projects/drawings "
-        f"(intermediates: {converted})",
+        f"[documents sync] staging {len(to_stage)} file(s) → "
+        f"projects|drawings/{{docs,markdown,json}} (intermediates: {converted})",
         flush=True,
     )
     path_map = _stage_docs_as_markdown(
@@ -897,7 +1016,9 @@ def sync_user(
     # Update doc_list for freshly staged markdown.
     for md_path, source in path_map.items():
         md = Path(md_path)
-        json_sidecar = md.with_suffix(".json")
+        src_path = Path(source)
+        _, json_folder = _extraction_dirs_for_source(src_path)
+        json_sidecar = json_folder / f"{md.stem}.json"
         mark_extracted(
             docs_root,
             source_path=source,
@@ -916,18 +1037,19 @@ def sync_user(
 
     for src in files:
         key = str(src.resolve())
+        md_dir, json_folder = _extraction_dirs_for_source(src)
         if key in staged_by_source:
             converted_names = staged_by_source[key]
         else:
             old = prev_files.get(key) or {}
             converted_names = list(old.get("converted") or [])
-            md_sidecar = src.parent / f"{src.stem}.md"
-            json_sidecar = src.parent / f"{src.stem}.json"
+            md_sidecar = md_dir / f"{src.stem}.md"
+            json_sidecar = json_folder / f"{src.stem}.json"
             current: list[str] = []
-            if src.suffix.lower() == ".md":
-                current.append(src.name)
-            elif md_sidecar.is_file():
+            if md_sidecar.is_file():
                 current.append(md_sidecar.name)
+            elif src.suffix.lower() == ".md":
+                current.append(src.name)
             if json_sidecar.is_file():
                 current.append(json_sidecar.name)
             if current:
@@ -937,13 +1059,15 @@ def sync_user(
             "fingerprint": _file_key(src),
             "converted": converted_names,
             "bytes": src.stat().st_size if src.is_file() else 0,
-            "output_dir": str(src.parent.resolve()),
+            "output_dir": str(md_dir.resolve()),
+            "source_dir": str(src.parent.resolve()),
+            "json_dir": str(json_folder.resolve()),
         }
 
     md_count = sum(
         1
         for src in files
-        if (src.parent / f"{src.stem}.md").is_file()
+        if (_extraction_dirs_for_source(src)[0] / f"{src.stem}.md").is_file()
     )
     synced_at = datetime.now(timezone.utc).isoformat()
     # Final registry rebuild so deleted/renamed files stay consistent.
@@ -951,34 +1075,56 @@ def sync_user(
     project_list = lists.get("projects") or {}
     drawings_list = lists.get("drawings") or {}
 
-    # Publish extracted markdown to artifacts/{project}/{user}/md/ for CloudFront.
+    # Publish extracted markdown/json to …/documents/{projects|drawings}/{markdown|json}/.
     published_md = 0
+    published_json = 0
     try:
         from application import utils as app_utils
+        from doc_list import DRAWINGS_DIR_NAME
 
         for registry_data in (project_list, drawings_list):
             for doc in registry_data.get("documents") or []:
                 if not isinstance(doc, dict):
                     continue
+                src = str(doc.get("source_path") or "")
+                kind = (
+                    "drawing"
+                    if f"/{DRAWINGS_DIR_NAME}/" in src.replace("\\", "/")
+                    or f"/{DRAWINGS_DIR_NAME}/docs/" in src.replace("\\", "/")
+                    else "project"
+                )
                 md_path = str(doc.get("md_path") or "").strip()
                 md_file = str(doc.get("md_file") or "").strip()
-                if not md_path or not Path(md_path).is_file():
-                    continue
-                result = app_utils.publish_documents_markdown_to_artifacts(
-                    md_path,
-                    user_id=user_id,
-                    file_name=md_file or None,
-                )
-                if result and result.get("uploaded"):
-                    published_md += 1
-        if published_md:
+                if md_path and Path(md_path).is_file():
+                    source_name = os.path.basename(src) if src else (
+                        str(doc.get("filename") or "").strip() or None
+                    )
+                    result = app_utils.publish_documents_markdown_to_artifacts(
+                        md_path,
+                        user_id=user_id,
+                        file_name=md_file or None,
+                        kind=kind,
+                        source_file_name=source_name,
+                    )
+                    if result and result.get("uploaded"):
+                        published_md += 1
+                json_path = str(doc.get("json_path") or "").strip()
+                if json_path and Path(json_path).is_file():
+                    jresult = app_utils.publish_documents_json_to_s3(
+                        json_path,
+                        user_id=user_id,
+                        kind=kind,
+                    )
+                    if jresult and jresult.get("uploaded"):
+                        published_json += 1
+        if published_md or published_json:
             print(
-                f"[documents sync] published {published_md} markdown file(s) → "
-                f"artifacts/.../md/ (CloudFront)",
+                f"[documents sync] published md={published_md} json={published_json} → "
+                f"session-uploads/…/documents/{{projects|drawings}}/{{markdown|json}}/",
                 flush=True,
             )
     except Exception as exc:
-        print(f"[documents sync] WARNING: markdown artifacts publish skipped: {exc}", flush=True)
+        print(f"[documents sync] WARNING: markdown/json S3 publish skipped: {exc}", flush=True)
 
     manifest = {
         "user_id": user_id,

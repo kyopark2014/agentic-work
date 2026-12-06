@@ -2,9 +2,15 @@
 """Documents registry — projects + drawings lists.
 
 Tracks documents under ``documents/projects/`` (``project_list.json``) and
-``documents/drawings/`` (``drawings_list.json``). Call ``upsert_document`` on
-upload and ``mark_extracted`` / ``upsert_document`` after Sync writes
-``{stem}.md`` / ``{stem}.json``.
+``documents/drawings/`` (``drawings_list.json``). Layout per kind::
+
+    projects/
+      docs/        # originals (pdf, md, txt, …)
+      markdown/    # extracted ``{stem}.md``
+      json/        # extracted ``{stem}.json``
+
+Call ``upsert_document`` on upload and ``mark_extracted`` / ``upsert_document``
+after Sync writes markdown/json sidecars.
 
 Usage:
     from doc_list import upsert_document, load_doc_list, rebuild_doc_list, PROJECTS, DRAWINGS
@@ -30,6 +36,12 @@ PROJECT_LIST_NAME = "project_list.json"
 PROJECTS_DIR_NAME = "projects"
 DRAWINGS_LIST_NAME = "drawings_list.json"
 DRAWINGS_DIR_NAME = "drawings"
+
+# Subfolders under projects/ or drawings/
+DOCS_SUBDIR_NAME = "docs"
+MARKDOWN_SUBDIR_NAME = "markdown"
+JSON_SUBDIR_NAME = "json"
+_LAYOUT_SUBDIRS = (DOCS_SUBDIR_NAME, MARKDOWN_SUBDIR_NAME, JSON_SUBDIR_NAME)
 
 @dataclass(frozen=True)
 class DocRegistry:
@@ -194,12 +206,118 @@ def doc_list_path(
     return Path(docs_root) / registry.list_name
 
 
-def docs_dir(
+def registry_dir(
     docs_root: str | Path,
     registry: DocRegistry = DEFAULT_REGISTRY,
 ) -> Path:
     """Return ``{documents}/projects`` or ``{documents}/drawings``."""
     return Path(docs_root) / registry.dir_name
+
+
+def docs_dir(
+    docs_root: str | Path,
+    registry: DocRegistry = DEFAULT_REGISTRY,
+) -> Path:
+    """Return ``{documents}/projects/docs`` or ``{documents}/drawings/docs`` (originals)."""
+    return registry_dir(docs_root, registry) / DOCS_SUBDIR_NAME
+
+
+def markdown_dir(
+    docs_root: str | Path,
+    registry: DocRegistry = DEFAULT_REGISTRY,
+) -> Path:
+    """Return ``…/projects/markdown`` or ``…/drawings/markdown``."""
+    return registry_dir(docs_root, registry) / MARKDOWN_SUBDIR_NAME
+
+
+def json_dir(
+    docs_root: str | Path,
+    registry: DocRegistry = DEFAULT_REGISTRY,
+) -> Path:
+    """Return ``…/projects/json`` or ``…/drawings/json``."""
+    return registry_dir(docs_root, registry) / JSON_SUBDIR_NAME
+
+
+def ensure_registry_layout(
+    docs_root: str | Path,
+    registry: DocRegistry = DEFAULT_REGISTRY,
+) -> Path:
+    """Create ``docs/`` · ``markdown/`` · ``json/`` under the registry folder."""
+    root = registry_dir(docs_root, registry)
+    for name in _LAYOUT_SUBDIRS:
+        (root / name).mkdir(parents=True, exist_ok=True)
+    return root
+
+
+def migrate_flat_registry_layout(
+    docs_root: str | Path,
+    registry: DocRegistry = DEFAULT_REGISTRY,
+) -> list[dict[str, str]]:
+    """Move legacy flat ``projects/*`` files into ``docs/`` · ``markdown/`` · ``json/``.
+
+    Returns a list of ``{from, to}`` moves.
+    """
+    root = registry_dir(docs_root, registry)
+    if not root.is_dir():
+        ensure_registry_layout(docs_root, registry)
+        return []
+
+    ensure_registry_layout(docs_root, registry)
+    sources = docs_dir(docs_root, registry)
+    md_out = markdown_dir(docs_root, registry)
+    json_out = json_dir(docs_root, registry)
+
+    flat_files = [p for p in root.iterdir() if p.is_file()]
+    if not flat_files:
+        return []
+
+    # Source stems present either already under docs/ or still flat.
+    source_stems: set[str] = set()
+    for path in list(sources.iterdir()) if sources.is_dir() else []:
+        if path.is_file() and path.suffix.lower() in _SOURCE_SUFFIXES:
+            if path.suffix.lower() == ".md":
+                continue
+            source_stems.add(path.stem)
+    for path in flat_files:
+        suf = path.suffix.lower()
+        if suf in _SOURCE_SUFFIXES - {".md"}:
+            source_stems.add(path.stem)
+
+    moves: list[dict[str, str]] = []
+
+    def _move(src: Path, dest_dir: Path) -> None:
+        dest = dest_dir / src.name
+        if dest.exists():
+            try:
+                src.unlink()
+            except OSError:
+                pass
+            return
+        try:
+            dest_dir.mkdir(parents=True, exist_ok=True)
+            shutil.move(str(src), str(dest))
+            moves.append({"from": str(src), "to": str(dest)})
+        except OSError:
+            pass
+
+    for path in sorted(flat_files, key=lambda p: p.name.lower()):
+        suf = path.suffix.lower()
+        if suf == ".json":
+            _move(path, json_out)
+            continue
+        if suf == ".md":
+            if path.stem in source_stems:
+                _move(path, md_out)
+            else:
+                _move(path, sources)
+            continue
+        if suf in _SOURCE_SUFFIXES:
+            _move(path, sources)
+            continue
+        # Unknown extension → treat as original under docs/
+        _move(path, sources)
+
+    return moves
 
 
 def _source_suffixes_for(registry: DocRegistry) -> set[str]:
@@ -344,7 +462,7 @@ def upsert_document(
     """Insert or update one document entry; persist the matching list JSON."""
     root = Path(docs_root)
     reg = resolve_registry(root, source_path=source_path, registry=registry)
-    docs_dir(root, reg).mkdir(parents=True, exist_ok=True)
+    ensure_registry_layout(root, reg)
     data = load_doc_list(root, reg)
     if user_id is not None:
         data["user_id"] = user_id
@@ -373,15 +491,19 @@ def upsert_document(
     md = md_path
     js = json_path
     stem = Path(key).stem if key else ""
-    docs_path = docs_dir(root, reg)
+    sources_path = docs_dir(root, reg)
+    md_folder = markdown_dir(root, reg)
+    json_folder = json_dir(root, reg)
     if md is None and stem:
-        cand = docs_path / f"{stem}.md"
-        if cand.is_file():
-            md = str(cand.resolve())
+        for cand in (md_folder / f"{stem}.md", sources_path / f"{stem}.md"):
+            if cand.is_file():
+                md = str(cand.resolve())
+                break
     if js is None and stem:
-        cand = docs_path / f"{stem}.json"
-        if cand.is_file():
-            js = str(cand.resolve())
+        for cand in (json_folder / f"{stem}.json", sources_path / f"{stem}.json"):
+            if cand.is_file():
+                js = str(cand.resolve())
+                break
 
     inferred_status = status
     if inferred_status is None:
@@ -499,8 +621,15 @@ def _is_sidecar(
     docs_path: Path,
     registry: DocRegistry = DEFAULT_REGISTRY,
 ) -> bool:
+    """True when *path* under docs/ is a leftover sidecar (legacy flat layout)."""
     suf = path.suffix.lower()
     stem = path.stem
+    # With split layout, markdown/json live outside docs/ — never sidecars there.
+    try:
+        if path.parent.resolve() != docs_path.resolve():
+            return False
+    except OSError:
+        pass
     if suf == ".json":
         for ext in _SOURCE_SUFFIXES - {".md"}:
             if (docs_path / f"{stem}{ext}").is_file():
@@ -521,8 +650,11 @@ def rebuild_doc_list(
 ) -> dict[str, Any]:
     """Rescan the registry folder and rewrite its list JSON from source files."""
     root = Path(docs_root)
+    migrate_flat_registry_layout(root, registry)
+    ensure_registry_layout(root, registry)
     docs_path = docs_dir(root, registry)
-    docs_path.mkdir(parents=True, exist_ok=True)
+    md_folder = markdown_dir(root, registry)
+    json_folder = json_dir(root, registry)
     previous = {
         str(d.get("filename") or ""): d
         for d in list_documents(root, registry)
@@ -545,11 +677,14 @@ def rebuild_doc_list(
             if _is_sidecar(path, docs_path, registry):
                 continue
             stem = path.stem
-            md = docs_path / f"{stem}.md"
-            js = docs_path / f"{stem}.json"
-            # Uploaded markdown is itself the source (and the md).
+            md = md_folder / f"{stem}.md"
+            js = json_folder / f"{stem}.json"
+            # Uploaded markdown: prefer extracted copy under markdown/, else source.
             if path.suffix.lower() == ".md":
-                md_path = str(path.resolve())
+                if md.is_file():
+                    md_path = str(md.resolve())
+                else:
+                    md_path = str(path.resolve())
             else:
                 md_path = str(md.resolve()) if md.is_file() else None
             json_p = str(js.resolve()) if js.is_file() else None
@@ -621,32 +756,38 @@ def sanitize_existing_docs_filenames(
     docs_root: str | Path,
     registry: DocRegistry = DEFAULT_REGISTRY,
 ) -> list[dict[str, str]]:
-    """Rename unsanitized files under the registry folder (and matching sidecars / FMP paths).
+    """Rename unsanitized files under docs/markdown/json (and matching FMP paths).
 
     Returns a list of ``{from, to}`` renames for source files.
     """
     root = Path(docs_root)
+    migrate_flat_registry_layout(root, registry)
+    ensure_registry_layout(root, registry)
     docs_path = docs_dir(root, registry)
-    docs_path.mkdir(parents=True, exist_ok=True)
+    md_folder = markdown_dir(root, registry)
+    json_folder = json_dir(root, registry)
     renames: list[dict[str, str]] = []
     source_suffixes = _source_suffixes_for(registry)
 
-    # Group by current stem so pdf/md/json (or xlsx/json) move together.
+    # Group by stem across docs / markdown / json.
     by_stem: dict[str, list[Path]] = {}
-    if not docs_path.is_dir():
-        return renames
-    for path in list(docs_path.iterdir()):
-        if not path.is_file():
+    for folder in (docs_path, md_folder, json_folder):
+        if not folder.is_dir():
             continue
-        by_stem.setdefault(path.stem, []).append(path)
+        for path in list(folder.iterdir()):
+            if not path.is_file():
+                continue
+            by_stem.setdefault(path.stem, []).append(path)
 
     stem_map: dict[str, str] = {}  # old_stem → new_stem
     for old_stem, paths in sorted(by_stem.items()):
         # Prefer sanitizing from a source file name if present.
         source = None
         for p in paths:
-            if p.suffix.lower() in source_suffixes and not _is_sidecar(
-                p, docs_path, registry
+            if (
+                p.parent.resolve() == docs_path.resolve()
+                and p.suffix.lower() in source_suffixes
+                and not _is_sidecar(p, docs_path, registry)
             ):
                 source = p
                 break
@@ -658,8 +799,7 @@ def sanitize_existing_docs_filenames(
         # Collision: if target stem already occupied by other files, skip.
         conflict = False
         for p in paths:
-            dest = docs_path / f"{new_stem}{p.suffix.lower() if p.suffix else p.suffix}"
-            # Allow replacing our own renamed path; block unrelated existing files.
+            dest = p.parent / f"{new_stem}{p.suffix.lower() if p.suffix else p.suffix}"
             if dest.exists() and dest.resolve() not in {x.resolve() for x in paths}:
                 conflict = True
                 break
@@ -671,7 +811,7 @@ def sanitize_existing_docs_filenames(
         moved: list[tuple[str, Path]] = []
         for path in by_stem.get(old_stem, []):
             ext = path.suffix.lower() if path.suffix else path.suffix
-            dest = docs_path / f"{new_stem}{ext}"
+            dest = path.parent / f"{new_stem}{ext}"
             if path.resolve() == dest.resolve() or dest.exists():
                 continue
             old_name = path.name
@@ -688,7 +828,6 @@ def sanitize_existing_docs_filenames(
                     text = ""
                 if text:
                     updated = text
-                    # Prefer full path rewrite when possible.
                     updated = updated.replace(str(path), str(dest.resolve()))
                     updated = updated.replace(old_name, dest.name)
                     updated = updated.replace(old_stem, new_stem)
@@ -696,6 +835,8 @@ def sanitize_existing_docs_filenames(
                         dest.write_text(updated, encoding="utf-8")
 
         for old_name, dest in moved:
+            if dest.parent.resolve() != docs_path.resolve():
+                continue
             if dest.suffix.lower() in {
                 ".pdf",
                 ".txt",
@@ -744,17 +885,22 @@ def _fixup_paths_after_filename_sanitize(
         old = Path(line)
         new_stem = stem_map.get(old.stem)
         if not new_stem:
-            # Also try matching basename with spaces already partially fixed.
             continue
-        # Prefer the same folder the source lived in (projects or drawings).
-        parent = old.parent if old.parent.is_dir() else (docs_root / PROJECTS_DIR_NAME)
+        parent = old.parent if old.parent.is_dir() else (
+            docs_root / PROJECTS_DIR_NAME / DOCS_SUBDIR_NAME
+        )
         new_path = parent / f"{new_stem}{old.suffix.lower()}"
         if not new_path.is_file():
-            # Fall back to projects / drawings roots.
             for dirname in (PROJECTS_DIR_NAME, DRAWINGS_DIR_NAME):
-                cand = docs_root / dirname / f"{new_stem}{old.suffix.lower()}"
-                if cand.is_file():
-                    new_path = cand
+                for sub in (DOCS_SUBDIR_NAME, ""):
+                    base = docs_root / dirname
+                    cand = (base / sub / f"{new_stem}{old.suffix.lower()}") if sub else (
+                        base / f"{new_stem}{old.suffix.lower()}"
+                    )
+                    if cand.is_file():
+                        new_path = cand
+                        break
+                if new_path.is_file():
                     break
         if not new_path.is_file():
             continue
@@ -779,7 +925,8 @@ def sync_doc_list_with_filesystem(
     registry: DocRegistry = DEFAULT_REGISTRY,
 ) -> dict[str, Any]:
     """Ensure the registry folder exists, sanitize filenames, rebuild list JSON."""
-    docs_dir(docs_root, registry).mkdir(parents=True, exist_ok=True)
+    migrate_flat_registry_layout(docs_root, registry)
+    ensure_registry_layout(docs_root, registry)
     sanitize_existing_docs_filenames(docs_root, registry)
     return rebuild_doc_list(docs_root, user_id=user_id, registry=registry)
 

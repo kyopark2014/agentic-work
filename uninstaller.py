@@ -2708,8 +2708,27 @@ def main():
             "confirmation prompt (default: ask, default answer no)"
         ),
     )
+    parser.add_argument(
+        "--aws-context-only",
+        action="store_true",
+        help=(
+            "Delete only the AWS Context stack (Managed KB agentic-work-context, "
+            "Agent Context, Glue/KB connections, Context IAM, search-context MCP)."
+        ),
+    )
+    parser.add_argument(
+        "--skip-aws-context",
+        action="store_true",
+        help="Skip AWS Context stack cleanup during a full uninstall.",
+    )
     
     args = parser.parse_args()
+
+    if args.aws_context_only:
+        from aws_context_stack import uninstall_aws_context_stack
+
+        uninstall_aws_context_stack(yes=args.yes, skip_search_context=False)
+        return
     
     logger.info("="*60)
     logger.info("Starting AWS Infrastructure Cleanup")
@@ -2733,6 +2752,17 @@ def main():
     start_time = time.time()
     
     try:
+        # Context stack first (Managed KB + MCP) before bucket/legacy KB teardown.
+        if not args.skip_aws_context:
+            try:
+                from aws_context_stack import uninstall_aws_context_stack
+
+                uninstall_aws_context_stack(yes=True, skip_search_context=False)
+            except Exception as e:
+                logger.warning("AWS Context stack uninstall issue (continuing): %s", e)
+        else:
+            logger.info("Skipping AWS Context stack (--skip-aws-context)")
+
         delete_cloudfront_distributions()
         if uninstall_agent_runtime("langgraph"):
             logger.info("Langgraph agent runtime uninstalled...")

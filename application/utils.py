@@ -240,7 +240,7 @@ def _ensure_documents_on_path() -> str:
 
 
 def ensure_user_documents_dir(user_id: str | None) -> str:
-    """Create ``{user}/documents``, ``projects/``, ``drawings/``, ``out/``, …."""
+    """Create ``{user}/documents`` with ``projects|drawings/{docs,markdown,json}``."""
     segment = sanitize_user_path_segment(user_id)
     if not segment:
         raise ValueError(
@@ -251,7 +251,13 @@ def ensure_user_documents_dir(user_id: str | None) -> str:
     for name in (
         "",
         "projects",
+        os.path.join("projects", "docs"),
+        os.path.join("projects", "markdown"),
+        os.path.join("projects", "json"),
         "drawings",
+        os.path.join("drawings", "docs"),
+        os.path.join("drawings", "markdown"),
+        os.path.join("drawings", "json"),
         "out",
         os.path.join("out", "converted"),
         os.path.join("out", "converted", ".pdf_pages"),
@@ -264,16 +270,24 @@ def ensure_user_documents_dir(user_id: str | None) -> str:
             PROJECTS,
             doc_list_path,
             empty_doc_list,
+            ensure_registry_layout,
+            migrate_flat_registry_layout,
             save_doc_list,
             sync_doc_list_with_filesystem,
         )
 
-        if not doc_list_path(docs_dir, PROJECTS).is_file():
-            projects = os.path.join(docs_dir, "projects")
-            has_projects = os.path.isdir(projects) and any(
-                os.path.isfile(os.path.join(projects, n)) for n in os.listdir(projects)
+        def _has_source_files(reg) -> bool:
+            migrate_flat_registry_layout(docs_dir, reg)
+            ensure_registry_layout(docs_dir, reg)
+            sources = os.path.join(docs_dir, reg.dir_name, "docs")
+            if not os.path.isdir(sources):
+                return False
+            return any(
+                os.path.isfile(os.path.join(sources, n)) for n in os.listdir(sources)
             )
-            if has_projects:
+
+        if not doc_list_path(docs_dir, PROJECTS).is_file():
+            if _has_source_files(PROJECTS):
                 sync_doc_list_with_filesystem(
                     docs_dir, user_id=segment, registry=PROJECTS
                 )
@@ -281,12 +295,12 @@ def ensure_user_documents_dir(user_id: str | None) -> str:
                 save_doc_list(
                     docs_dir, empty_doc_list(user_id=segment), registry=PROJECTS
                 )
+        else:
+            migrate_flat_registry_layout(docs_dir, PROJECTS)
+            ensure_registry_layout(docs_dir, PROJECTS)
+
         if not doc_list_path(docs_dir, DRAWINGS).is_file():
-            drawings = os.path.join(docs_dir, "drawings")
-            has_drawings = os.path.isdir(drawings) and any(
-                os.path.isfile(os.path.join(drawings, n)) for n in os.listdir(drawings)
-            )
-            if has_drawings:
+            if _has_source_files(DRAWINGS):
                 sync_doc_list_with_filesystem(
                     docs_dir, user_id=segment, registry=DRAWINGS
                 )
@@ -294,6 +308,9 @@ def ensure_user_documents_dir(user_id: str | None) -> str:
                 save_doc_list(
                     docs_dir, empty_doc_list(user_id=segment), registry=DRAWINGS
                 )
+        else:
+            migrate_flat_registry_layout(docs_dir, DRAWINGS)
+            ensure_registry_layout(docs_dir, DRAWINGS)
     except Exception:
         logger.debug("documents doc_list ensure skipped", exc_info=True)
     logger.debug("user documents dir ready: %s", docs_dir)
@@ -309,7 +326,27 @@ def documents_out_dir(user_id: str | None = None) -> str:
 
 
 def documents_projects_dir(user_id: str | None = None) -> str:
+    """Registry root: ``…/documents/projects`` (contains docs/markdown/json)."""
     return os.path.join(get_user_documents_dir(user_id), "projects")
+
+
+def documents_projects_docs_dir(user_id: str | None = None) -> str:
+    """Originals: ``…/documents/projects/docs``."""
+    path = os.path.join(documents_projects_dir(user_id), "docs")
+    os.makedirs(path, exist_ok=True)
+    return path
+
+
+def documents_projects_markdown_dir(user_id: str | None = None) -> str:
+    path = os.path.join(documents_projects_dir(user_id), "markdown")
+    os.makedirs(path, exist_ok=True)
+    return path
+
+
+def documents_projects_json_dir(user_id: str | None = None) -> str:
+    path = os.path.join(documents_projects_dir(user_id), "json")
+    os.makedirs(path, exist_ok=True)
+    return path
 
 
 def documents_project_list_path(user_id: str | None = None) -> str:
@@ -317,7 +354,26 @@ def documents_project_list_path(user_id: str | None = None) -> str:
 
 
 def documents_drawings_dir(user_id: str | None = None) -> str:
+    """Registry root: ``…/documents/drawings`` (contains docs/markdown/json)."""
     return os.path.join(get_user_documents_dir(user_id), "drawings")
+
+
+def documents_drawings_docs_dir(user_id: str | None = None) -> str:
+    path = os.path.join(documents_drawings_dir(user_id), "docs")
+    os.makedirs(path, exist_ok=True)
+    return path
+
+
+def documents_drawings_markdown_dir(user_id: str | None = None) -> str:
+    path = os.path.join(documents_drawings_dir(user_id), "markdown")
+    os.makedirs(path, exist_ok=True)
+    return path
+
+
+def documents_drawings_json_dir(user_id: str | None = None) -> str:
+    path = os.path.join(documents_drawings_dir(user_id), "json")
+    os.makedirs(path, exist_ok=True)
+    return path
 
 
 def documents_drawings_list_path(user_id: str | None = None) -> str:
@@ -348,14 +404,22 @@ def save_documents_project_upload(
     *,
     user_id: str | None = None,
 ) -> dict[str, object]:
-    """Sanitize filename, write into ``{user}/documents/projects``, update project_list."""
+    """Sanitize filename, write into ``{user}/documents/projects/docs``, update project_list."""
     if data is None or len(data) == 0:
         raise ValueError("저장할 파일이 없습니다.")
 
     root = ensure_user_documents_dir(user_id)
-    projects = os.path.join(root, "projects")
-    os.makedirs(projects, exist_ok=True)
-    dest, safe_name, original_name = _documents_docs_dest_path(projects, filename)
+    try:
+        _ensure_documents_on_path()
+        from doc_list import PROJECTS, ensure_registry_layout, migrate_flat_registry_layout
+
+        migrate_flat_registry_layout(root, PROJECTS)
+        ensure_registry_layout(root, PROJECTS)
+    except Exception:
+        pass
+    projects = documents_projects_dir(user_id)
+    sources = documents_projects_docs_dir(user_id)
+    dest, safe_name, original_name = _documents_docs_dest_path(sources, filename)
     overwritten = os.path.isfile(dest)
     with open(dest, "wb") as f:
         f.write(data)
@@ -384,8 +448,8 @@ def save_documents_project_upload(
     return {
         "documents_dir": root,
         "projects_dir": projects,
-        "docs_dir": projects,
-        "raw_dir": projects,
+        "docs_dir": sources,
+        "raw_dir": sources,
         "saved": {
             "name": safe_name,
             "original_filename": original_name,
@@ -405,14 +469,22 @@ def save_documents_drawing_upload(
     *,
     user_id: str | None = None,
 ) -> dict[str, object]:
-    """Sanitize filename, write into ``{user}/documents/drawings``, update drawings_list."""
+    """Sanitize filename, write into ``{user}/documents/drawings/docs``, update drawings_list."""
     if data is None or len(data) == 0:
         raise ValueError("저장할 파일이 없습니다.")
 
     root = ensure_user_documents_dir(user_id)
-    drawings = os.path.join(root, "drawings")
-    os.makedirs(drawings, exist_ok=True)
-    dest, safe_name, original_name = _documents_docs_dest_path(drawings, filename)
+    try:
+        _ensure_documents_on_path()
+        from doc_list import DRAWINGS, ensure_registry_layout, migrate_flat_registry_layout
+
+        migrate_flat_registry_layout(root, DRAWINGS)
+        ensure_registry_layout(root, DRAWINGS)
+    except Exception:
+        pass
+    drawings = documents_drawings_dir(user_id)
+    sources = documents_drawings_docs_dir(user_id)
+    dest, safe_name, original_name = _documents_docs_dest_path(sources, filename)
     overwritten = os.path.isfile(dest)
     with open(dest, "wb") as f:
         f.write(data)
@@ -441,8 +513,8 @@ def save_documents_drawing_upload(
     return {
         "documents_dir": root,
         "drawings_dir": drawings,
-        "docs_dir": drawings,
-        "raw_dir": drawings,
+        "docs_dir": sources,
+        "raw_dir": sources,
         "saved": {
             "name": safe_name,
             "original_filename": original_name,
@@ -456,17 +528,16 @@ def save_documents_drawing_upload(
     }
 
 
-def list_documents_project_files(user_id: str | None = None) -> list[dict[str, object]]:
-    projects = documents_projects_dir(user_id)
-    if not os.path.isdir(projects):
+def _list_documents_source_files(sources_dir: str) -> list[dict[str, object]]:
+    if not os.path.isdir(sources_dir):
         return []
     out: list[dict[str, object]] = []
     try:
-        names = sorted(os.listdir(projects))
+        names = sorted(os.listdir(sources_dir))
     except OSError:
         return []
     for name in names:
-        path = os.path.join(projects, name)
+        path = os.path.join(sources_dir, name)
         if not os.path.isfile(path):
             continue
         try:
@@ -476,28 +547,28 @@ def list_documents_project_files(user_id: str | None = None) -> list[dict[str, o
             continue
         out.append({"name": name, "path": path, "bytes": size, "mtime": mtime})
     return out
+
+
+def list_documents_project_files(user_id: str | None = None) -> list[dict[str, object]]:
+    try:
+        _ensure_documents_on_path()
+        from doc_list import PROJECTS, migrate_flat_registry_layout
+
+        migrate_flat_registry_layout(get_user_documents_dir(user_id), PROJECTS)
+    except Exception:
+        pass
+    return _list_documents_source_files(documents_projects_docs_dir(user_id))
 
 
 def list_documents_drawing_files(user_id: str | None = None) -> list[dict[str, object]]:
-    drawings = documents_drawings_dir(user_id)
-    if not os.path.isdir(drawings):
-        return []
-    out: list[dict[str, object]] = []
     try:
-        names = sorted(os.listdir(drawings))
-    except OSError:
-        return []
-    for name in names:
-        path = os.path.join(drawings, name)
-        if not os.path.isfile(path):
-            continue
-        try:
-            size = os.path.getsize(path)
-            mtime = os.path.getmtime(path)
-        except OSError:
-            continue
-        out.append({"name": name, "path": path, "bytes": size, "mtime": mtime})
-    return out
+        _ensure_documents_on_path()
+        from doc_list import DRAWINGS, migrate_flat_registry_layout
+
+        migrate_flat_registry_layout(get_user_documents_dir(user_id), DRAWINGS)
+    except Exception:
+        pass
+    return _list_documents_source_files(documents_drawings_docs_dir(user_id))
 
 
 def is_documents_foundation_model_parser_enabled(user_id: str | None) -> bool:
@@ -2493,11 +2564,39 @@ DOCUMENTS_S3_PREFIX = "session-uploads"
 MAX_DOCUMENTS_DOC_BYTES = 2 * 1024 * 1024 * 1024  # 2 GiB
 
 
-def documents_projects_s3_key(file_name: str, user_id: str | None = None) -> str:
-    """Build ``session-uploads/{user}/documents/projects/{file}`` staging key."""
+def _documents_kind_s3_key(
+    kind: str,
+    subdir: str,
+    file_name: str,
+    user_id: str | None = None,
+) -> str:
+    """Build ``session-uploads/{user}/documents/{projects|drawings}/{subdir}/{file}``."""
     segment = sanitize_user_path_segment(user_id) or "default"
     safe_name = nfc_filename(file_name, default="upload.bin")
-    return f"{DOCUMENTS_S3_PREFIX}/{segment}/documents/projects/{safe_name}"
+    kind_norm = "drawings" if kind == "drawing" else "projects"
+    sub = (subdir or "docs").strip("/") or "docs"
+    return f"{DOCUMENTS_S3_PREFIX}/{segment}/documents/{kind_norm}/{sub}/{safe_name}"
+
+
+def documents_projects_s3_key(file_name: str, user_id: str | None = None) -> str:
+    """Build ``session-uploads/{user}/documents/projects/docs/{file}`` staging key."""
+    return _documents_kind_s3_key("project", "docs", file_name, user_id=user_id)
+
+
+def documents_projects_markdown_s3_key(
+    file_name: str, user_id: str | None = None
+) -> str:
+    safe_name = nfc_filename(file_name, default="document.md")
+    if not safe_name.lower().endswith(".md"):
+        safe_name = f"{os.path.splitext(safe_name)[0]}.md"
+    return _documents_kind_s3_key("project", "markdown", safe_name, user_id=user_id)
+
+
+def documents_projects_json_s3_key(file_name: str, user_id: str | None = None) -> str:
+    safe_name = nfc_filename(file_name, default="document.json")
+    if not safe_name.lower().endswith(".json"):
+        safe_name = f"{os.path.splitext(safe_name)[0]}.json"
+    return _documents_kind_s3_key("project", "json", safe_name, user_id=user_id)
 
 
 def generate_documents_projects_presigned_put(
@@ -2579,9 +2678,17 @@ def materialize_documents_projects_from_s3(
         PROJECTS = None  # type: ignore[assignment]
 
     root = ensure_user_documents_dir(user_id)
-    projects = os.path.join(root, "projects")
-    os.makedirs(projects, exist_ok=True)
-    dest_path = os.path.join(projects, safe_name)
+    try:
+        from doc_list import ensure_registry_layout, migrate_flat_registry_layout
+
+        if PROJECTS is not None:
+            migrate_flat_registry_layout(root, PROJECTS)
+            ensure_registry_layout(root, PROJECTS)
+    except Exception:
+        pass
+    projects = documents_projects_dir(user_id)
+    sources = documents_projects_docs_dir(user_id)
+    dest_path = os.path.join(sources, safe_name)
     overwritten = os.path.isfile(dest_path)
 
     try:
@@ -2615,8 +2722,8 @@ def materialize_documents_projects_from_s3(
         return {
             "documents_dir": root,
             "projects_dir": projects,
-            "docs_dir": projects,
-            "raw_dir": projects,
+            "docs_dir": sources,
+            "raw_dir": sources,
             "saved": {
                 "name": safe_name,
                 "original_filename": original,
@@ -2641,9 +2748,24 @@ def materialize_documents_projects_from_s3(
 
 
 def documents_drawings_s3_key(file_name: str, user_id: str | None = None) -> str:
-    segment = sanitize_user_path_segment(user_id) or "default"
-    safe_name = nfc_filename(file_name, default="upload.bin")
-    return f"{DOCUMENTS_S3_PREFIX}/{segment}/documents/drawings/{safe_name}"
+    """Build ``session-uploads/{user}/documents/drawings/docs/{file}`` staging key."""
+    return _documents_kind_s3_key("drawing", "docs", file_name, user_id=user_id)
+
+
+def documents_drawings_markdown_s3_key(
+    file_name: str, user_id: str | None = None
+) -> str:
+    safe_name = nfc_filename(file_name, default="document.md")
+    if not safe_name.lower().endswith(".md"):
+        safe_name = f"{os.path.splitext(safe_name)[0]}.md"
+    return _documents_kind_s3_key("drawing", "markdown", safe_name, user_id=user_id)
+
+
+def documents_drawings_json_s3_key(file_name: str, user_id: str | None = None) -> str:
+    safe_name = nfc_filename(file_name, default="document.json")
+    if not safe_name.lower().endswith(".json"):
+        safe_name = f"{os.path.splitext(safe_name)[0]}.json"
+    return _documents_kind_s3_key("drawing", "json", safe_name, user_id=user_id)
 
 
 def generate_documents_drawings_presigned_put(
@@ -2725,9 +2847,17 @@ def materialize_documents_drawings_from_s3(
         DRAWINGS = None  # type: ignore[assignment]
 
     root = ensure_user_documents_dir(user_id)
-    drawings = os.path.join(root, "drawings")
-    os.makedirs(drawings, exist_ok=True)
-    dest_path = os.path.join(drawings, safe_name)
+    try:
+        from doc_list import ensure_registry_layout, migrate_flat_registry_layout
+
+        if DRAWINGS is not None:
+            migrate_flat_registry_layout(root, DRAWINGS)
+            ensure_registry_layout(root, DRAWINGS)
+    except Exception:
+        pass
+    drawings = documents_drawings_dir(user_id)
+    sources = documents_drawings_docs_dir(user_id)
+    dest_path = os.path.join(sources, safe_name)
     overwritten = os.path.isfile(dest_path)
 
     try:
@@ -2761,8 +2891,8 @@ def materialize_documents_drawings_from_s3(
         return {
             "documents_dir": root,
             "drawings_dir": drawings,
-            "docs_dir": drawings,
-            "raw_dir": drawings,
+            "docs_dir": sources,
+            "raw_dir": sources,
             "saved": {
                 "name": safe_name,
                 "original_filename": original,
@@ -2786,77 +2916,154 @@ def materialize_documents_drawings_from_s3(
         return None
 
 
-def documents_project_pdf_public_url(
-    file_name: str, user_id: str | None = None
+def documents_docs_public_url(
+    file_name: str,
+    user_id: str | None = None,
+    *,
+    kind: str = "project",
 ) -> str | None:
+    """CloudFront URL for an original under ``…/documents/{projects|drawings}/docs/``."""
     if not sharing_url:
         return None
     safe_name = nfc_filename(file_name)
     if not safe_name:
         return None
     segment = sanitize_user_path_segment(user_id) or "default"
+    kind_norm = "drawings" if kind == "drawing" else "projects"
     relative = (
-        f"{DOCUMENTS_S3_PREFIX}/{parse.quote(segment)}/documents/projects/"
+        f"{DOCUMENTS_S3_PREFIX}/{parse.quote(segment)}/documents/{kind_norm}/docs/"
         f"{parse.quote(safe_name)}"
     )
     return f"{sharing_url.rstrip('/')}/{relative}"
+
+
+def documents_project_pdf_public_url(
+    file_name: str, user_id: str | None = None
+) -> str | None:
+    return documents_docs_public_url(file_name, user_id=user_id, kind="project")
 
 
 def documents_drawing_pdf_public_url(
     file_name: str, user_id: str | None = None
 ) -> str | None:
-    if not sharing_url:
-        return None
-    safe_name = nfc_filename(file_name)
-    if not safe_name:
-        return None
-    segment = sanitize_user_path_segment(user_id) or "default"
-    relative = (
-        f"{DOCUMENTS_S3_PREFIX}/{parse.quote(segment)}/documents/drawings/"
-        f"{parse.quote(safe_name)}"
-    )
-    return f"{sharing_url.rstrip('/')}/{relative}"
+    return documents_docs_public_url(file_name, user_id=user_id, kind="drawing")
 
 
-def documents_md_artifacts_s3_key(file_name: str, user_id: str | None = None) -> str:
-    segment = sanitize_user_path_segment(user_id) or "default"
-    safe_name = nfc_filename(file_name, default="document.md")
+def documents_markdown_metadata_s3_key(
+    md_file_name: str,
+    user_id: str | None = None,
+    *,
+    kind: str = "project",
+) -> str:
+    """``…/markdown/{stem}.md.metadata.json`` next to the markdown object."""
+    safe_name = nfc_filename(md_file_name, default="document.md")
     if not safe_name.lower().endswith(".md"):
         safe_name = f"{os.path.splitext(safe_name)[0]}.md"
-    project = (projectName or "default").strip().strip("/") or "default"
-    return f"artifacts/{project}/{segment}/md/{safe_name}"
+    meta_name = f"{safe_name}.metadata.json"
+    return _documents_kind_s3_key(
+        "drawing" if kind == "drawing" else "project",
+        "markdown",
+        meta_name,
+        user_id=user_id,
+    )
+
+
+def documents_md_artifacts_s3_key(
+    file_name: str,
+    user_id: str | None = None,
+    *,
+    kind: str = "project",
+) -> str:
+    """Primary markdown key: ``…/documents/{projects|drawings}/markdown/{file}``."""
+    if kind == "drawing":
+        return documents_drawings_markdown_s3_key(file_name, user_id=user_id)
+    return documents_projects_markdown_s3_key(file_name, user_id=user_id)
+
+
+def documents_json_s3_key(
+    file_name: str,
+    user_id: str | None = None,
+    *,
+    kind: str = "project",
+) -> str:
+    if kind == "drawing":
+        return documents_drawings_json_s3_key(file_name, user_id=user_id)
+    return documents_projects_json_s3_key(file_name, user_id=user_id)
 
 
 def documents_md_runtime_workspace_s3_key(
-    file_name: str, user_id: str | None = None
+    file_name: str,
+    user_id: str | None = None,
+    *,
+    kind: str = "project",
 ) -> str:
+    """Runtime mirror under ``{user}/documents/{projects|drawings}/markdown/``."""
     segment = sanitize_user_path_segment(user_id) or "default"
     safe_name = nfc_filename(file_name, default="document.md")
     if not safe_name.lower().endswith(".md"):
         safe_name = f"{os.path.splitext(safe_name)[0]}.md"
-    return session_object_key(segment, "artifacts", "md", safe_name)
+    kind_norm = "drawings" if kind == "drawing" else "projects"
+    return session_object_key(segment, "documents", kind_norm, "markdown", safe_name)
+
+
+def documents_json_runtime_workspace_s3_key(
+    file_name: str,
+    user_id: str | None = None,
+    *,
+    kind: str = "project",
+) -> str:
+    segment = sanitize_user_path_segment(user_id) or "default"
+    safe_name = nfc_filename(file_name, default="document.json")
+    if not safe_name.lower().endswith(".json"):
+        safe_name = f"{os.path.splitext(safe_name)[0]}.json"
+    kind_norm = "drawings" if kind == "drawing" else "projects"
+    return session_object_key(segment, "documents", kind_norm, "json", safe_name)
 
 
 def documents_md_artifacts_public_url(
-    file_name: str, user_id: str | None = None
+    file_name: str,
+    user_id: str | None = None,
+    *,
+    kind: str = "project",
 ) -> str | None:
     if not sharing_url:
         return None
-    key = documents_md_artifacts_s3_key(file_name, user_id=user_id)
+    key = documents_md_artifacts_s3_key(file_name, user_id=user_id, kind=kind)
     parts = [parse.quote(p) for p in key.split("/")]
     return f"{sharing_url.rstrip('/')}/{'/'.join(parts)}"
 
 
 def documents_md_local_artifacts_path(
-    file_name: str, user_id: str | None = None
+    file_name: str,
+    user_id: str | None = None,
+    *,
+    kind: str = "project",
 ) -> str:
-    artifacts = ensure_user_artifacts_dir(user_id)
-    md_dir = os.path.join(artifacts, "md")
-    os.makedirs(md_dir, exist_ok=True)
+    """Local markdown under ``documents/{projects|drawings}/markdown/``."""
+    if kind == "drawing":
+        md_dir = documents_drawings_markdown_dir(user_id)
+    else:
+        md_dir = documents_projects_markdown_dir(user_id)
     safe_name = nfc_filename(file_name, default="document.md")
     if not safe_name.lower().endswith(".md"):
         safe_name = f"{os.path.splitext(safe_name)[0]}.md"
     return os.path.join(md_dir, safe_name)
+
+
+def documents_json_local_path(
+    file_name: str,
+    user_id: str | None = None,
+    *,
+    kind: str = "project",
+) -> str:
+    if kind == "drawing":
+        folder = documents_drawings_json_dir(user_id)
+    else:
+        folder = documents_projects_json_dir(user_id)
+    safe_name = nfc_filename(file_name, default="document.json")
+    if not safe_name.lower().endswith(".json"):
+        safe_name = f"{os.path.splitext(safe_name)[0]}.json"
+    return os.path.join(folder, safe_name)
 
 
 def _documents_head_s3_object_quiet(s3_key: str) -> dict | None:
@@ -2873,13 +3080,259 @@ def _documents_head_s3_object_quiet(s3_key: str) -> dict | None:
         return None
 
 
+def _publish_documents_file_to_s3(
+    local_path: str,
+    *,
+    s3_key: str,
+    runtime_key: str | None,
+    public_url: str | None,
+    file_name: str,
+    default_content_type: str,
+) -> dict:
+    from pathlib import Path
+
+    src = Path(local_path)
+    result = {
+        "file_name": file_name,
+        "local_path": str(src.resolve()) if src.is_file() else local_path,
+        "s3_key": s3_key,
+        "runtime_s3_key": runtime_key,
+        "url": public_url,
+        "uploaded": False,
+        "runtime_mirrored": False,
+    }
+    if not src.is_file():
+        return result
+    if not s3_bucket:
+        logger.warning("s3_bucket not configured; documents file kept local only: %s", src)
+        return result
+
+    try:
+        src_stat = src.stat()
+        head = _documents_head_s3_object_quiet(s3_key)
+        runtime_head = (
+            _documents_head_s3_object_quiet(runtime_key) if runtime_key else None
+        )
+        size_ok = head and int(head.get("content_length") or 0) == src_stat.st_size
+        runtime_ok = (
+            True
+            if not runtime_key
+            else (
+                runtime_head
+                and int(runtime_head.get("content_length") or 0) == src_stat.st_size
+            )
+        )
+        if size_ok and runtime_ok:
+            result["uploaded"] = True
+            result["runtime_mirrored"] = bool(runtime_key)
+            result["skipped"] = True
+            result["bytes"] = src_stat.st_size
+            return result
+
+        with _without_env_proxies():
+            s3_client = boto3.client(service_name="s3", region_name=bedrock_region)
+            content_type = get_contents_type(file_name)
+            if content_type == "no info":
+                content_type = default_content_type
+            with open(src, "rb") as f:
+                body = f.read()
+            put_kwargs = {
+                "Bucket": s3_bucket,
+                "Body": body,
+                "ContentType": content_type,
+                "CacheControl": "no-cache, max-age=0, must-revalidate",
+            }
+            s3_client.put_object(Key=s3_key, **put_kwargs)
+            result["uploaded"] = True
+            result["bytes"] = len(body)
+            if runtime_key:
+                try:
+                    s3_client.put_object(Key=runtime_key, **put_kwargs)
+                    result["runtime_mirrored"] = True
+                except Exception:
+                    logger.exception(
+                        "Documents Runtime workspace mirror failed key=%s", runtime_key
+                    )
+        return result
+    except Exception:
+        logger.error(
+            "Error publishing documents file key=%s: %s",
+            s3_key,
+            traceback.format_exc(),
+        )
+        return result
+
+
+def build_documents_md_metadata_document(
+    *,
+    owners: list[str] | tuple[str, ...] | None,
+    original_url: str,
+    team: str = "mycompany",
+    is_confidential: bool = False,
+    created_time: int | float | None = None,
+) -> dict:
+    """Bedrock KB ``.metadata.json`` body (rag-managed-kb format + ``original_url``).
+
+    Managed KB accepts STRING / NUMBER / STRING_LIST only (BOOLEAN rejected).
+    ``original_url`` is the CloudFront URL for the source file under ``docs/``.
+    """
+    from datetime import datetime, timezone
+
+    owner_list = [o.strip() for o in (owners or []) if o and str(o).strip()]
+    if not owner_list:
+        owner_list = ["default"]
+
+    if created_time is None:
+        created_time = int(datetime.now(timezone.utc).timestamp())
+    else:
+        created_time = int(created_time)
+
+    def _attr(
+        attr_type: str,
+        *,
+        string_value: str | None = None,
+        number_value: float | int | None = None,
+        string_list_value: list[str] | None = None,
+    ) -> dict:
+        value: dict = {"type": attr_type}
+        if attr_type == "STRING":
+            value["stringValue"] = string_value or ""
+        elif attr_type == "NUMBER":
+            value["numberValue"] = number_value if number_value is not None else 0
+        elif attr_type == "STRING_LIST":
+            value["stringListValue"] = list(string_list_value or [])
+        else:
+            raise ValueError(f"Unsupported metadata type: {attr_type}")
+        return {"value": value, "includeForEmbedding": False}
+
+    # Per-document ACL for Managed KB (S3 ACL-aware data sources).
+    # Name must match the email used in global ACL / TIP identity.
+    access_control_list = [
+        {"Name": owner, "Type": "USER", "Access": "ALLOW"}
+        for owner in owner_list
+        if owner and owner != "default"
+    ]
+
+    doc: dict = {
+        "metadataAttributes": {
+            "owner": _attr("STRING_LIST", string_list_value=owner_list),
+            "team": _attr("STRING", string_value=team),
+            "created_time": _attr("NUMBER", number_value=created_time),
+            "is_confidential": _attr(
+                "STRING",
+                string_value="true" if is_confidential else "false",
+            ),
+            "original_url": _attr("STRING", string_value=original_url or ""),
+        }
+    }
+    if access_control_list:
+        doc["accessControlList"] = access_control_list
+    return doc
+
+
+def write_documents_md_metadata_sidecar(
+    md_path: str,
+    *,
+    user_id: str | None,
+    source_file_name: str,
+    kind: str = "project",
+    team: str = "mycompany",
+    is_confidential: bool = False,
+) -> str | None:
+    """Write ``{md_name}.metadata.json`` next to *md_path*; return sidecar path."""
+    from pathlib import Path
+
+    md = Path(md_path)
+    if not md.name.lower().endswith(".md"):
+        return None
+    kind_norm = "drawing" if kind == "drawing" else "project"
+    original_url = (
+        documents_docs_public_url(source_file_name, user_id=user_id, kind=kind_norm)
+        or ""
+    )
+    segment = sanitize_user_path_segment(user_id) or "default"
+    doc = build_documents_md_metadata_document(
+        owners=[segment],
+        original_url=original_url,
+        team=team,
+        is_confidential=is_confidential,
+    )
+    sidecar = md.with_name(f"{md.name}.metadata.json")
+    try:
+        sidecar.write_text(
+            json.dumps(doc, ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8",
+        )
+    except OSError:
+        logger.exception("Failed to write documents md metadata: %s", sidecar)
+        return None
+    return str(sidecar.resolve())
+
+
+def publish_documents_markdown_metadata_to_s3(
+    metadata_path: str,
+    user_id: str | None = None,
+    *,
+    md_file_name: str | None = None,
+    kind: str = "project",
+) -> dict | None:
+    """Upload ``{md}.metadata.json`` to the markdown S3 prefix."""
+    from pathlib import Path
+
+    src = Path(metadata_path)
+    if not src.is_file():
+        return None
+    kind_norm = "drawing" if kind == "drawing" else "project"
+    md_name = nfc_filename(md_file_name or "", default="")
+    if not md_name:
+        # ``report.md.metadata.json`` → ``report.md``
+        name = src.name
+        if name.endswith(".metadata.json"):
+            md_name = name[: -len(".metadata.json")]
+        else:
+            md_name = name
+    if not md_name.lower().endswith(".md"):
+        md_name = f"{os.path.splitext(md_name)[0]}.md"
+
+    meta_name = f"{md_name}.metadata.json"
+    # Keep sidecar next to local markdown.
+    local_md = documents_md_local_artifacts_path(md_name, user_id=user_id, kind=kind_norm)
+    local_dest = os.path.join(os.path.dirname(local_md), meta_name)
+    try:
+        if os.path.abspath(str(src)) != os.path.abspath(local_dest):
+            import shutil
+
+            os.makedirs(os.path.dirname(local_dest), exist_ok=True)
+            shutil.copy2(src, local_dest)
+    except Exception:
+        logger.exception("Failed to copy documents md metadata: %s", src)
+        local_dest = str(src.resolve())
+
+    return _publish_documents_file_to_s3(
+        local_dest,
+        s3_key=documents_markdown_metadata_s3_key(
+            md_name, user_id=user_id, kind=kind_norm
+        ),
+        runtime_key=None,
+        public_url=None,
+        file_name=meta_name,
+        default_content_type="application/json; charset=utf-8",
+    )
+
+
 def publish_documents_markdown_to_artifacts(
     md_path: str,
     user_id: str | None = None,
     *,
     file_name: str | None = None,
+    kind: str = "project",
+    source_file_name: str | None = None,
 ) -> dict | None:
-    """Copy markdown to artifacts and upload to S3 for CloudFront + Runtime."""
+    """Upload markdown + ``.metadata.json`` to ``…/markdown/`` in one shot.
+
+    Metadata is written (if missing) and uploaded **before** the markdown object
+    so both appear on S3 together — not deferred to a later enrich/list pass.
+    """
     from pathlib import Path
 
     src = Path(md_path)
@@ -2891,94 +3344,122 @@ def publish_documents_markdown_to_artifacts(
     if not name.lower().endswith(".md"):
         name = f"{os.path.splitext(name)[0]}.md"
 
-    local_dest = documents_md_local_artifacts_path(name, user_id=user_id)
+    kind_norm = "drawing" if kind == "drawing" else "project"
+    local_dest = documents_md_local_artifacts_path(name, user_id=user_id, kind=kind_norm)
     try:
-        src_stat = src.stat()
-        if (
-            os.path.isfile(local_dest)
-            and os.path.getsize(local_dest) == src_stat.st_size
-            and os.path.getmtime(local_dest) >= src_stat.st_mtime
-            and s3_bucket
-        ):
-            s3_key = documents_md_artifacts_s3_key(name, user_id=user_id)
-            runtime_key = documents_md_runtime_workspace_s3_key(name, user_id=user_id)
-            public_url = documents_md_artifacts_public_url(name, user_id=user_id)
-            head = _documents_head_s3_object_quiet(s3_key)
-            runtime_head = _documents_head_s3_object_quiet(runtime_key)
-            size_ok = (
-                head and int(head.get("content_length") or 0) == src_stat.st_size
-            )
-            runtime_ok = (
-                runtime_head
-                and int(runtime_head.get("content_length") or 0) == src_stat.st_size
-            )
-            if size_ok and runtime_ok:
-                return {
-                    "file_name": name,
-                    "local_path": local_dest,
-                    "s3_key": s3_key,
-                    "runtime_s3_key": runtime_key,
-                    "url": public_url,
-                    "uploaded": True,
-                    "runtime_mirrored": True,
-                    "skipped": True,
-                    "bytes": src_stat.st_size,
-                }
         if os.path.abspath(str(src)) != os.path.abspath(local_dest):
             import shutil
 
+            os.makedirs(os.path.dirname(local_dest), exist_ok=True)
             shutil.copy2(src, local_dest)
     except Exception:
-        logger.exception("Failed to copy documents md to local artifacts: %s", src)
+        logger.exception("Failed to copy documents md to markdown dir: %s", src)
         local_dest = str(src.resolve())
 
-    s3_key = documents_md_artifacts_s3_key(name, user_id=user_id)
-    runtime_key = documents_md_runtime_workspace_s3_key(name, user_id=user_id)
-    public_url = documents_md_artifacts_public_url(name, user_id=user_id)
-    result = {
-        "file_name": name,
-        "local_path": local_dest,
-        "s3_key": s3_key,
-        "runtime_s3_key": runtime_key,
-        "url": public_url,
-        "uploaded": False,
-        "runtime_mirrored": False,
-    }
+    # Always refresh/ensure KB metadata sidecar next to markdown first.
+    sibling = src.with_name(f"{src.name}.metadata.json")
+    if sibling.is_file() and os.path.abspath(str(sibling)) != os.path.abspath(
+        os.path.join(os.path.dirname(local_dest), f"{name}.metadata.json")
+    ):
+        try:
+            import shutil
 
-    if not s3_bucket:
-        logger.warning("s3_bucket not configured; documents md kept local only")
-        return result
+            dest_meta = os.path.join(os.path.dirname(local_dest), f"{name}.metadata.json")
+            shutil.copy2(sibling, dest_meta)
+        except Exception:
+            logger.exception("Failed to copy documents md metadata sibling: %s", sibling)
 
-    try:
-        with _without_env_proxies():
-            s3_client = boto3.client(service_name="s3", region_name=bedrock_region)
-            content_type = get_contents_type(name)
-            if content_type == "no info":
-                content_type = "text/markdown; charset=utf-8"
-            with open(local_dest, "rb") as f:
-                body = f.read()
-            put_kwargs = {
-                "Bucket": s3_bucket,
-                "Body": body,
-                "ContentType": content_type,
-                "CacheControl": "no-cache, max-age=0, must-revalidate",
-            }
-            s3_client.put_object(Key=s3_key, **put_kwargs)
-            result["uploaded"] = True
-            result["bytes"] = len(body)
-            try:
-                s3_client.put_object(Key=runtime_key, **put_kwargs)
-                result["runtime_mirrored"] = True
-            except Exception:
-                logger.exception(
-                    "Documents md Runtime workspace mirror failed key=%s", runtime_key
-                )
-        return result
-    except Exception:
-        logger.error(
-            "Error publishing documents md to artifacts: %s", traceback.format_exc()
+    written = write_documents_md_metadata_sidecar(
+        local_dest,
+        user_id=user_id,
+        source_file_name=source_file_name or name,
+        kind=kind_norm,
+    )
+    meta_src = Path(written) if written else Path(local_dest).with_name(
+        f"{name}.metadata.json"
+    )
+
+    # Upload metadata first, then markdown (+ runtime mirror) — same call site.
+    meta_pub = None
+    if meta_src.is_file():
+        meta_pub = publish_documents_markdown_metadata_to_s3(
+            str(meta_src),
+            user_id=user_id,
+            md_file_name=name,
+            kind=kind_norm,
         )
-        return result
+
+    result = _publish_documents_file_to_s3(
+        local_dest,
+        s3_key=documents_md_artifacts_s3_key(name, user_id=user_id, kind=kind_norm),
+        runtime_key=documents_md_runtime_workspace_s3_key(
+            name, user_id=user_id, kind=kind_norm
+        ),
+        public_url=documents_md_artifacts_public_url(
+            name, user_id=user_id, kind=kind_norm
+        ),
+        file_name=name,
+        default_content_type="text/markdown; charset=utf-8",
+    )
+    if result is not None and meta_pub:
+        result["metadata_s3_key"] = meta_pub.get("s3_key")
+        result["metadata_uploaded"] = bool(meta_pub.get("uploaded"))
+    return result
+
+
+def publish_documents_json_to_s3(
+    json_path: str,
+    user_id: str | None = None,
+    *,
+    file_name: str | None = None,
+    kind: str = "project",
+) -> dict | None:
+    """Upload extraction json to ``…/documents/{projects|drawings}/json/`` (+ runtime)."""
+    from pathlib import Path
+
+    src = Path(json_path)
+    if not src.is_file():
+        return None
+
+    name = nfc_filename(file_name or src.name, default="document.json")
+    if not name.lower().endswith(".json"):
+        name = f"{os.path.splitext(name)[0]}.json"
+
+    kind_norm = "drawing" if kind == "drawing" else "project"
+    local_dest = documents_json_local_path(name, user_id=user_id, kind=kind_norm)
+    try:
+        if os.path.abspath(str(src)) != os.path.abspath(local_dest):
+            import shutil
+
+            os.makedirs(os.path.dirname(local_dest), exist_ok=True)
+            shutil.copy2(src, local_dest)
+    except Exception:
+        logger.exception("Failed to copy documents json: %s", src)
+        local_dest = str(src.resolve())
+
+    return _publish_documents_file_to_s3(
+        local_dest,
+        s3_key=documents_json_s3_key(name, user_id=user_id, kind=kind_norm),
+        runtime_key=documents_json_runtime_workspace_s3_key(
+            name, user_id=user_id, kind=kind_norm
+        ),
+        public_url=None,
+        file_name=name,
+        default_content_type="application/json; charset=utf-8",
+    )
+
+
+def _documents_legacy_flat_s3_key(
+    file_name: str,
+    user_id: str | None = None,
+    *,
+    kind: str = "project",
+) -> str:
+    """Pre-split layout: ``…/documents/{projects|drawings}/{file}``."""
+    segment = sanitize_user_path_segment(user_id) or "default"
+    safe_name = nfc_filename(file_name, default="upload.bin")
+    kind_norm = "drawings" if kind == "drawing" else "projects"
+    return f"{DOCUMENTS_S3_PREFIX}/{segment}/documents/{kind_norm}/{safe_name}"
 
 
 def head_documents_pdf_on_s3(
@@ -2987,18 +3468,25 @@ def head_documents_pdf_on_s3(
     *,
     kind: str = "project",
 ) -> bool:
-    if kind == "drawing":
-        key = documents_drawings_s3_key(file_name, user_id=user_id)
-    else:
-        key = documents_projects_s3_key(file_name, user_id=user_id)
-    if not s3_bucket or not key:
+    keys = [
+        documents_pdf_s3_key_for_kind(file_name, user_id=user_id, kind=kind),
+        _documents_legacy_flat_s3_key(file_name, user_id=user_id, kind=kind),
+    ]
+    if not s3_bucket:
         return False
     try:
         s3_client = boto3.client(service_name="s3", region_name=bedrock_region)
-        s3_client.head_object(Bucket=s3_bucket, Key=key)
-        return True
+        for key in keys:
+            if not key:
+                continue
+            try:
+                s3_client.head_object(Bucket=s3_bucket, Key=key)
+                return True
+            except Exception:
+                continue
     except Exception:
         return False
+    return False
 
 
 def documents_pdf_s3_key_for_kind(
@@ -3037,13 +3525,28 @@ def stream_documents_pdf_from_s3(
 ):
     from fastapi.responses import StreamingResponse
 
-    key = documents_pdf_s3_key_for_kind(file_name, user_id=user_id, kind=kind)
-    if not s3_bucket or not key:
+    keys = [
+        documents_pdf_s3_key_for_kind(file_name, user_id=user_id, kind=kind),
+        _documents_legacy_flat_s3_key(file_name, user_id=user_id, kind=kind),
+    ]
+    if not s3_bucket:
         return None
     safe_name = nfc_filename(file_name, default="document.pdf")
+    last_key = None
     try:
         s3_client = boto3.client(service_name="s3", region_name=bedrock_region)
-        obj = s3_client.get_object(Bucket=s3_bucket, Key=key)
+        obj = None
+        for key in keys:
+            if not key:
+                continue
+            last_key = key
+            try:
+                obj = s3_client.get_object(Bucket=s3_bucket, Key=key)
+                break
+            except Exception:
+                continue
+        if obj is None:
+            return None
         body = obj["Body"]
         content_type = obj.get("ContentType") or "application/pdf"
         if content_type in ("binary/octet-stream", "no info", "application/octet-stream"):
@@ -3061,7 +3564,7 @@ def stream_documents_pdf_from_s3(
     except Exception:
         logger.error(
             "Error streaming documents pdf from S3 key=%s: %s",
-            key,
+            last_key,
             traceback.format_exc(),
         )
         return None
@@ -3076,9 +3579,13 @@ def enrich_documents_for_ui(
 ) -> list[dict]:
     """Attach pdf/md view URLs for Projects / Drawings UI."""
     if kind == "drawing":
-        docs_root = documents_drawings_dir(user_id)
+        registry_root = documents_drawings_dir(user_id)
+        sources_root = documents_drawings_docs_dir(user_id)
+        md_root = documents_drawings_markdown_dir(user_id)
     else:
-        docs_root = documents_projects_dir(user_id)
+        registry_root = documents_projects_dir(user_id)
+        sources_root = documents_projects_docs_dir(user_id)
+        md_root = documents_projects_markdown_dir(user_id)
         kind = "project"
     kind_qs = f"?kind={kind}"
 
@@ -3102,20 +3609,26 @@ def enrich_documents_for_ui(
 
         local_md = str(item.get("md_path") or "").strip()
         if local_md and not os.path.isfile(local_md) and md_name:
-            candidate = os.path.join(docs_root, md_name)
-            if os.path.isfile(candidate):
-                local_md = candidate
+            for base in (md_root, sources_root, registry_root):
+                candidate = os.path.join(base, md_name)
+                if os.path.isfile(candidate):
+                    local_md = candidate
+                    break
         elif not local_md and md_name:
-            candidate = os.path.join(docs_root, md_name)
-            if os.path.isfile(candidate):
-                local_md = candidate
+            for base in (md_root, sources_root, registry_root):
+                candidate = os.path.join(base, md_name)
+                if os.path.isfile(candidate):
+                    local_md = candidate
+                    break
 
         local_pdf = ""
         if pdf_name:
-            candidate = os.path.join(docs_root, pdf_name)
-            if os.path.isfile(candidate):
-                local_pdf = candidate
-            else:
+            for base in (sources_root, registry_root):
+                candidate = os.path.join(base, pdf_name)
+                if os.path.isfile(candidate):
+                    local_pdf = candidate
+                    break
+            if not local_pdf:
                 src = str(item.get("source_path") or "")
                 if src and os.path.isfile(src) and src.lower().endswith(".pdf"):
                     local_pdf = src
@@ -3148,15 +3661,31 @@ def enrich_documents_for_ui(
         md_published = False
         if local_md and os.path.isfile(local_md) and publish_md:
             published = publish_documents_markdown_to_artifacts(
-                local_md, user_id=user_id, file_name=md_name or None
+                local_md,
+                user_id=user_id,
+                file_name=md_name or None,
+                kind=kind,
+                source_file_name=filename or None,
             )
             if published:
                 md_url = published.get("url")
                 md_published = bool(published.get("uploaded"))
                 item["md_s3_key"] = published.get("s3_key")
                 item["md_local_artifacts"] = published.get("local_path")
+            json_path = str(item.get("json_path") or "").strip()
+            if not json_path and md_name:
+                stem = os.path.splitext(md_name)[0]
+                json_path = documents_json_local_path(
+                    f"{stem}.json", user_id=user_id, kind=kind
+                )
+            if json_path and os.path.isfile(json_path):
+                publish_documents_json_to_s3(
+                    json_path, user_id=user_id, kind=kind
+                )
         elif md_name:
-            md_url = documents_md_artifacts_public_url(md_name, user_id=user_id)
+            md_url = documents_md_artifacts_public_url(
+                md_name, user_id=user_id, kind=kind
+            )
 
         item["md_available"] = bool(local_md and os.path.isfile(local_md))
         item["md_url"] = md_url
@@ -3174,9 +3703,10 @@ def enrich_documents_for_ui(
             else None
         )
         segment = sanitize_user_path_segment(user_id) or "default"
+        kind_folder = "drawings" if kind == "drawing" else "projects"
         if md_name:
             item["md_workspace_path"] = (
-                f"/mnt/workspace/{segment}/artifacts/md/{md_name}"
+                f"/mnt/workspace/{segment}/documents/{kind_folder}/markdown/{md_name}"
             )
         item["display_name"] = (
             str(item.get("original_filename") or "").strip() or filename or md_name
@@ -3246,9 +3776,21 @@ def delete_documents_document(
     registry = {"project": PROJECTS, "drawing": DRAWINGS}[kind_norm]
     root = ensure_user_documents_dir(user_id)
     artifacts_root = ensure_user_artifacts_dir(user_id)
-    docs_dir = {
+    registry_root = {
         "project": documents_projects_dir(user_id),
         "drawing": documents_drawings_dir(user_id),
+    }[kind_norm]
+    sources_dir = {
+        "project": documents_projects_docs_dir(user_id),
+        "drawing": documents_drawings_docs_dir(user_id),
+    }[kind_norm]
+    md_dir = {
+        "project": documents_projects_markdown_dir(user_id),
+        "drawing": documents_drawings_markdown_dir(user_id),
+    }[kind_norm]
+    json_folder = {
+        "project": documents_projects_json_dir(user_id),
+        "drawing": documents_drawings_json_dir(user_id),
     }[kind_norm]
 
     entry = get_document(root, filename=name, registry=registry)
@@ -3256,9 +3798,9 @@ def delete_documents_document(
         stem = os.path.splitext(name)[0]
         entry = {
             "filename": name,
-            "source_path": os.path.join(docs_dir, name),
-            "md_path": os.path.join(docs_dir, f"{stem}.md"),
-            "json_path": os.path.join(docs_dir, f"{stem}.json"),
+            "source_path": os.path.join(sources_dir, name),
+            "md_path": os.path.join(md_dir, f"{stem}.md"),
+            "json_path": os.path.join(json_folder, f"{stem}.json"),
         }
         exists = any(
             p and os.path.isfile(p)
@@ -3266,6 +3808,9 @@ def delete_documents_document(
                 entry["source_path"],
                 entry.get("md_path"),
                 entry.get("json_path"),
+                os.path.join(registry_root, name),
+                os.path.join(registry_root, f"{stem}.md"),
+                os.path.join(registry_root, f"{stem}.json"),
             )
         )
         if not exists:
@@ -3275,7 +3820,7 @@ def delete_documents_document(
         name
     )[0]
     deleted_files: list[str] = []
-    allow_roots = (root, artifacts_root, docs_dir)
+    allow_roots = (root, artifacts_root, registry_root, sources_dir, md_dir, json_folder)
 
     paths_to_delete: list[str] = []
     for key in ("source_path", "md_path", "json_path"):
@@ -3284,15 +3829,30 @@ def delete_documents_document(
             paths_to_delete.append(raw)
 
     for sibling in (f"{stem}.pdf", f"{stem}.md", f"{stem}.json", name):
-        paths_to_delete.append(os.path.join(docs_dir, sibling))
+        paths_to_delete.append(os.path.join(sources_dir, sibling))
+        paths_to_delete.append(os.path.join(md_dir, sibling))
+        paths_to_delete.append(os.path.join(json_folder, sibling))
+        paths_to_delete.append(os.path.join(registry_root, sibling))
     md_file = str(entry.get("md_file") or "").strip()
     if md_file:
-        paths_to_delete.append(os.path.join(docs_dir, os.path.basename(md_file)))
-        paths_to_delete.append(documents_md_local_artifacts_path(md_file, user_id=user_id))
+        md_base = os.path.basename(md_file)
+        paths_to_delete.append(os.path.join(md_dir, md_base))
+        paths_to_delete.append(os.path.join(md_dir, f"{md_base}.metadata.json"))
+        paths_to_delete.append(
+            documents_md_local_artifacts_path(
+                md_file, user_id=user_id, kind=kind_norm
+            )
+        )
     else:
         paths_to_delete.append(
-            documents_md_local_artifacts_path(f"{stem}.md", user_id=user_id)
+            documents_md_local_artifacts_path(
+                f"{stem}.md", user_id=user_id, kind=kind_norm
+            )
         )
+    paths_to_delete.append(os.path.join(md_dir, f"{stem}.md.metadata.json"))
+    paths_to_delete.append(
+        documents_json_local_path(f"{stem}.json", user_id=user_id, kind=kind_norm)
+    )
 
     seen: set[str] = set()
     for path in paths_to_delete:
@@ -3324,16 +3884,29 @@ def delete_documents_document(
     if entry_s3 and _documents_delete_s3_key_quiet(entry_s3):
         s3_deleted.append(entry_s3)
 
-    if kind_norm == "drawing":
-        pdf_key = documents_drawings_s3_key(f"{stem}.pdf", user_id=user_id)
-    else:
-        pdf_key = documents_projects_s3_key(f"{stem}.pdf", user_id=user_id)
-    if pdf_key and pdf_key not in s3_deleted and _documents_delete_s3_key_quiet(pdf_key):
-        s3_deleted.append(pdf_key)
-
-    md_key = documents_md_artifacts_s3_key(f"{stem}.md", user_id=user_id)
-    if md_key not in s3_deleted and _documents_delete_s3_key_quiet(md_key):
-        s3_deleted.append(md_key)
+    s3_candidates = [
+        documents_pdf_s3_key_for_kind(f"{stem}.pdf", user_id=user_id, kind=kind_norm),
+        documents_pdf_s3_key_for_kind(name, user_id=user_id, kind=kind_norm),
+        _documents_legacy_flat_s3_key(f"{stem}.pdf", user_id=user_id, kind=kind_norm),
+        _documents_legacy_flat_s3_key(name, user_id=user_id, kind=kind_norm),
+        documents_md_artifacts_s3_key(f"{stem}.md", user_id=user_id, kind=kind_norm),
+        documents_markdown_metadata_s3_key(
+            f"{stem}.md", user_id=user_id, kind=kind_norm
+        ),
+        documents_json_s3_key(f"{stem}.json", user_id=user_id, kind=kind_norm),
+        documents_md_runtime_workspace_s3_key(
+            f"{stem}.md", user_id=user_id, kind=kind_norm
+        ),
+        documents_json_runtime_workspace_s3_key(
+            f"{stem}.json", user_id=user_id, kind=kind_norm
+        ),
+        # Legacy artifacts path
+        f"artifacts/{(projectName or 'default').strip().strip('/') or 'default'}/"
+        f"{sanitize_user_path_segment(user_id) or 'default'}/md/{stem}.md",
+    ]
+    for key in s3_candidates:
+        if key and key not in s3_deleted and _documents_delete_s3_key_quiet(key):
+            s3_deleted.append(key)
 
     removed = remove_document(root, filename=name, registry=registry)
     if not removed and entry.get("source_path"):

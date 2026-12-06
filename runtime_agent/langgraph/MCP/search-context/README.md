@@ -1,21 +1,29 @@
 # search-context MCP (Skills over MCP)
 
-AWS Context Agent Context를 조회하는 MCP 서버입니다.  
-`rag-managed-kb` Managed KB + Glue `businfo`/`businfo_parquet` 데이터를 도구로 노출합니다.
+agentic-work의 AWS Context Agent Context를 조회하는 MCP 서버입니다.  
+Managed KB(`agentic-work-context`, S3 ACL) + Glue `businfo`/`businfo_parquet`를 도구로 노출합니다.
 
-배포·삭제는 [`ob-note/MCP/use-vault`](../../../ob-note/MCP/use-vault/README.md)와 같이 AgentCore Runtime(IAM) installer/uninstaller를 사용합니다.
+상세: [`../../../aws-context.md`](../../../aws-context.md)
+
+배포·삭제는 AgentCore Runtime(IAM) installer/uninstaller를 사용합니다.  
+Runtime/ECR 이름: **`search_context_aw`** (형제 `aws-context`의 `search_context`와 분리).
 
 ## Install / Uninstall (AgentCore Runtime)
 
-사전 조건: 루트 `aws-context/installer.py`로 Agent Context가 이미 생성되어 있어야 합니다.
+사전 조건: agentic-work 루트에서 Context 스택이 이미 생성되어 있어야 합니다.
 
 ```bash
-cd aws-context/MCP/search-context
-python3 installer.py          # IAM → Docker/ECR → AgentCore Runtime
-# python3 uninstaller.py --yes  # Runtime / ECR / IAM 삭제 (Agent Context는 유지)
+# 권장: 루트에서 Context + MCP 함께
+cd ../../../../   # agentic-work root
+python3 installer.py --aws-context-only
+
+# MCP만 재배포
+cd runtime_agent/langgraph/MCP/search-context
+python3 installer.py
+# python3 uninstaller.py --yes  # Runtime / ECR / IAM만 삭제
 ```
 
-설치 후 `aws-context/config.json`에 다음 키가 동기화됩니다.
+설치 후 `aws_context_config.json` · `application/config.json` · `langgraph/config.json`에 다음 키가 동기화됩니다.
 
 - `search_context_mcp_url`
 - `search_context_mcp_runtime_arn`

@@ -6,11 +6,12 @@ Sequentially: IAM role → Docker/ECR → AgentCore runtime (+ resource policy).
 Format follows ob-note/MCP/use-vault installer.
 
 Prerequisites:
-  - aws-context/installer.py has created Agent Context + connections
+  - agentic-work installer (``--aws-context-only`` or full install) has created
+    Agent Context + Managed KB (ACL) + Glue connections
   - Docker + AWS CLI available
 
 Usage:
-  cd MCP/search-context && python installer.py
+  cd runtime_agent/langgraph/MCP/search-context && python installer.py
 """
 
 from __future__ import annotations
@@ -39,13 +40,19 @@ logger = logging.getLogger("search-context-installer")
 
 script_dir = os.path.dirname(os.path.abspath(__file__))
 config_path = os.path.join(script_dir, "config.json")
+# runtime_agent/langgraph/config.json
 parent_config_path = str(Path(script_dir).resolve().parents[1] / "config.json")
+# agentic-work/aws_context_config.json (written by aws_context_stack.py)
+_repo_root = Path(script_dir).resolve().parents[3]
+aws_context_config_path = str(_repo_root / "aws_context_config.json")
+application_config_path = str(_repo_root / "application" / "config.json")
 
 MCP_DESCRIPTION = (
-    "AWS Context search-context Streamable HTTP MCP "
-    "(Managed KB + Glue businfo via Context API)"
+    "AWS Context search-context Streamable HTTP MCP for agentic-work "
+    "(Managed KB ACL docs + Glue businfo via Context API)"
 )
-RUNTIME_PREFIX = "search_context"
+# Distinct from sibling aws-context project's ``search_context`` runtime/ECR.
+RUNTIME_PREFIX = "search_context_aw"
 ROLE_SLUG = "search-context-mcp"
 CONFIG_PREFIX = "search_context_mcp"
 
@@ -71,39 +78,49 @@ _CONTEXT_KEYS = (
 )
 
 
-def load_config() -> dict[str, Any]:
-    """Load package config.json; bootstrap from parent aws-context/config.json."""
-    config: dict[str, Any] = {}
+def _read_dict(path: str) -> dict[str, Any]:
+    if not os.path.isfile(path):
+        return {}
     try:
-        with open(config_path, "r", encoding="utf-8") as f:
-            loaded = json.load(f)
-            if isinstance(loaded, dict):
-                config = loaded
+        with open(path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
     except Exception as e:
-        print(f"Failed to parse local config.json: {e}")
-        config = {}
+        print(f"Warning: failed to read {path}: {e}")
+        return {}
 
-    parent: dict[str, Any] = {}
-    if os.path.isfile(parent_config_path):
-        try:
-            with open(parent_config_path, "r", encoding="utf-8") as f:
-                data = json.load(f)
-                if isinstance(data, dict):
-                    parent = data
-        except Exception as e:
-            print(f"Warning: failed to read parent config.json: {e}")
 
-    if parent:
+def load_config() -> dict[str, Any]:
+    """Load package config; bootstrap from aws_context_config / langgraph / application."""
+    config: dict[str, Any] = _read_dict(config_path)
+
+    # Prefer dedicated Context config, then langgraph, then application.
+    parents = [
+        _read_dict(aws_context_config_path),
+        _read_dict(parent_config_path),
+        _read_dict(application_config_path),
+    ]
+    merged_parent: dict[str, Any] = {}
+    for parent in parents:
+        for key, value in parent.items():
+            if value is not None and key not in merged_parent:
+                merged_parent[key] = value
+
+    if merged_parent:
+        # aws_context_config / app configs win over a stale local MCP config.json
+        # left over from a previous project (e.g. sibling aws-context).
         for key in _CONTEXT_KEYS:
-            if parent.get(key) is not None:
-                config.setdefault(key, parent[key])
-        config.setdefault(
-            "projectName",
-            parent.get("projectName") or parent.get("project_name") or "aws-context",
+            if merged_parent.get(key) is not None:
+                config[key] = merged_parent[key]
+        config["projectName"] = (
+            merged_parent.get("projectName")
+            or merged_parent.get("project_name")
+            or config.get("projectName")
+            or "agentic-work"
         )
-        config.setdefault("region", parent.get("region") or "us-west-2")
-        if parent.get("accountId"):
-            config["accountId"] = parent["accountId"]
+        config["region"] = merged_parent.get("region") or config.get("region") or "us-west-2"
+        if merged_parent.get("accountId"):
+            config["accountId"] = merged_parent["accountId"]
 
     if config.get("project_name") and not config.get("projectName"):
         config["projectName"] = config["project_name"]
@@ -119,7 +136,7 @@ def load_config() -> dict[str, Any]:
         except Exception as e:
             print(f"Warning: could not resolve accountId: {e}")
 
-    config.setdefault("projectName", "aws-context")
+    config.setdefault("projectName", "agentic-work")
     config.setdefault("project_name", config["projectName"])
     config.setdefault("region", "us-west-2")
 
@@ -144,30 +161,37 @@ def update_config(key: str, value: Any) -> bool:
         return False
 
 
+def _mirror_mcp_keys(path: str, config: dict[str, Any]) -> None:
+    parent = _read_dict(path)
+    parent[f"{CONFIG_PREFIX}_runtime_arn"] = config.get("agent_runtime_arn")
+    parent[f"{CONFIG_PREFIX}_url"] = config.get("search_context_mcp_url") or config.get(
+        "mcp_url"
+    )
+    parent[f"{CONFIG_PREFIX}_role"] = config.get("agent_runtime_role")
+    parent[f"{CONFIG_PREFIX}_ecr_repository"] = config.get("ecr_repository")
+    parent[f"{CONFIG_PREFIX}_image_tag"] = config.get("latest_image_tag")
+    parent[f"{CONFIG_PREFIX}_region"] = config.get("region")
+    Path(path).parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(parent, f, indent=2, ensure_ascii=False)
+        f.write("\n")
+    print(f"✓ Synced MCP keys to {path}")
+
+
 def sync_parent_config(config: dict[str, Any]) -> None:
-    """Mirror search-context MCP keys into aws-context/config.json."""
-    if not os.path.isfile(parent_config_path):
-        print(f"Parent config not found (skip sync): {parent_config_path}")
-        return
-    try:
-        with open(parent_config_path, "r", encoding="utf-8") as f:
-            parent = json.load(f)
-        if not isinstance(parent, dict):
-            return
-        parent[f"{CONFIG_PREFIX}_runtime_arn"] = config.get("agent_runtime_arn")
-        parent[f"{CONFIG_PREFIX}_url"] = config.get("search_context_mcp_url") or config.get(
-            "mcp_url"
-        )
-        parent[f"{CONFIG_PREFIX}_role"] = config.get("agent_runtime_role")
-        parent[f"{CONFIG_PREFIX}_ecr_repository"] = config.get("ecr_repository")
-        parent[f"{CONFIG_PREFIX}_image_tag"] = config.get("latest_image_tag")
-        parent[f"{CONFIG_PREFIX}_region"] = config.get("region")
-        with open(parent_config_path, "w", encoding="utf-8") as f:
-            json.dump(parent, f, indent=2, ensure_ascii=False)
-            f.write("\n")
-        print(f"✓ Synced MCP keys to {parent_config_path}")
-    except Exception as e:
-        print(f"Warning: failed to sync parent config: {e}")
+    """Mirror search-context MCP keys into agentic-work configs."""
+    for path in (
+        aws_context_config_path,
+        parent_config_path,
+        application_config_path,
+    ):
+        try:
+            if path == parent_config_path and not os.path.isfile(path):
+                print(f"Parent config not found (skip): {path}")
+                continue
+            _mirror_mcp_keys(path, config)
+        except Exception as e:
+            print(f"Warning: failed to sync {path}: {e}")
 
 
 def mcp_runtime_url(agent_runtime_arn: str, region: str) -> str:
@@ -179,12 +203,12 @@ def mcp_runtime_url(agent_runtime_arn: str, region: str) -> str:
 
 
 def runtime_repository_name(config: dict[str, Any]) -> str:
-    """ECR / Agent Runtime name: fixed ``search_context``."""
+    """ECR / Agent Runtime name: ``search_context_aw`` (agentic-work)."""
     return RUNTIME_PREFIX.replace("-", "_")
 
 
 def role_name_for(config: dict[str, Any]) -> str:
-    project = (config.get("projectName") or "aws-context").strip() or "aws-context"
+    project = (config.get("projectName") or "agentic-work").strip() or "agentic-work"
     region = config.get("region") or "us-west-2"
     name = f"role-{ROLE_SLUG}-for-{project}-{region}"
     if len(name) > 64:
@@ -197,7 +221,8 @@ def require_agent_context(config: dict[str, Any]) -> bool:
         return True
     print(
         "Error: agent_context_id/arn missing. "
-        "Run aws-context/installer.py first, then retry."
+        "Run: python installer.py --aws-context-only "
+        "(from agentic-work root), then retry."
     )
     return False
 

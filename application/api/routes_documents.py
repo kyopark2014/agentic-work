@@ -113,24 +113,44 @@ def _safe_doc_name(name: str) -> str:
     return cleaned
 
 
+def _documents_search_bases(user_id: str, kind: str) -> list[str]:
+    """Candidate folders for a document file (docs / markdown / json / legacy flat)."""
+    if kind == "drawing":
+        primary = [
+            utils.documents_drawings_docs_dir(user_id),
+            utils.documents_drawings_markdown_dir(user_id),
+            utils.documents_drawings_json_dir(user_id),
+            utils.documents_drawings_dir(user_id),
+        ]
+        secondary = [
+            utils.documents_projects_docs_dir(user_id),
+            utils.documents_projects_markdown_dir(user_id),
+            utils.documents_projects_json_dir(user_id),
+            utils.documents_projects_dir(user_id),
+        ]
+    else:
+        primary = [
+            utils.documents_projects_docs_dir(user_id),
+            utils.documents_projects_markdown_dir(user_id),
+            utils.documents_projects_json_dir(user_id),
+            utils.documents_projects_dir(user_id),
+        ]
+        secondary = [
+            utils.documents_drawings_docs_dir(user_id),
+            utils.documents_drawings_markdown_dir(user_id),
+            utils.documents_drawings_json_dir(user_id),
+            utils.documents_drawings_dir(user_id),
+        ]
+    return primary + secondary
+
+
 def _resolve_documents_doc_path(
     user_id: str,
     filename: str,
     *,
     kind: str = "project",
 ) -> Path:
-    if kind == "drawing":
-        bases = [
-            utils.documents_drawings_dir(user_id),
-            utils.documents_projects_dir(user_id),
-        ]
-    else:
-        bases = [
-            utils.documents_projects_dir(user_id),
-            utils.documents_drawings_dir(user_id),
-        ]
-
-    for base_str in bases:
+    for base_str in _documents_search_bases(user_id, kind):
         docs = Path(base_str)
         path = (docs / filename).resolve()
         try:
@@ -165,9 +185,22 @@ def _documents_folder_scope(kind: str) -> str:
 
 
 def _documents_folder_dir(user_id: str, scope: str) -> str:
+    """Registry root (projects/ or drawings/). Prefer markdown/docs via search helpers."""
     if scope == "drawing":
         return utils.documents_drawings_dir(user_id)
     return utils.documents_projects_dir(user_id)
+
+
+def _documents_sources_dir(user_id: str, scope: str) -> str:
+    if scope == "drawing":
+        return utils.documents_drawings_docs_dir(user_id)
+    return utils.documents_projects_docs_dir(user_id)
+
+
+def _documents_markdown_dir(user_id: str, scope: str) -> str:
+    if scope == "drawing":
+        return utils.documents_drawings_markdown_dir(user_id)
+    return utils.documents_projects_markdown_dir(user_id)
 
 
 @router.get("/status")
@@ -272,7 +305,7 @@ def get_documents_project_list(
     return {
         "documents_dir": utils.get_user_documents_dir(user_id),
         "projects_dir": utils.documents_projects_dir(user_id),
-        "docs_dir": utils.documents_projects_dir(user_id),
+        "docs_dir": utils.documents_projects_docs_dir(user_id),
         **payload,
     }
 
@@ -296,7 +329,7 @@ def get_documents_drawing_list(
     return {
         "documents_dir": utils.get_user_documents_dir(user_id),
         "drawings_dir": utils.documents_drawings_dir(user_id),
-        "docs_dir": utils.documents_drawings_dir(user_id),
+        "docs_dir": utils.documents_drawings_docs_dir(user_id),
         **payload,
     }
 
@@ -372,21 +405,16 @@ def get_documents_document_markdown_viewer(
     stem = Path(name).stem
     md_name = name if name.lower().endswith(".md") else f"{stem}.md"
     scope = _documents_folder_scope(kind)
-    docs = Path(_documents_folder_dir(user_id, scope))
-    md_path = docs / md_name
+    md_path = Path(_documents_markdown_dir(user_id, scope)) / md_name
     if not md_path.is_file():
-        alt_dirs = [
-            _documents_folder_dir(user_id, folder)
-            for folder in ("project", "drawing")
-            if folder != scope
-        ]
-        for alt_str in alt_dirs:
-            alt_docs = Path(alt_str)
-            if (alt_docs / md_name).is_file():
-                md_path = alt_docs / md_name
-                break
-        else:
-            alt = Path(utils.documents_md_local_artifacts_path(md_name, user_id=user_id))
+        try:
+            md_path = _resolve_documents_doc_path(user_id, md_name, kind=scope)
+        except HTTPException:
+            alt = Path(
+                utils.documents_md_local_artifacts_path(
+                    md_name, user_id=user_id, kind=scope
+                )
+            )
             if alt.is_file():
                 md_path = alt
             else:
@@ -403,7 +431,7 @@ def get_documents_document_markdown_viewer(
         )
 
     published = utils.publish_documents_markdown_to_artifacts(
-        md_path, user_id=user_id, file_name=md_name
+        md_path, user_id=user_id, file_name=md_name, kind=scope
     )
     raw_url = (published or {}).get("url") or ""
 
@@ -465,13 +493,13 @@ def documents_projects_presign(body: DocumentsPresignRequest, request: Request) 
         "headers": presign.get("headers") or {},
         "expires_in": presign.get("expires_in"),
         "projects_dir": utils.documents_projects_dir(user_id),
-        "docs_dir": utils.documents_projects_dir(user_id),
+        "docs_dir": utils.documents_projects_docs_dir(user_id),
     }
 
 
 @router.post("/projects/complete")
 def documents_projects_complete(body: DocumentsCompleteRequest, request: Request) -> dict:
-    """Confirm a presigned PUT and materialize into ``documents/projects/``."""
+    """Confirm a presigned PUT and materialize into ``documents/projects/docs/``."""
     user_id = require_user_id(request)
     utils.ensure_user_documents_dir(user_id)
     _assert_documents_doc_size(body.size)
@@ -614,13 +642,13 @@ def documents_drawings_presign(body: DocumentsPresignRequest, request: Request) 
         "headers": presign.get("headers") or {},
         "expires_in": presign.get("expires_in"),
         "drawings_dir": utils.documents_drawings_dir(user_id),
-        "docs_dir": utils.documents_drawings_dir(user_id),
+        "docs_dir": utils.documents_drawings_docs_dir(user_id),
     }
 
 
 @router.post("/drawings/complete")
 def documents_drawings_complete(body: DocumentsCompleteRequest, request: Request) -> dict:
-    """Confirm a presigned PUT and materialize into ``documents/drawings/``."""
+    """Confirm a presigned PUT and materialize into ``documents/drawings/docs/``."""
     user_id = require_user_id(request)
     utils.ensure_user_documents_dir(user_id)
     _assert_documents_doc_size(body.size)

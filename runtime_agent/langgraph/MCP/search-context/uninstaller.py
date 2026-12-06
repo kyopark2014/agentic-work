@@ -4,13 +4,13 @@ Unified uninstallation script for search-context MCP.
 
 Sequentially deletes: AgentCore runtime → ECR repository → IAM role.
 Does NOT delete the parent Agent Context / Glue / KB connections
-(those are managed by aws-context/uninstaller.py).
+(those are managed by agentic-work ``aws_context_stack`` / uninstaller).
 
 Format follows ob-note/MCP/use-vault uninstaller.
 
 Usage:
-  cd MCP/search-context && python uninstaller.py
-  cd MCP/search-context && python uninstaller.py --yes
+  cd runtime_agent/langgraph/MCP/search-context && python uninstaller.py
+  cd runtime_agent/langgraph/MCP/search-context && python uninstaller.py --yes
 """
 
 from __future__ import annotations
@@ -29,8 +29,11 @@ from botocore.exceptions import ClientError
 script_dir = os.path.dirname(os.path.abspath(__file__))
 config_path = os.path.join(script_dir, "config.json")
 parent_config_path = str(Path(script_dir).resolve().parents[1] / "config.json")
+_repo_root = Path(script_dir).resolve().parents[3]
+aws_context_config_path = str(_repo_root / "aws_context_config.json")
+application_config_path = str(_repo_root / "application" / "config.json")
 
-RUNTIME_PREFIX = "search_context"
+RUNTIME_PREFIX = "search_context_aw"
 ROLE_SLUG = "search-context-mcp"
 CONFIG_PREFIX = "search_context_mcp"
 PARENT_DROP_KEYS = (
@@ -63,19 +66,22 @@ def load_config() -> Optional[dict[str, Any]]:
         print(f"Failed to parse local config.json: {e}")
 
     parent: dict[str, Any] = {}
-    if os.path.isfile(parent_config_path):
+    for path in (aws_context_config_path, parent_config_path, application_config_path):
+        if not os.path.isfile(path):
+            continue
         try:
-            with open(parent_config_path, "r", encoding="utf-8") as f:
+            with open(path, "r", encoding="utf-8") as f:
                 data = json.load(f)
                 if isinstance(data, dict):
-                    parent = data
+                    for k, v in data.items():
+                        parent.setdefault(k, v)
         except Exception as e:
-            print(f"Warning: failed to read parent config.json: {e}")
+            print(f"Warning: failed to read {path}: {e}")
 
     if parent:
         config.setdefault(
             "projectName",
-            parent.get("projectName") or parent.get("project_name") or "aws-context",
+            parent.get("projectName") or parent.get("project_name") or "agentic-work",
         )
         config.setdefault("region", parent.get("region") or "us-west-2")
         if parent.get("accountId"):
@@ -93,7 +99,7 @@ def load_config() -> Optional[dict[str, Any]]:
 
     if config.get("project_name") and not config.get("projectName"):
         config["projectName"] = config["project_name"]
-    config.setdefault("projectName", "aws-context")
+    config.setdefault("projectName", "agentic-work")
     config.setdefault("region", "us-west-2")
 
     if not config.get("accountId"):
@@ -112,7 +118,7 @@ def runtime_repository_name(config: dict[str, Any]) -> str:
 
 
 def role_name_for(config: dict[str, Any]) -> str:
-    project = (config.get("projectName") or "aws-context").strip() or "aws-context"
+    project = (config.get("projectName") or "agentic-work").strip() or "agentic-work"
     region = config.get("region") or "us-west-2"
     role_arn = (config.get("agent_runtime_role") or "").strip()
     if role_arn and ":role/" in role_arn:
@@ -143,9 +149,11 @@ def clear_config_keys() -> None:
         except Exception as e:
             print(f"Warning: failed to clean local config: {e}")
 
-    if os.path.isfile(parent_config_path):
+    for path in (parent_config_path, aws_context_config_path, application_config_path):
+        if not os.path.isfile(path):
+            continue
         try:
-            with open(parent_config_path, "r", encoding="utf-8") as f:
+            with open(path, "r", encoding="utf-8") as f:
                 parent = json.load(f)
             if isinstance(parent, dict):
                 changed = False
@@ -154,12 +162,12 @@ def clear_config_keys() -> None:
                         del parent[k]
                         changed = True
                 if changed:
-                    with open(parent_config_path, "w", encoding="utf-8") as f:
+                    with open(path, "w", encoding="utf-8") as f:
                         json.dump(parent, f, indent=2, ensure_ascii=False)
                         f.write("\n")
-                    print(f"✓ Cleared MCP deploy keys from {parent_config_path}")
+                    print(f"✓ Cleared MCP deploy keys from {path}")
         except Exception as e:
-            print(f"Warning: failed to clean parent config: {e}")
+            print(f"Warning: failed to clean {path}: {e}")
 
 
 # ============================================================================
@@ -438,7 +446,7 @@ def delete_iam_resources() -> bool:
 
         print(
             "\nNote: Agent Context / Glue / KB connections are kept "
-            "(use aws-context/uninstaller.py to remove those)."
+            "(use: python uninstaller.py --aws-context-only from agentic-work root)."
         )
         print("\n✓ IAM resources deletion completed")
         return True
