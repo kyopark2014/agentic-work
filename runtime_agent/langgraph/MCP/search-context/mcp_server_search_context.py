@@ -190,5 +190,16 @@ def context_agentic_retrieve(
 
 
 if __name__ == "__main__":
-    # stdio for LangChain MCPAdapter / Claude Code; HTTP optional via env later
-    mcp.run(transport="stdio")
+    import os
+
+    # AgentCore Runtime uses streamable-http; local LangChain/Claude Code use stdio.
+    transport = (os.environ.get("MCP_TRANSPORT") or "streamable-http").strip().lower()
+    if transport in ("stdio", "std-io"):
+        mcp.run(transport="stdio")
+    else:
+        mcp.run(
+            transport="streamable-http",
+            host="0.0.0.0",
+            port=int(os.environ.get("PORT") or "8000"),
+            stateless_http=True,
+        )

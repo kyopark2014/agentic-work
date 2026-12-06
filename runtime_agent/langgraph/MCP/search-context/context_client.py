@@ -16,32 +16,44 @@ from botocore.config import Config
 logger = logging.getLogger("search-context.client")
 
 _ROOT = Path(__file__).resolve().parent
-# .../runtime_agent/langgraph/MCP/search-context
-_LANGGRAPH_DIR = _ROOT.parent.parent
-_AGENTIC_WORK_ROOT = _LANGGRAPH_DIR.parent.parent
-_DEFAULT_CANDIDATES = (
-    _LANGGRAPH_DIR / "config.json",
-    _AGENTIC_WORK_ROOT / "config.json",
-    _AGENTIC_WORK_ROOT.parent / "aws-context" / "config.json",
-)
+
+
+def _default_candidates() -> tuple[Path, ...]:
+    """Local MCP config, langgraph config, sibling aws-context project config."""
+    candidates: list[Path] = [
+        _ROOT / "config.json",
+        _ROOT.parent.parent / "config.json",
+    ]
+    # agentic-work/.../MCP/search-context → ../../../../aws-context/config.json
+    # aws-context/MCP/search-context → ../../config.json (already covered)
+    if len(_ROOT.parents) >= 4:
+        candidates.append(_ROOT.parents[3] / "aws-context" / "config.json")
+    if len(_ROOT.parents) >= 5:
+        candidates.append(_ROOT.parents[4] / "aws-context" / "config.json")
+    return tuple(candidates)
 
 
 def config_path() -> Path:
-    env = os.environ.get("AWS_CONTEXT_CONFIG")
+    env = (os.environ.get("AWS_CONTEXT_CONFIG") or "").strip()
     if env:
         return Path(env)
-    for candidate in _DEFAULT_CANDIDATES:
-        if candidate.is_file():
-            return candidate
-    return _DEFAULT_CANDIDATES[-1]
+    candidates = _default_candidates()
+    for candidate in candidates:
+        try:
+            if candidate.is_file():
+                return candidate
+        except OSError:
+            continue
+    return candidates[0]
 
 
 def load_config() -> dict[str, Any]:
     path = config_path()
     if not path.is_file():
         raise FileNotFoundError(
-            f"config.json not found at {path}. Run aws-context/installer.py first "
-            "or set AWS_CONTEXT_CONFIG to that file."
+            f"config.json not found at {path}. Run aws-context/installer.py "
+            "(Agent Context) then MCP/search-context/installer.py, "
+            "or set AWS_CONTEXT_CONFIG."
         )
     with path.open(encoding="utf-8") as f:
         cfg = json.load(f)

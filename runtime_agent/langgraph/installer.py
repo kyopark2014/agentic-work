@@ -110,6 +110,11 @@ def _discover_last30days_runtime(region: str) -> tuple[str, str] | tuple[None, N
     return _discover_ob_note_mcp_runtime(region, ("last30days",))
 
 
+def _discover_search_context_runtime(region: str) -> tuple[str, str] | tuple[None, None]:
+    """Return ``(arn, streamable-http url)`` for aws-context search-context MCP."""
+    return _discover_ob_note_mcp_runtime(region, ("search_context",))
+
+
 def _persist_app_mcp_keys(keys: dict[str, str]) -> None:
     try:
         app_path = os.path.join(_repo_root(), "application", "config.json")
@@ -148,6 +153,9 @@ def _merge_application_config(config: dict) -> dict:
         "last30days_mcp_url",
         "last30days_mcp_runtime_arn",
         "last30days_mcp_region",
+        "search_context_mcp_url",
+        "search_context_mcp_runtime_arn",
+        "search_context_mcp_region",
         "agentcore_websearch_gateway_url",
     ):
         app_value = app_config.get(key)
@@ -247,6 +255,83 @@ def _merge_application_config(config: dict) -> dict:
                     "last30days_mcp_runtime_arn": arn,
                     "last30days_mcp_url": url,
                     "last30days_mcp_region": last30days_region,
+                }
+            )
+
+    search_context_region = (
+        updated.get("search_context_mcp_region")
+        or updated.get("region")
+        or vault_region
+        or "us-west-2"
+    )
+    # Ensure search-context MCP endpoint is present for the agent runtime image.
+    if not (
+        updated.get("search_context_mcp_url")
+        or updated.get("search_context_mcp_runtime_arn")
+    ):
+        # Prefer sibling aws-context/config.json (local install sync).
+        aws_ctx_cfg = os.path.normpath(
+            os.path.join(_repo_root(), "..", "aws-context", "config.json")
+        )
+        if os.path.isfile(aws_ctx_cfg):
+            try:
+                with open(aws_ctx_cfg, encoding="utf-8") as f:
+                    aws_data = json.load(f)
+                url = (
+                    aws_data.get("search_context_mcp_url")
+                    or aws_data.get("mcp_url")
+                    or ""
+                ).strip()
+                arn = (aws_data.get("search_context_mcp_runtime_arn") or "").strip()
+                if url or arn:
+                    if not url and arn:
+                        encoded = arn.replace(":", "%3A").replace("/", "%2F")
+                        url = (
+                            f"https://bedrock-agentcore.{search_context_region}"
+                            f".amazonaws.com/runtimes/{encoded}/invocations"
+                            f"?qualifier=DEFAULT"
+                        )
+                    updated["search_context_mcp_runtime_arn"] = arn or updated.get(
+                        "search_context_mcp_runtime_arn", ""
+                    )
+                    updated["search_context_mcp_url"] = url
+                    updated["search_context_mcp_region"] = (
+                        aws_data.get("search_context_mcp_region")
+                        or aws_data.get("region")
+                        or search_context_region
+                    )
+                    changed = True
+                    print(f"✓ Loaded search-context MCP from {aws_ctx_cfg}")
+                    _persist_app_mcp_keys(
+                        {
+                            "search_context_mcp_runtime_arn": updated[
+                                "search_context_mcp_runtime_arn"
+                            ],
+                            "search_context_mcp_url": url,
+                            "search_context_mcp_region": updated[
+                                "search_context_mcp_region"
+                            ],
+                        }
+                    )
+            except Exception as e:
+                print(f"Warning: failed reading aws-context config: {e}")
+
+    if not (
+        updated.get("search_context_mcp_url")
+        or updated.get("search_context_mcp_runtime_arn")
+    ):
+        arn, url = _discover_search_context_runtime(search_context_region)
+        if arn and url:
+            updated["search_context_mcp_runtime_arn"] = arn
+            updated["search_context_mcp_url"] = url
+            updated["search_context_mcp_region"] = search_context_region
+            changed = True
+            print(f"✓ Discovered search-context MCP runtime: {arn}")
+            _persist_app_mcp_keys(
+                {
+                    "search_context_mcp_runtime_arn": arn,
+                    "search_context_mcp_url": url,
+                    "search_context_mcp_region": search_context_region,
                 }
             )
 
@@ -525,7 +610,8 @@ def _project_agent_runtime_resource_arns(config) -> list:
     ``{name}*`` covers the unsuffixed name and ``{name}-{id}``. Endpoint ARNs
     stay separate because IAM ``*`` does not need to span the slash. This keeps
     the managed policy under the 6144-byte PolicySize quota.
-    Also includes ob-note use-vault / search-note / korea-weather MCP Runtimes when configured.
+    Also includes remote MCP Runtimes (use-vault / search-note / korea-weather /
+    last30days / search-context) when configured.
     """
     region = config["region"]
     account_id = config["accountId"]
@@ -575,6 +661,16 @@ def _project_agent_runtime_resource_arns(config) -> list:
     if last30days_arn and last30days_arn not in arns:
         arns.append(last30days_arn)
         endpoint = f"{last30days_arn}/runtime-endpoint/*"
+        if endpoint not in arns:
+            arns.append(endpoint)
+
+    # Remote search-context MCP (aws-context Agent Context)
+    search_context_arn = (config.get("search_context_mcp_runtime_arn") or "").strip()
+    for search_context_name in ("search_context",):
+        arns.extend(_runtime_arns(search_context_name))
+    if search_context_arn and search_context_arn not in arns:
+        arns.append(search_context_arn)
+        endpoint = f"{search_context_arn}/runtime-endpoint/*"
         if endpoint not in arns:
             arns.append(endpoint)
     return arns
@@ -990,8 +1086,8 @@ def create_bedrock_agentcore_invoke_policy(config):
     """Invoke/list Agent Runtimes + Gateway (split for PolicySize quota).
 
     Includes this project's runtime plus remote MCP runtimes
-    (use-vault / search-note / korea-weather) from
-    ``_project_agent_runtime_resource_arns``.
+    (use-vault / search-note / korea-weather / last30days / search-context)
+    from ``_project_agent_runtime_resource_arns``.
     """
     account_id = config["accountId"]
     project_name = config.get("projectName", "agentcore")
@@ -2419,18 +2515,26 @@ def create_agent_runtime_func(config, repository_name, image_tag):
         if network_configuration is None:
             return None
         
-        response = client.create_agent_runtime(
-            agentRuntimeName=runtime_name,
-            agentRuntimeArtifact={
-                'containerConfiguration': {
-                    'containerUri': f"{account_id}.dkr.ecr.{aws_region}.amazonaws.com/{repository_name}:{image_tag}"
+        create_kwargs: dict = {
+            "agentRuntimeName": runtime_name,
+            "agentRuntimeArtifact": {
+                "containerConfiguration": {
+                    "containerUri": (
+                        f"{account_id}.dkr.ecr.{aws_region}.amazonaws.com/"
+                        f"{repository_name}:{image_tag}"
+                    )
                 }
             },
-            filesystemConfigurations=session_storage_filesystem_configurations(config),
-            networkConfiguration=network_configuration,
-            roleArn=agent_runtime_role,
-            platformVersion="V1",
-        )
+            "filesystemConfigurations": session_storage_filesystem_configurations(config),
+            "networkConfiguration": network_configuration,
+            "roleArn": agent_runtime_role,
+            "platformVersion": "V1",
+        }
+        runtime_env = _agent_runtime_environment_variables(config)
+        if runtime_env:
+            create_kwargs["environmentVariables"] = runtime_env
+
+        response = client.create_agent_runtime(**create_kwargs)
         
         print(f"? Agent runtime created: {response['agentRuntimeArn']}")
         return response['agentRuntimeArn']
@@ -2445,6 +2549,38 @@ def create_agent_runtime_func(config, repository_name, image_tag):
     except Exception as e:
         print(f"Error creating agent runtime: {e}")
         return None
+
+def _agent_runtime_environment_variables(config: dict) -> dict[str, str]:
+    """Env vars baked into AgentCore so MCP endpoints resolve without discovery.
+
+    Always emit the full remote-MCP set. ``update_agent_runtime`` replaces the
+    entire ``environmentVariables`` map, so a partial list would wipe the rest.
+    """
+    env: dict[str, str] = {}
+    pairs = (
+        ("use_vault_mcp_url", "USE_VAULT_MCP_URL"),
+        ("use_vault_mcp_runtime_arn", "USE_VAULT_MCP_RUNTIME_ARN"),
+        ("use_vault_mcp_region", "USE_VAULT_MCP_REGION"),
+        ("search_note_mcp_url", "SEARCH_NOTE_MCP_URL"),
+        ("search_note_mcp_runtime_arn", "SEARCH_NOTE_MCP_RUNTIME_ARN"),
+        ("search_note_mcp_region", "SEARCH_NOTE_MCP_REGION"),
+        ("korea_weather_mcp_url", "KOREA_WEATHER_MCP_URL"),
+        ("korea_weather_mcp_runtime_arn", "KOREA_WEATHER_MCP_RUNTIME_ARN"),
+        ("korea_weather_mcp_region", "KOREA_WEATHER_MCP_REGION"),
+        ("last30days_mcp_url", "LAST30DAYS_MCP_URL"),
+        ("last30days_mcp_runtime_arn", "LAST30DAYS_MCP_RUNTIME_ARN"),
+        ("last30days_mcp_region", "LAST30DAYS_MCP_REGION"),
+        ("search_context_mcp_url", "SEARCH_CONTEXT_MCP_URL"),
+        ("search_context_mcp_runtime_arn", "SEARCH_CONTEXT_MCP_RUNTIME_ARN"),
+        ("search_context_mcp_region", "SEARCH_CONTEXT_MCP_REGION"),
+    )
+    for cfg_key, env_key in pairs:
+        value = (config.get(cfg_key) or "").strip()
+        if value:
+            env[cfg_key] = value
+            env[env_key] = value
+    return env
+
 
 def update_agent_runtime_func(config, repository_name, agent_runtime_id, image_tag):
     """Update an existing Agent Runtime."""
@@ -2463,21 +2599,29 @@ def update_agent_runtime_func(config, repository_name, agent_runtime_id, image_t
         network_configuration = agent_runtime_network_configuration(config)
         if network_configuration is None:
             return None
-        
-        response = client.update_agent_runtime(
-            agentRuntimeId=agent_runtime_id,
-            description="Update agent runtime",
-            agentRuntimeArtifact={
-                'containerConfiguration': {
-                    'containerUri': f"{account_id}.dkr.ecr.{aws_region}.amazonaws.com/{repository_name}:{image_tag}"
+
+        update_kwargs: dict = {
+            "agentRuntimeId": agent_runtime_id,
+            "description": "Update agent runtime",
+            "agentRuntimeArtifact": {
+                "containerConfiguration": {
+                    "containerUri": (
+                        f"{account_id}.dkr.ecr.{aws_region}.amazonaws.com/"
+                        f"{repository_name}:{image_tag}"
+                    )
                 }
             },
-            filesystemConfigurations=session_storage_filesystem_configurations(config),
-            roleArn=agent_runtime_role,
-            networkConfiguration=network_configuration,
-            protocolConfiguration={"serverProtocol": "HTTP"},
-            platformVersion="V1",
-        )
+            "filesystemConfigurations": session_storage_filesystem_configurations(config),
+            "roleArn": agent_runtime_role,
+            "networkConfiguration": network_configuration,
+            "protocolConfiguration": {"serverProtocol": "HTTP"},
+            "platformVersion": "V1",
+        }
+        runtime_env = _agent_runtime_environment_variables(config)
+        if runtime_env:
+            update_kwargs["environmentVariables"] = runtime_env
+        
+        response = client.update_agent_runtime(**update_kwargs)
         
         print(f"? Agent runtime updated: {response['agentRuntimeArn']}")
         return response['agentRuntimeArn']
