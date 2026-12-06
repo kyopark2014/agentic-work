@@ -71,7 +71,7 @@ def _load_persisted_state(user_id: str) -> dict[str, Any] | None:
 @dataclass
 class WikiJobState:
     user_id: str
-    status: str = "idle"  # idle|queued|running|ready|error|unchanged
+    status: str = "idle"  # idle|queued|running|ready|error|unchanged|empty
     error: str | None = None
     last_success_at: datetime | None = None
     started_at: datetime | None = None
@@ -474,10 +474,18 @@ def _run_sync(user_id: str, full: bool, model: str | None = None) -> None:
             err = _sync_error_tail(stdout, returncode)
             raise RuntimeError(err)
 
-        unchanged = "Nothing to update" in stdout or '"status": "unchanged"' in stdout
+        empty = '"status": "empty"' in stdout or "no source folders with files" in stdout
+        unchanged = (
+            not empty
+            and (
+                "Nothing to update" in stdout
+                or '"status": "unchanged"' in stdout
+            )
+        )
         try:
-            logger.info("Wiki sync republishing app-graph.html user=%s…", user_id)
-            republish_wiki_graph_html(user_id)
+            if not empty:
+                logger.info("Wiki sync republishing app-graph.html user=%s…", user_id)
+                republish_wiki_graph_html(user_id)
         except Exception:
             logger.exception(
                 "Wiki pattern HTML republish after sync failed user=%s", user_id
@@ -485,16 +493,23 @@ def _run_sync(user_id: str, full: bool, model: str | None = None) -> None:
         with _lock:
             state = _get_or_create(user_id)
             now = _now()
-            state.status = "unchanged" if unchanged else "ready"
+            if empty:
+                state.status = "empty"
+                state.message = (
+                    "동기화할 문서가 없습니다. "
+                    "Wiki → Configure에서 문서를 추가한 뒤 Sync 하세요."
+                )
+            elif unchanged:
+                state.status = "unchanged"
+                state.message = "변경된 파일이 없습니다."
+            else:
+                state.status = "ready"
+                state.message = "Wiki 동기화가 완료되었습니다."
             state.error = None
-            state.message = (
-                "변경된 파일이 없습니다."
-                if unchanged
-                else "Wiki 동기화가 완료되었습니다."
-            )
-            if stdout:
+            if stdout and not empty:
                 state.message = (state.message + " " + stdout[-300:]).strip()
-            state.last_success_at = now
+            if not empty:
+                state.last_success_at = now
             state.finished_at = now
             state.updated_at = now
             state.pid = None
@@ -502,7 +517,8 @@ def _run_sync(user_id: str, full: bool, model: str | None = None) -> None:
             _active_procs.pop(user_id, None)
             _persist_state(user_id, state)
         logger.info("Wiki sync finished user=%s status=%s", user_id, state.status)
-        _build_wiki_embeddings_and_mirror(user_id)
+        if not empty:
+            _build_wiki_embeddings_and_mirror(user_id)
     except Exception as exc:
         if proc is not None and proc.poll() is None:
             try:

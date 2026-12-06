@@ -2446,19 +2446,15 @@ def append_tool_guidance_to_prompt(system_prompt: str, mcp_servers: list) -> str
         except Exception:
             pass
         if "use-vault" in selected:
-            # Keep this short: workflow/formatting lives in my-vaults skill.
-            # Long list/link rules here biased the model toward vault_list loops.
+            # Keep short: workflow/formatting lives in my-vaults skill.
+            # Only inject runtime actor_id + skill pointer here.
             extras.append(
                 "ob-note vault 작업은 use-vault MCP의 vault_* 도구를 사용하세요. "
-                "폴더 규약·본문 형식·deep link·이미지 규칙은 "
+                "상세 규칙은 "
                 'get_skill_instructions(plugin_name="base", skill_name="my-vaults")로 '
-                "로드한 뒤 따르세요. "
+                "로드하세요. "
                 f'모든 vault_* 호출에 actor_id="{uid}" 를 전달하세요 '
-                "(로그인 email; 닉네임 금지). "
-                "목록/검색은 사용자가 목록·검색을 요청할 때만 수행하세요. "
-                "추가·작성·수정 요청이면 vault_tree로 폴더만 확인한 뒤 쓰기에 집중하고, "
-                "전체 노트 목록을 나열하지 마세요. "
-                "이미 보여준 list/search 결과를 skill 로드 후 다시 출력하지 마세요."
+                "(로그인 email; 닉네임 금지)."
             )
         if "search-note" in selected:
             extras.append(
@@ -2470,6 +2466,15 @@ def append_tool_guidance_to_prompt(system_prompt: str, mcp_servers: list) -> str
                 "excerpt에 url이 있으면 [제목](url)로 인용하세요."
             )
 
+    if "search-context" in selected:
+        extras.append(
+            "AWS Context(Managed KB + Glue businfo) 조회는 search-context MCP의 "
+            "context_* 도구를 사용하세요. 상세 규칙은 skill://search-context 또는 "
+            "Skills over MCP로 로드한 search-context 스킬을 따르세요. "
+            "스키마는 context_search, 수치는 context_execute_sql(businfo_parquet), "
+            "문서 근거는 context_agentic_retrieve를 우선하고 추측으로 값을 만들지 마세요."
+        )
+
     if selected & {"korea-weather", "weather"}:
         # Keep short: workflow lives in korea-weather skill (Skills over MCP).
         extras.append(
@@ -2477,6 +2482,16 @@ def append_tool_guidance_to_prompt(system_prompt: str, mcp_servers: list) -> str
             "상세 규칙은 "
             'get_skill_instructions(plugin_name="base", skill_name="korea-weather")로 '
             "로드하세요. Bash/execute_code로 대체하지 마세요."
+        )
+
+    if selected & {"last30days", "last-30-days", "last_30_days"}:
+        # Keep short: workflow lives in last30days skill (Skills over MCP).
+        extras.append(
+            "최근 30일 커뮤니티 리서치는 last30days MCP의 research 도구를 사용하세요 "
+            "(emit='compact' 권장). doctor/diagnose/preflight로 소스 상태를 점검할 수 있습니다. "
+            "상세 규칙은 "
+            'get_skill_instructions(plugin_name="base", skill_name="last30days")로 '
+            "로드하세요. scripts/last30days.py나 Bash로 대체하지 마세요."
         )
 
     if selected & {"drive", "google-drive", "google drive", "google_drive"}:

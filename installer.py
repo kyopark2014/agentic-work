@@ -1538,7 +1538,17 @@ def _ecs_agent_runtime_resource_arns() -> List[str]:
                 seen.add(weather_endpoint)
                 arns.append(weather_endpoint)
 
-    # Always allow ob-note (and legacy names) use-vault / search-note / korea-weather MCP by name.
+        last30days_runtime_arn = (config.get("last30days_mcp_runtime_arn") or "").strip()
+        if last30days_runtime_arn and last30days_runtime_arn not in seen:
+            seen.add(last30days_runtime_arn)
+            arns.append(last30days_runtime_arn)
+            last30days_endpoint = f"{last30days_runtime_arn}/runtime-endpoint/*"
+            if last30days_endpoint not in seen:
+                seen.add(last30days_endpoint)
+                arns.append(last30days_endpoint)
+
+    # Always allow ob-note (and legacy names) use-vault / search-note /
+    # korea-weather / last30days MCP by name.
     for pattern_arn in (
         f"arn:aws:bedrock-agentcore:{region}:{account_id}:runtime/use_vault",
         f"arn:aws:bedrock-agentcore:{region}:{account_id}:runtime/use_vault-*",
@@ -1599,6 +1609,16 @@ def _ecs_agent_runtime_resource_arns() -> List[str]:
         (
             f"arn:aws:bedrock-agentcore:{region}:{account_id}:"
             f"runtime/korea_weather-*/runtime-endpoint/*"
+        ),
+        f"arn:aws:bedrock-agentcore:{region}:{account_id}:runtime/last30days",
+        f"arn:aws:bedrock-agentcore:{region}:{account_id}:runtime/last30days-*",
+        (
+            f"arn:aws:bedrock-agentcore:{region}:{account_id}:"
+            f"runtime/last30days/runtime-endpoint/*"
+        ),
+        (
+            f"arn:aws:bedrock-agentcore:{region}:{account_id}:"
+            f"runtime/last30days-*/runtime-endpoint/*"
         ),
     ):
         if pattern_arn not in seen:

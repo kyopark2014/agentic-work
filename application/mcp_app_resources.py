@@ -33,10 +33,12 @@ MIME = "text/html;profile=mcp-app"
 NOTION_VIEWER_URI = "ui://agentic-work/notion-viewer.html"
 
 # Remote servers: only these URI prefixes may be read through the host.
+# korea-weather accepts the current prefix plus the legacy kma-short-term URI
+# still served by some deployed MCP images.
 _REMOTE_URI_PREFIX = {
     "canva": "ui://canva/",
     "use-vault": "ui://vault/",
-    "korea-weather": "ui://korea-weather/",
+    "korea-weather": ("ui://korea-weather/", "ui://kma-short-term/"),
     "excalidraw": "ui://excalidraw/",
 }
 
@@ -59,8 +61,10 @@ _LOCAL = {"notion-remote": _local_notion}
 
 
 async def _read_remote(server: str, uri: str, user_id: str | None) -> dict[str, Any]:
-    prefix = _REMOTE_URI_PREFIX[server]
-    if not uri.startswith(prefix):
+    prefixes = _REMOTE_URI_PREFIX[server]
+    if isinstance(prefixes, str):
+        prefixes = (prefixes,)
+    if not any(uri.startswith(p) for p in prefixes):
         raise ValueError(f"{server} resource not allowed: {uri}")
     async with mcp_apps_host.remote_session(server, user_id) as session:
         result = await session.read_resource(uri)

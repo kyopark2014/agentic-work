@@ -26,8 +26,16 @@ workingDir = os.path.dirname(os.path.abspath(__file__))
 # 상위 디렉토리의 contents 폴더 경로 추가
 parent_dir = os.path.dirname(workingDir)
 contents_dir = os.path.join(parent_dir, "contents")
+# runtime_agent/langgraph/MCP/search-context (Skills over MCP for AWS Context)
+search_context_dir = os.path.join(workingDir, "MCP", "search-context")
+search_context_server = os.path.join(search_context_dir, "mcp_server_search_context.py")
+_agentic_work_root = os.path.dirname(parent_dir)
+_aws_context_config = os.path.join(
+    os.path.dirname(_agentic_work_root), "aws-context", "config.json"
+)
 logger.info(f"workingDir: {workingDir}")
 logger.info(f"contents_dir: {contents_dir}")
+logger.info(f"search_context_dir: {search_context_dir}")
 
 def get_agentcore_gateway_mcp_url(gateway_name: str, gateway_region: str) -> str | None:
     # Prefer URL already written by the root installer (avoids ListGateways on every request).
@@ -59,6 +67,7 @@ def get_agentcore_gateway_mcp_url(gateway_name: str, gateway_region: str) -> str
 _VAULT_RUNTIME_NAMES = ("use_vault",)
 _SEARCH_NOTE_RUNTIME_NAMES = ("search_note",)
 _KOREA_WEATHER_RUNTIME_NAMES = ("korea_weather",)
+_LAST30DAYS_RUNTIME_NAMES = ("last30days",)
 
 
 def _find_agent_runtime_arn(vault_region: str, names: tuple[str, ...]) -> str | None:
@@ -215,6 +224,49 @@ def get_korea_weather_mcp_url() -> str | None:
             logger.info(f"Discovered korea-weather runtime: {arn}")
             config["korea_weather_mcp_runtime_arn"] = arn
             config["korea_weather_mcp_region"] = r
+    if not arn:
+        return None
+    return _runtime_mcp_url_from_arn(arn, r)
+
+
+def _find_last30days_runtime_arn(mcp_region: str) -> str | None:
+    """Discover the last30days AgentCore Runtime ARN by name prefix."""
+    return _find_agent_runtime_arn(mcp_region, _LAST30DAYS_RUNTIME_NAMES)
+
+
+def get_last30days_mcp_url() -> str | None:
+    """Streamable-HTTP URL for last30days AgentCore Runtime MCP (IAM SigV4).
+
+    Resolution order: config/env URL → config/env ARN → ListAgentRuntimes discovery
+    (agent-runtime/runtime_mcp/iam_auth/last30days).
+    """
+    configured = (
+        config.get("last30days_mcp_url")
+        or os.environ.get("last30days_mcp_url")
+        or os.environ.get("LAST30DAYS_MCP_URL")
+        or ""
+    ).strip()
+    if configured:
+        return configured
+
+    r = (
+        config.get("last30days_mcp_region")
+        or config.get("region")
+        or region
+        or "us-west-2"
+    )
+    arn = (
+        config.get("last30days_mcp_runtime_arn")
+        or os.environ.get("last30days_mcp_runtime_arn")
+        or os.environ.get("LAST30DAYS_MCP_RUNTIME_ARN")
+        or ""
+    ).strip()
+    if not arn:
+        arn = _find_last30days_runtime_arn(r) or ""
+        if arn:
+            logger.info(f"Discovered last30days runtime: {arn}")
+            config["last30days_mcp_runtime_arn"] = arn
+            config["last30days_mcp_region"] = r
     if not arn:
         return None
     return _runtime_mcp_url_from_arn(arn, r)
@@ -443,6 +495,35 @@ def load_config(mcp_type):
             }
         }
 
+    elif mcp_type in ("search-context", "search_context", "aws-context", "context"):
+        if not os.path.isfile(search_context_server):
+            logger.error("search-context MCP missing: %s", search_context_server)
+            return {}
+        cfg_path = (
+            os.environ.get("AWS_CONTEXT_CONFIG")
+            or (
+                _aws_context_config
+                if os.path.isfile(_aws_context_config)
+                else os.path.join(_agentic_work_root, "config.json")
+            )
+        )
+        env = {
+            "AWS_CONTEXT_CONFIG": cfg_path,
+            "PYTHONPATH": search_context_dir,
+        }
+        existing = os.environ.get("PYTHONPATH")
+        if existing:
+            env["PYTHONPATH"] = f"{search_context_dir}{os.pathsep}{existing}"
+        return {
+            "mcpServers": {
+                "search-context": {
+                    "command": sys.executable or "python3",
+                    "args": [search_context_server],
+                    "env": env,
+                }
+            }
+        }
+
     elif mcp_type == "noaa":
         return {
             "mcpServers": {
@@ -563,6 +644,33 @@ def load_config(mcp_type):
         return {
             "mcpServers": {
                 "korea-weather": {
+                    "type": "streamable_http",
+                    "url": mcp_url,
+                    "auth_type": "aws_sigv4",
+                    "auth_region": auth_region,
+                    "auth_service": "bedrock-agentcore",
+                }
+            }
+        }
+
+    elif mcp_type in ("last30days", "last-30-days", "last_30_days"):
+        # Remote AgentCore Runtime (agent-runtime/.../last30days).
+        mcp_url = get_last30days_mcp_url()
+        if not mcp_url:
+            logger.info(
+                "last30days MCP skipped: could not resolve last30days_mcp_url "
+                "(config/env ARN/URL missing and ListAgentRuntimes discovery failed)."
+            )
+            return {}
+        auth_region = (
+            config.get("last30days_mcp_region")
+            or config.get("region")
+            or region
+            or "us-west-2"
+        )
+        return {
+            "mcpServers": {
+                "last30days": {
                     "type": "streamable_http",
                     "url": mcp_url,
                     "auth_type": "aws_sigv4",

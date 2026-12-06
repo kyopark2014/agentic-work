@@ -134,7 +134,7 @@ export interface WikiStatus {
   exists: boolean;
   path: string | null;
   storage?: string;
-  status: "idle" | "queued" | "running" | "ready" | "error" | "unchanged" | string;
+  status: "idle" | "queued" | "running" | "ready" | "error" | "unchanged" | "empty" | string;
   pattern?: GraphPattern | string;
   error?: string | null;
   message?: string | null;
@@ -202,7 +202,7 @@ export interface DocumentsStatus {
   drawings_dir?: string;
   files?: Array<{ name: string; path: string; bytes: number; mtime?: number }>;
   exists?: boolean;
-  status: "idle" | "queued" | "running" | "ready" | "error" | "unchanged" | string;
+  status: "idle" | "queued" | "running" | "ready" | "error" | "unchanged" | "empty" | string;
   foundation_model_parser_enabled?: boolean;
   parallel_processing_enabled?: boolean;
   error?: string | null;

@@ -118,6 +118,7 @@ export function Sidebar({
   const [wikiGraphOpen, setWikiGraphOpen] = useState(false);
   const [wikiConfigureOpen, setWikiConfigureOpen] = useState(false);
   const [wikiSyncBusy, setWikiSyncBusy] = useState(false);
+  const [wikiSyncFailed, setWikiSyncFailed] = useState(false);
   const [wikiSyncMessage, setWikiSyncMessage] = useState<string | null>(null);
   const [wikiSyncProgress, setWikiSyncProgress] = useState<{
     file?: string | null;
@@ -217,6 +218,7 @@ export function Sidebar({
     setWikiSyncTitle(full ? "Wiki Rebuild" : "Wiki Sync");
     setWikiSyncPopupOpen(true);
     setWikiSyncBusy(true);
+    setWikiSyncFailed(false);
     setWikiSyncMessage(
       full
         ? "Wiki 전체 재빌드를 시작합니다…"
@@ -227,9 +229,18 @@ export function Sidebar({
       const status = result.status;
       if (status === "error") {
         setWikiSyncBusy(false);
+        setWikiSyncFailed(true);
         setWikiSyncMessage(result.error || `Wiki ${label}에 실패했습니다.`);
+      } else if (status === "empty") {
+        setWikiSyncBusy(false);
+        setWikiSyncFailed(false);
+        setWikiSyncMessage(
+          result.message ||
+            "동기화할 문서가 없습니다. Wiki → Configure에서 문서를 추가하세요.",
+        );
       } else if (status === "unchanged") {
         setWikiSyncBusy(false);
+        setWikiSyncFailed(false);
         setWikiSyncMessage(
           full
             ? "재빌드할 변경이 없습니다."
@@ -238,6 +249,7 @@ export function Sidebar({
       } else {
         // Keep syncing indicator; background poll clears it when done.
         setWikiSyncBusy(true);
+        setWikiSyncFailed(false);
         setWikiSyncMessage(
           result.message ||
             (full
@@ -247,6 +259,7 @@ export function Sidebar({
       }
     } catch (err) {
       setWikiSyncBusy(false);
+      setWikiSyncFailed(true);
       setWikiSyncMessage(
         err instanceof Error ? err.message : `Wiki ${label}에 실패했습니다.`,
       );
@@ -392,6 +405,7 @@ export function Sidebar({
           setWikiSyncProgress(next.progress);
         }
         if (busy) {
+          setWikiSyncFailed(false);
           setWikiSyncMessage(
             next.message || "Wiki 동기화를 백그라운드에서 실행 중입니다.",
           );
@@ -399,10 +413,19 @@ export function Sidebar({
           return;
         }
         if (next.status === "ready") {
+          setWikiSyncFailed(false);
           setWikiSyncMessage(next.message || "Wiki 동기화가 완료되었습니다.");
         } else if (next.status === "unchanged") {
+          setWikiSyncFailed(false);
           setWikiSyncMessage("변경된 파일이 없습니다.");
+        } else if (next.status === "empty") {
+          setWikiSyncFailed(false);
+          setWikiSyncMessage(
+            next.message ||
+              "동기화할 문서가 없습니다. Wiki → Configure에서 문서를 추가하세요.",
+          );
         } else if (next.status === "error") {
+          setWikiSyncFailed(true);
           setWikiSyncMessage(next.error || "Wiki 동기화에 실패했습니다.");
         }
       } catch {
@@ -1130,6 +1153,7 @@ export function Sidebar({
         <SyncProgressModal
           title={wikiSyncTitle}
           busy={wikiSyncBusy}
+          failed={wikiSyncFailed}
           message={wikiSyncMessage}
           progress={wikiSyncProgress}
           onClose={() => setWikiSyncPopupOpen(false)}

@@ -75,11 +75,12 @@ skills/**/scripts/test_*.py
 .gitignore
 .gitattributes
 
-# Documentation (keep runtime skill metadata under skills/)
+# Documentation (keep runtime / MCP skill metadata)
 README.md
 docs/
 *.md
 !skills/**/*.md
+!MCP/**/skills/**/*.md
 
 # CI/CD
 .github/

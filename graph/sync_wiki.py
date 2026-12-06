@@ -71,9 +71,43 @@ def _ensure_graphify() -> None:
         )
 
 
-def _default_input(wiki: Path) -> Path:
+def _dir_has_entries(path: Path) -> bool:
+    """True when ``path`` has any non-hidden child (file or subdir).
+
+    S3 Files mounts often keep an empty ``raw/`` directory marker after
+    ``makedirs``. Treating that as a corpus makes detect return 0 files and
+    abort Sync with a hard error.
+    """
+    try:
+        for child in path.iterdir():
+            if child.name.startswith("."):
+                continue
+            return True
+    except OSError:
+        return False
+    return False
+
+
+def _default_input(wiki: Path) -> Path | None:
+    """Prefer non-empty ``raw/``; else wiki root only when it has loose corpus files.
+
+    ``graphify-out/`` alone must not count — that is Sync output, not inbox input.
+    """
     raw = wiki / "raw"
-    return raw if raw.is_dir() else wiki
+    if raw.is_dir() and _dir_has_entries(raw):
+        return raw
+    skip = {"raw", "graphify-out"}
+    try:
+        for child in wiki.iterdir():
+            if child.name.startswith(".") or child.name in skip:
+                continue
+            if child.is_file():
+                return wiki
+            if child.is_dir() and _dir_has_entries(child):
+                return wiki
+    except OSError:
+        return None
+    return None
 
 
 def _resolve_one_input(wiki: Path, input_path: str | Path) -> Path:
@@ -98,7 +132,7 @@ def _resolve_inputs(
     1. Explicit CLI ``--input`` values
     2. Per-user ``wiki_sources.json`` ``AGENT_WIKI_SOURCES``
     3. Always also ``{wiki}/raw`` when it contains files
-    4. If nothing else: ``{wiki}/raw`` if present, else wiki root
+    4. If nothing else: non-empty ``raw`` or wiki root (skip empty dirs)
     """
     from application import utils
 
@@ -111,31 +145,36 @@ def _resolve_inputs(
     resolved: list[Path] = []
     seen: set[str] = set()
 
-    def _add(path: Path) -> None:
+    def _add(path: Path, *, require_entries: bool = True) -> None:
         key = str(path)
         if key in seen:
             return
         if not path.is_dir():
-            print(f"[wiki sync] skip missing folder: {path}")
+            print(f"[wiki sync] skip missing folder: {path}", flush=True)
+            return
+        if require_entries and not _dir_has_entries(path):
+            print(f"[wiki sync] skip empty folder: {path}", flush=True)
             return
         seen.add(key)
         resolved.append(path)
 
     if explicit:
+        # CLI paths are intentional — still skip missing, but allow empty so
+        # callers get a clear "no supported files" empty status.
         for raw in explicit:
-            _add(_resolve_one_input(wiki, raw))
+            _add(_resolve_one_input(wiki, raw), require_entries=False)
     else:
         for raw in utils.get_wiki_source_folders(user_id):
             _add(Path(raw))
         # Always include inbox uploads when present (Configure → 문서 추가).
         raw_dir = wiki / "raw"
-        if raw_dir.is_dir() and any(raw_dir.iterdir()):
+        if raw_dir.is_dir() and _dir_has_entries(raw_dir):
             _add(raw_dir)
         if not resolved:
-            _add(_default_input(wiki))
+            fallback = _default_input(wiki)
+            if fallback is not None:
+                _add(fallback)
 
-    if not resolved:
-        raise SystemExit("No valid Wiki source folders to sync.")
     return resolved
 
 
@@ -1028,8 +1067,25 @@ def run_sync(
         input_path=input_path,
         input_paths=input_paths,
     )
-    input_label = ", ".join(str(t) for t in targets)
+    input_label = ", ".join(str(t) for t in targets) if targets else "(none)"
     print(f"[wiki sync] sources ({len(targets)}): {input_label}", flush=True)
+
+    def _empty_summary(reason: str) -> dict[str, Any]:
+        print(f"[wiki sync] {reason}", flush=True)
+        return {
+            "status": "empty",
+            "wiki": str(wiki),
+            "input": input_label,
+            "inputs": [str(t) for t in targets],
+            "exists": (out / "graph.json").is_file(),
+            "message": (
+                "동기화할 문서가 없습니다. "
+                "Wiki → Configure에서 문서를 추가한 뒤 Sync 하세요."
+            ),
+        }
+
+    if not targets:
+        return _empty_summary("no source folders with files")
 
     from graphify.build import build_from_json
     from graphify.cluster import cluster
@@ -1114,7 +1170,8 @@ def run_sync(
         )
         total = int(detection.get("total_files") or 0)
         if total == 0:
-            raise SystemExit(f"No supported files found in: {input_label}")
+            # Empty inbox / sources is a user setup issue, not a crash.
+            return _empty_summary(f"no supported files found in: {input_label}")
         print(f"Corpus: {total} files · ~{detection.get('total_words', 0)} words", flush=True)
         code_files = _files_from_detect(detection, "code")
         doc_files = _files_from_detect(

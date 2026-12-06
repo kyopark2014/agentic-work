@@ -1,8 +1,8 @@
 """IAM (SigV4) access from ECS to MCP servers hosted on AgentCore Runtime.
 
 The ECS task role allows ``InvokeAgentRuntime`` on configured runtimes
-(``use_vault*``, ``korea_weather*``, …) and ``ListAgentRuntimes``, so the
-runtime ARN can be discovered by name when it is not configured.
+(``use_vault*``, ``korea_weather*``, ``last30days*``, …) and ``ListAgentRuntimes``,
+so the runtime ARN can be discovered by name when it is not configured.
 """
 
 from __future__ import annotations
@@ -18,6 +18,7 @@ logger = logging.getLogger("agentcore_mcp")
 
 VAULT_RUNTIME_NAMES = ("use_vault",)
 KOREA_WEATHER_RUNTIME_NAMES = ("korea_weather",)
+LAST30DAYS_RUNTIME_NAMES = ("last30days",)
 _lock = threading.Lock()
 _resolved: dict[str, tuple[str, str]] = {}  # key -> (url, region)
 
@@ -150,5 +151,20 @@ def korea_weather_endpoint() -> tuple[str, str]:
         missing_hint=(
             "korea-weather MCP runtime was not found "
             "(set korea_weather_mcp_runtime_arn)"
+        ),
+    )
+
+
+def last30days_endpoint() -> tuple[str, str]:
+    """``(streamable-http URL, region)`` of the last30days MCP runtime (cached)."""
+    return _endpoint(
+        "last30days",
+        url_keys=("last30days_mcp_url", "LAST30DAYS_MCP_URL"),
+        arn_keys=("last30days_mcp_runtime_arn", "LAST30DAYS_MCP_RUNTIME_ARN"),
+        region_keys=("last30days_mcp_region",),
+        runtime_names=LAST30DAYS_RUNTIME_NAMES,
+        missing_hint=(
+            "last30days MCP runtime was not found "
+            "(set last30days_mcp_runtime_arn)"
         ),
     )

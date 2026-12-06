@@ -947,9 +947,53 @@ def save_wiki_raw_from_s3(
     raw_dir.mkdir(parents=True, exist_ok=True)
     dest = _wiki_raw_dest_path(raw_dir, safe_name)
     overwritten = dest.is_file()
-    size = download_s3_object_to_path(key, str(dest))
+
+    # Prefer server-side copy into the canonical wiki inbox key. Writing only
+    # via download_file→S3 Files mount can fail or lag; copy_object makes the
+    # object visible to subsequent Sync/detect immediately.
+    segment = _sanitize_s3_user_segment(user_id) or "default"
+    dest_key = session_object_key(segment, "wiki", "raw", dest.name)
+    resolved_key = key
+    unicode_paths = _load_unicode_paths()
+    for spelling in unicode_paths.path_spellings(key):
+        try:
+            with _without_env_proxies():
+                s3_client = boto3.client(
+                    service_name="s3", region_name=bedrock_region
+                )
+                s3_client.copy_object(
+                    Bucket=s3_bucket,
+                    CopySource={"Bucket": s3_bucket, "Key": spelling},
+                    Key=dest_key,
+                )
+            resolved_key = spelling
+            logger.info(
+                "wiki raw S3 copy s3://%s/%s → s3://%s/%s",
+                s3_bucket,
+                spelling,
+                s3_bucket,
+                dest_key,
+            )
+            break
+        except Exception:
+            logger.debug(
+                "wiki raw S3 copy miss key=%s: %s",
+                spelling,
+                traceback.format_exc(),
+            )
+    else:
+        logger.warning(
+            "wiki raw S3 copy failed for %s — falling back to download only",
+            key,
+        )
+
+    size = download_s3_object_to_path(resolved_key, str(dest))
     if size <= 0:
-        raise ValueError("Empty file")
+        # Mount may lag behind copy_object; trust HEAD of the dest key.
+        head_dest = head_session_upload_object(dest_key)
+        size = int((head_dest or {}).get("content_length") or 0)
+        if size <= 0:
+            raise ValueError("Empty file")
     if expected_size is not None and size != expected_size:
         raise ValueError(
             f"Downloaded size mismatch (expected {expected_size}, got {size})"
@@ -960,7 +1004,8 @@ def save_wiki_raw_from_s3(
         "path": str(dest),
         "bytes": size,
         "overwritten": overwritten,
-        "s3_key": key,
+        "s3_key": dest_key,
+        "staging_key": resolved_key,
     }
     logger.info(
         "wiki raw from S3 user=%s → %s (%s bytes%s)",

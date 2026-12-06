@@ -3550,6 +3550,11 @@ button.config-popover-choice.is-selected {
   font-weight: 700;
 }
 
+.sync-progress-done.sync-progress-failed {
+  background: rgba(220, 80, 80, 0.18);
+  color: #f87171;
+}
+
 @keyframes sync-progress-spin {
   to {
     transform: rotate(360deg);

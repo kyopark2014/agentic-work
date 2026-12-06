@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { McpAppPayload } from "../types";
 import {
   buildAppCsp,
@@ -304,7 +304,9 @@ export function McpAppFrame({ app }: Props) {
   }, [app.toolResult, post]);
 
   // ---- app → host messaging
-  useEffect(() => {
+  // useLayoutEffect: attach before the srcdoc iframe finishes its first script turn,
+  // otherwise ui/initialize can be posted and lost (empty weather UI until Refresh).
+  useLayoutEffect(() => {
     if (!srcDoc) return;
     initializedRef.current = false;
     setBooted(false);

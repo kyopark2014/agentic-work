@@ -105,6 +105,11 @@ def _discover_korea_weather_runtime(region: str) -> tuple[str, str] | tuple[None
     return _discover_ob_note_mcp_runtime(region, ("korea_weather",))
 
 
+def _discover_last30days_runtime(region: str) -> tuple[str, str] | tuple[None, None]:
+    """Return ``(arn, streamable-http url)`` for last30days MCP, if present."""
+    return _discover_ob_note_mcp_runtime(region, ("last30days",))
+
+
 def _persist_app_mcp_keys(keys: dict[str, str]) -> None:
     try:
         app_path = os.path.join(_repo_root(), "application", "config.json")
@@ -140,6 +145,9 @@ def _merge_application_config(config: dict) -> dict:
         "korea_weather_mcp_url",
         "korea_weather_mcp_runtime_arn",
         "korea_weather_mcp_region",
+        "last30days_mcp_url",
+        "last30days_mcp_runtime_arn",
+        "last30days_mcp_region",
         "agentcore_websearch_gateway_url",
     ):
         app_value = app_config.get(key)
@@ -213,6 +221,32 @@ def _merge_application_config(config: dict) -> dict:
                     "korea_weather_mcp_runtime_arn": arn,
                     "korea_weather_mcp_url": url,
                     "korea_weather_mcp_region": weather_region,
+                }
+            )
+
+    last30days_region = (
+        updated.get("last30days_mcp_region")
+        or updated.get("region")
+        or vault_region
+        or "us-west-2"
+    )
+    # Ensure last30days MCP endpoint is present for the agent runtime image.
+    if not (
+        updated.get("last30days_mcp_url")
+        or updated.get("last30days_mcp_runtime_arn")
+    ):
+        arn, url = _discover_last30days_runtime(last30days_region)
+        if arn and url:
+            updated["last30days_mcp_runtime_arn"] = arn
+            updated["last30days_mcp_url"] = url
+            updated["last30days_mcp_region"] = last30days_region
+            changed = True
+            print(f"✓ Discovered last30days MCP runtime: {arn}")
+            _persist_app_mcp_keys(
+                {
+                    "last30days_mcp_runtime_arn": arn,
+                    "last30days_mcp_url": url,
+                    "last30days_mcp_region": last30days_region,
                 }
             )
 
@@ -531,6 +565,16 @@ def _project_agent_runtime_resource_arns(config) -> list:
     if weather_arn and weather_arn not in arns:
         arns.append(weather_arn)
         endpoint = f"{weather_arn}/runtime-endpoint/*"
+        if endpoint not in arns:
+            arns.append(endpoint)
+
+    # Remote last30days MCP (agent-runtime IAM MCP)
+    last30days_arn = (config.get("last30days_mcp_runtime_arn") or "").strip()
+    for last30days_name in ("last30days",):
+        arns.extend(_runtime_arns(last30days_name))
+    if last30days_arn and last30days_arn not in arns:
+        arns.append(last30days_arn)
+        endpoint = f"{last30days_arn}/runtime-endpoint/*"
         if endpoint not in arns:
             arns.append(endpoint)
     return arns

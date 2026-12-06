@@ -49,8 +49,10 @@ runtime_agent/strands/build/
 runtime_agent/strands/dist/
 runtime_agent/strands/*.egg-info/
 
-# Docs / misc
+# Docs / misc (keep Skill / MCP skill markdown)
 *.md
+!**/skills/**/*.md
+!**/MCP/**/skills/**/*.md
 docs/
 .protoshield/
 scripts/
