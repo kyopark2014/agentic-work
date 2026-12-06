@@ -58,6 +58,7 @@ def get_agentcore_gateway_mcp_url(gateway_name: str, gateway_region: str) -> str
 
 _VAULT_RUNTIME_NAMES = ("use_vault",)
 _SEARCH_NOTE_RUNTIME_NAMES = ("search_note",)
+_KOREA_WEATHER_RUNTIME_NAMES = ("korea_weather",)
 
 
 def _find_agent_runtime_arn(vault_region: str, names: tuple[str, ...]) -> str | None:
@@ -171,6 +172,49 @@ def get_search_note_mcp_url() -> str | None:
             logger.info(f"Discovered search-note runtime: {arn}")
             config["search_note_mcp_runtime_arn"] = arn
             config["search_note_mcp_region"] = r
+    if not arn:
+        return None
+    return _runtime_mcp_url_from_arn(arn, r)
+
+
+def _find_korea_weather_runtime_arn(weather_region: str) -> str | None:
+    """Discover the korea-weather AgentCore Runtime ARN by name prefix."""
+    return _find_agent_runtime_arn(weather_region, _KOREA_WEATHER_RUNTIME_NAMES)
+
+
+def get_korea_weather_mcp_url() -> str | None:
+    """Streamable-HTTP URL for korea-weather AgentCore Runtime MCP (IAM SigV4).
+
+    Resolution order: config/env URL → config/env ARN → ListAgentRuntimes discovery
+    (agent-runtime/runtime_mcp/iam_auth/korea-weather).
+    """
+    configured = (
+        config.get("korea_weather_mcp_url")
+        or os.environ.get("korea_weather_mcp_url")
+        or os.environ.get("KOREA_WEATHER_MCP_URL")
+        or ""
+    ).strip()
+    if configured:
+        return configured
+
+    r = (
+        config.get("korea_weather_mcp_region")
+        or config.get("region")
+        or region
+        or "us-west-2"
+    )
+    arn = (
+        config.get("korea_weather_mcp_runtime_arn")
+        or os.environ.get("korea_weather_mcp_runtime_arn")
+        or os.environ.get("KOREA_WEATHER_MCP_RUNTIME_ARN")
+        or ""
+    ).strip()
+    if not arn:
+        arn = _find_korea_weather_runtime_arn(r) or ""
+        if arn:
+            logger.info(f"Discovered korea-weather runtime: {arn}")
+            config["korea_weather_mcp_runtime_arn"] = arn
+            config["korea_weather_mcp_region"] = r
     if not arn:
         return None
     return _runtime_mcp_url_from_arn(arn, r)
@@ -500,14 +544,30 @@ def load_config(mcp_type):
             }
         }
 
-    elif mcp_type == "weather":
+    elif mcp_type in ("korea-weather", "weather"):
+        # Remote AgentCore Runtime (agent-runtime/.../korea-weather). Legacy UI
+        # name "weather" maps to the same endpoint.
+        mcp_url = get_korea_weather_mcp_url()
+        if not mcp_url:
+            logger.info(
+                "korea-weather MCP skipped: could not resolve korea_weather_mcp_url "
+                "(config/env ARN/URL missing and ListAgentRuntimes discovery failed)."
+            )
+            return {}
+        auth_region = (
+            config.get("korea_weather_mcp_region")
+            or config.get("region")
+            or region
+            or "us-west-2"
+        )
         return {
             "mcpServers": {
-                "weather": {
-                    "command": "python",
-                    "args": [
-                        f"{workingDir}/mcp_server_weather.py"
-                    ]
+                "korea-weather": {
+                    "type": "streamable_http",
+                    "url": mcp_url,
+                    "auth_type": "aws_sigv4",
+                    "auth_region": auth_region,
+                    "auth_service": "bedrock-agentcore",
                 }
             }
         }

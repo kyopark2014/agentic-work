@@ -17,7 +17,7 @@ Web(McpAppFrame) ── GET /api/mcp-apps/resource ──▶ ECS가 ui:// 리소
 
 | 서버 | UI 출처 | 인증 | iframe이 부를 수 있는 도구 |
 |---|---|---|---|
-| `weather` | 내장 (`application/mcp_server_weather.py`) | 없음 | 날씨 조회 |
+| `korea-weather` | agent-runtime korea-weather AgentCore Runtime | ECS 태스크 역할(SigV4) | 날씨 조회 (동네예보·단기예보 + Apps UI) |
 | `notion-remote` | `application/mcp_app_views/` (자체 뷰어) | 사용자 OAuth | 읽기 6개 |
 | `canva` | **DISABLED** (localhost OAuth 제약 — [canva-mcp.md](canva-mcp.md)) | — | — |
 | `use-vault` | use-vault MCP의 `ui://vault/viewer.html` | ECS 태스크 역할(SigV4) | 읽기 6개, `actor_id`는 세션 사용자로 **강제** |

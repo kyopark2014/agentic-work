@@ -100,6 +100,11 @@ def _discover_search_note_runtime(region: str) -> tuple[str, str] | tuple[None, 
     return _discover_ob_note_mcp_runtime(region, ("search_note",))
 
 
+def _discover_korea_weather_runtime(region: str) -> tuple[str, str] | tuple[None, None]:
+    """Return ``(arn, streamable-http url)`` for korea-weather MCP, if present."""
+    return _discover_ob_note_mcp_runtime(region, ("korea_weather",))
+
+
 def _persist_app_mcp_keys(keys: dict[str, str]) -> None:
     try:
         app_path = os.path.join(_repo_root(), "application", "config.json")
@@ -132,6 +137,9 @@ def _merge_application_config(config: dict) -> dict:
         "search_note_mcp_url",
         "search_note_mcp_runtime_arn",
         "search_note_mcp_region",
+        "korea_weather_mcp_url",
+        "korea_weather_mcp_runtime_arn",
+        "korea_weather_mcp_region",
         "agentcore_websearch_gateway_url",
     ):
         app_value = app_config.get(key)
@@ -179,6 +187,32 @@ def _merge_application_config(config: dict) -> dict:
                     "search_note_mcp_runtime_arn": arn,
                     "search_note_mcp_url": url,
                     "search_note_mcp_region": vault_region,
+                }
+            )
+
+    weather_region = (
+        updated.get("korea_weather_mcp_region")
+        or updated.get("region")
+        or vault_region
+        or "us-west-2"
+    )
+    # Ensure korea-weather MCP endpoint is present for the agent runtime image.
+    if not (
+        updated.get("korea_weather_mcp_url")
+        or updated.get("korea_weather_mcp_runtime_arn")
+    ):
+        arn, url = _discover_korea_weather_runtime(weather_region)
+        if arn and url:
+            updated["korea_weather_mcp_runtime_arn"] = arn
+            updated["korea_weather_mcp_url"] = url
+            updated["korea_weather_mcp_region"] = weather_region
+            changed = True
+            print(f"✓ Discovered korea-weather MCP runtime: {arn}")
+            _persist_app_mcp_keys(
+                {
+                    "korea_weather_mcp_runtime_arn": arn,
+                    "korea_weather_mcp_url": url,
+                    "korea_weather_mcp_region": weather_region,
                 }
             )
 
@@ -457,7 +491,7 @@ def _project_agent_runtime_resource_arns(config) -> list:
     ``{name}*`` covers the unsuffixed name and ``{name}-{id}``. Endpoint ARNs
     stay separate because IAM ``*`` does not need to span the slash. This keeps
     the managed policy under the 6144-byte PolicySize quota.
-    Also includes ob-note use-vault / search-note MCP Runtimes when configured.
+    Also includes ob-note use-vault / search-note / korea-weather MCP Runtimes when configured.
     """
     region = config["region"]
     account_id = config["accountId"]
@@ -487,6 +521,16 @@ def _project_agent_runtime_resource_arns(config) -> list:
     if search_arn and search_arn not in arns:
         arns.append(search_arn)
         endpoint = f"{search_arn}/runtime-endpoint/*"
+        if endpoint not in arns:
+            arns.append(endpoint)
+
+    # Remote korea-weather MCP (agent-runtime IAM MCP)
+    weather_arn = (config.get("korea_weather_mcp_runtime_arn") or "").strip()
+    for weather_name in ("korea_weather",):
+        arns.extend(_runtime_arns(weather_name))
+    if weather_arn and weather_arn not in arns:
+        arns.append(weather_arn)
+        endpoint = f"{weather_arn}/runtime-endpoint/*"
         if endpoint not in arns:
             arns.append(endpoint)
     return arns
@@ -702,18 +746,14 @@ def _runtime_denied_secret_resource_arns(config) -> list:
 def create_bedrock_agentcore_policy(config):
     """Create IAM policy for Bedrock AgentCore access.
 
-    S3 / S3 Files / deny-sensitive statements live in
-    ``create_bedrock_agentcore_storage_policy`` so each document stays under
-    the 6144-byte managed PolicySize quota.
+    Runtime/gateway invoke statements live in
+    ``create_bedrock_agentcore_invoke_policy``. S3 / S3 Files / deny-sensitive
+    statements live in ``create_bedrock_agentcore_storage_policy``. Each
+    managed document stays under the 6144-byte PolicySize quota.
     """
     region = config['region']
     accountId = config['accountId']
     projectName = config.get('projectName', 'agentcore')
-    gateway_region = config.get(
-        "agentcore_websearch_gateway_region",
-        config.get("agentcore_gateway_region", "us-west-2"),
-    )
-    runtime_resource_arns = _project_agent_runtime_resource_arns(config)
     secret_arns = _project_secret_resource_arns(config)
     
     policy_name = f"AmazonBedrockAgentCoreRuntimePolicyFor{projectName}"
@@ -735,64 +775,6 @@ def create_bedrock_agentcore_policy(config):
                         f"arn:aws:bedrock-agentcore:{region}:{accountId}:"
                         f"workload-identity-directory/default/workload-identity/*"
                     ),
-                ],
-            },
-            {
-                "Sid": "InvokeAgentCoreGatewayAndWebSearch",
-                "Effect": "Allow",
-                "Action": [
-                    "bedrock-agentcore:InvokeGateway",
-                    "bedrock-agentcore:InvokeWebSearch",
-                ],
-                "Resource": [
-                    f"arn:aws:bedrock-agentcore:{gateway_region}:{accountId}:gateway/*",
-                    (
-                        f"arn:aws:bedrock-agentcore:{gateway_region}:"
-                        f"aws:tool/web-search.v1"
-                    ),
-                ],
-            },
-            {
-                # ListGateways is account-scoped; IAM requires Resource "*".
-                "Sid": "ListAgentCoreGateways",
-                "Effect": "Allow",
-                "Action": [
-                    "bedrock-agentcore:ListGateways",
-                    "bedrock-agentcore-control:ListGateways",
-                ],
-                "Resource": ["*"],
-            },
-
-            {
-                # ListAgentRuntimes is account-scoped; IAM requires Resource "*".
-                "Sid": "ListAgentRuntimes",
-                "Effect": "Allow",
-                "Action": [
-                    "bedrock-agentcore:ListAgentRuntimes",
-                    "bedrock-agentcore-control:ListAgentRuntimes",
-                ],
-                "Resource": ["*"],
-            },
-            {
-                "Sid": "GetAndInvokeAgentRuntime",
-                "Effect": "Allow",
-                "Action": [
-                    "bedrock-agentcore:GetAgentRuntime",
-                    "bedrock-agentcore-control:GetAgentRuntime",
-                    "bedrock-agentcore:InvokeAgentRuntime",
-                    "bedrock-agentcore:InvokeAgentRuntimeWithWebResponse",
-                ],
-                "Resource": runtime_resource_arns,
-            },
-            {
-                "Sid": "GetAgentCoreGateway",
-                "Effect": "Allow",
-                "Action": [
-                    "bedrock-agentcore:GetGateway",
-                    "bedrock-agentcore-control:GetGateway",
-                ],
-                "Resource": [
-                    f"arn:aws:bedrock-agentcore:{gateway_region}:{accountId}:gateway/*",
                 ],
             },
             {
@@ -957,6 +939,91 @@ def create_bedrock_agentcore_policy(config):
 
     return _upsert_managed_policy(
         accountId, policy_name, policy_document, policy_description
+    )
+
+
+def create_bedrock_agentcore_invoke_policy(config):
+    """Invoke/list Agent Runtimes + Gateway (split for PolicySize quota).
+
+    Includes this project's runtime plus remote MCP runtimes
+    (use-vault / search-note / korea-weather) from
+    ``_project_agent_runtime_resource_arns``.
+    """
+    account_id = config["accountId"]
+    project_name = config.get("projectName", "agentcore")
+    gateway_region = config.get(
+        "agentcore_websearch_gateway_region",
+        config.get("agentcore_gateway_region", "us-west-2"),
+    )
+    runtime_resource_arns = _project_agent_runtime_resource_arns(config)
+
+    policy_document = {
+        "Version": "2012-10-17",
+        "Statement": [
+            {
+                "Sid": "InvokeAgentCoreGatewayAndWebSearch",
+                "Effect": "Allow",
+                "Action": [
+                    "bedrock-agentcore:InvokeGateway",
+                    "bedrock-agentcore:InvokeWebSearch",
+                ],
+                "Resource": [
+                    f"arn:aws:bedrock-agentcore:{gateway_region}:{account_id}:gateway/*",
+                    (
+                        f"arn:aws:bedrock-agentcore:{gateway_region}:"
+                        f"aws:tool/web-search.v1"
+                    ),
+                ],
+            },
+            {
+                # ListGateways is account-scoped; IAM requires Resource "*".
+                "Sid": "ListAgentCoreGateways",
+                "Effect": "Allow",
+                "Action": [
+                    "bedrock-agentcore:ListGateways",
+                    "bedrock-agentcore-control:ListGateways",
+                ],
+                "Resource": ["*"],
+            },
+            {
+                # ListAgentRuntimes is account-scoped; IAM requires Resource "*".
+                "Sid": "ListAgentRuntimes",
+                "Effect": "Allow",
+                "Action": [
+                    "bedrock-agentcore:ListAgentRuntimes",
+                    "bedrock-agentcore-control:ListAgentRuntimes",
+                ],
+                "Resource": ["*"],
+            },
+            {
+                "Sid": "GetAndInvokeAgentRuntime",
+                "Effect": "Allow",
+                "Action": [
+                    "bedrock-agentcore:GetAgentRuntime",
+                    "bedrock-agentcore-control:GetAgentRuntime",
+                    "bedrock-agentcore:InvokeAgentRuntime",
+                    "bedrock-agentcore:InvokeAgentRuntimeWithWebResponse",
+                ],
+                "Resource": runtime_resource_arns,
+            },
+            {
+                "Sid": "GetAgentCoreGateway",
+                "Effect": "Allow",
+                "Action": [
+                    "bedrock-agentcore:GetGateway",
+                    "bedrock-agentcore-control:GetGateway",
+                ],
+                "Resource": [
+                    f"arn:aws:bedrock-agentcore:{gateway_region}:{account_id}:gateway/*",
+                ],
+            },
+        ],
+    }
+    return _upsert_managed_policy(
+        account_id,
+        f"AmazonBedrockAgentCoreRuntimeInvokeFor{project_name}",
+        policy_document,
+        f"Invoke/list Agent Runtimes and Gateway for AgentCore ({project_name})",
     )
 
 
@@ -1306,6 +1373,11 @@ def create_bedrock_agentcore_role(config):
         print("Role creation aborted due to policy creation failure")
         return None
 
+    invoke_policy_arn = create_bedrock_agentcore_invoke_policy(config)
+    if not invoke_policy_arn:
+        print("Role creation aborted due to invoke policy creation failure")
+        return None
+
     storage_policy_arn = create_bedrock_agentcore_storage_policy(config)
     if not storage_policy_arn:
         print("Role creation aborted due to storage policy creation failure")
@@ -1315,6 +1387,13 @@ def create_bedrock_agentcore_role(config):
     if not ops_policy_arn:
         print("Role creation aborted due to ops read-only policy creation failure")
         return None
+
+    policy_arns = [
+        policy_arn,
+        invoke_policy_arn,
+        storage_policy_arn,
+        ops_policy_arn,
+    ]
 
     try:
         iam_client = boto3.client('iam')
@@ -1332,10 +1411,9 @@ def create_bedrock_agentcore_role(config):
             )
             print("? Trust policy updated successfully")
             
-            # Attach policies (core + storage split for PolicySize quota)
-            attach_policy_to_role(role_name, policy_arn)
-            attach_policy_to_role(role_name, storage_policy_arn)
-            attach_policy_to_role(role_name, ops_policy_arn)
+            # Attach policies (core + invoke + storage + ops; PolicySize quota)
+            for arn in policy_arns:
+                attach_policy_to_role(role_name, arn)
 
             return existing_role['Role']['Arn']
             
@@ -1350,9 +1428,8 @@ def create_bedrock_agentcore_role(config):
             )
             print(f"? New role created: {response['Role']['Arn']}")
             
-            attach_policy_to_role(role_name, policy_arn)
-            attach_policy_to_role(role_name, storage_policy_arn)
-            attach_policy_to_role(role_name, ops_policy_arn)
+            for arn in policy_arns:
+                attach_policy_to_role(role_name, arn)
 
             return response['Role']['Arn']
             
@@ -1369,7 +1446,7 @@ def create_iam_policies():
     try:
         config = load_config()
         
-        # Role step creates/updates core + storage managed policies and attaches both.
+        # Role step creates/updates core + invoke + storage + ops policies.
         print("\n1. Creating Bedrock AgentCore role and policies...")
         role_arn = create_bedrock_agentcore_role(config)
         

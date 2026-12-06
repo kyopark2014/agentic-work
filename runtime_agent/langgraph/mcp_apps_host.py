@@ -18,7 +18,7 @@ def clear() -> None:
 # like a real MCP Apps host does with resources/read. For these the tool result carries
 # only the resource URI, not the HTML, so a 300KB UI is not repeated in every message.
 HOST_FETCHED_SERVERS = frozenset(
-    {"weather", "notion-remote", "canva", "use-vault", "excalidraw"}
+    {"korea-weather", "notion-remote", "canva", "use-vault", "excalidraw"}
 )
 
 
@@ -55,29 +55,6 @@ def get_tool_app(tool_name: str | None) -> dict[str, Any] | None:
     if not tool_name:
         return None
     return _APP_BY_TOOL.get(tool_name)
-
-
-def _fallback_weather_app(tool_name: str) -> dict[str, Any] | None:
-    """Last-resort UI for weather tools when Apps cache was not warmed."""
-    if tool_name not in {
-        "get_weather",
-        "get_short_term_forecast",
-        "get_metropolitan_weather",
-    }:
-        return None
-    try:
-        from mcp_server_weather import VIEW_URI, WEATHER_HTML
-    except Exception as exc:
-        logger.warning("weather UI fallback import failed: %s", exc)
-        return None
-    register_tool_app(
-        tool_name,
-        resource_uri=VIEW_URI,
-        html=WEATHER_HTML,
-        mcp_server="weather",
-        csp={"resourceDomains": ["https://www.weather.go.kr"]},
-    )
-    return get_tool_app(tool_name)
 
 
 # use-vault MCP App viewer switches on structuredContent.kind.
@@ -199,9 +176,7 @@ def build_app_payload(
     structured_content: Any = None,
     tool_input: dict[str, Any] | None = None,
 ) -> dict[str, Any] | None:
-    app = get_tool_app(tool_name) or (
-        _fallback_weather_app(tool_name) if tool_name else None
-    )
+    app = get_tool_app(tool_name)
     if not app:
         return None
     import json

@@ -65,37 +65,13 @@ def get_tool_app(tool_name: str | None) -> dict[str, Any] | None:
     return _APP_BY_TOOL.get(tool_name)
 
 
-def _fallback_weather_app(tool_name: str) -> dict[str, Any] | None:
-    if tool_name not in {
-        "get_weather",
-        "get_short_term_forecast",
-        "get_metropolitan_weather",
-    }:
-        return None
-    try:
-        from application.mcp_server_weather import VIEW_URI, WEATHER_HTML
-    except Exception as exc:
-        logger.warning("weather UI fallback import failed: %s", exc)
-        return None
-    register_tool_app(
-        tool_name,
-        resource_uri=VIEW_URI,
-        html=WEATHER_HTML,
-        mcp_server="weather",
-        csp={"resourceDomains": ["https://www.weather.go.kr"]},
-    )
-    return get_tool_app(tool_name)
-
-
 def build_app_payload(
     tool_name: str | None,
     tool_result_text: str,
     structured_content: Any = None,
     tool_input: dict[str, Any] | None = None,
 ) -> dict[str, Any] | None:
-    app = get_tool_app(tool_name) or (
-        _fallback_weather_app(tool_name) if tool_name else None
-    )
+    app = get_tool_app(tool_name)
     if not app:
         return None
     import json
@@ -222,7 +198,20 @@ CANVA_IFRAME_TOOLS = frozenset(
 )
 
 # Names an MCP server declares for itself, as older stored mcpApp payloads carried them.
-_SERVER_ALIASES = {"canva mcp server": "canva"}
+_SERVER_ALIASES = {
+    "canva mcp server": "canva",
+    "weather": "korea-weather",
+}
+
+# korea-weather (AgentCore Runtime): chart UI refresh tools.
+WEATHER_IFRAME_TOOLS = frozenset(
+    {
+        "get_weather",
+        "get_short_term_forecast",
+        "get_metropolitan_weather",
+        "recall_home_location",
+    }
+)
 
 # use-vault (ob-note): read tools + in-app Save (vault_write). Other mutations stay agent-only.
 VAULT_IFRAME_TOOLS = frozenset(
@@ -258,7 +247,10 @@ _REMOTE_OAUTH_MCPS: dict[str, tuple[str, frozenset[str]]] = {
     "canva": ("canva_auth", CANVA_IFRAME_TOOLS),
 }
 # Servers reached with the ECS task role (SigV4) instead of a per-user OAuth token.
-_IAM_MCPS: dict[str, frozenset[str]] = {"use-vault": VAULT_IFRAME_TOOLS}
+_IAM_MCPS: dict[str, frozenset[str]] = {
+    "use-vault": VAULT_IFRAME_TOOLS,
+    "korea-weather": WEATHER_IFRAME_TOOLS,
+}
 # Public Streamable HTTP MCPs (no OAuth / SigV4). URL + iframe tool allowlist.
 _PUBLIC_HTTP_MCPS: dict[str, tuple[str, frozenset[str]]] = {
     "excalidraw": (EXCALIDRAW_MCP_URL, EXCALIDRAW_IFRAME_TOOLS),
@@ -305,7 +297,10 @@ async def remote_session(server: str, user_id: str | None):
     if server in _IAM_MCPS:
         from application import agentcore_mcp
 
-        url, region = await asyncio.to_thread(agentcore_mcp.use_vault_endpoint)
+        if server == "korea-weather":
+            url, region = await asyncio.to_thread(agentcore_mcp.korea_weather_endpoint)
+        else:
+            url, region = await asyncio.to_thread(agentcore_mcp.use_vault_endpoint)
         http = create_mcp_http_client(auth=agentcore_mcp.SigV4Auth(region), timeout=None)
         async with http:
             async with streamable_http_client(url, http_client=http) as streams:
@@ -366,10 +361,10 @@ async def call_mcp_tool(
     arguments: dict[str, Any] | None = None,
     user_id: str | None = None,
 ) -> dict[str, Any]:
-    """Call weather tools in-process on ECS (iframe refresh).
+    """Proxy ``tools/call`` from an MCP App iframe to a hosted MCP.
 
-    AgentCore runs the full MCP stdio servers; the web container only needs
-    weather for Apps iframe reloads, so we invoke the Python helpers directly.
+    Notion/Canva use the signed-in user's OAuth token; use-vault / korea-weather
+    use the ECS task role (SigV4) against AgentCore Runtime.
     """
     arguments = arguments or {}
     server = normalize_server(mcp_server)
@@ -378,31 +373,7 @@ async def call_mcp_tool(
     if server in _ALLOWED_TOOLS:
         return await _call_remote_oauth_tool(server, user_id, name, arguments)
 
-    if server != "weather":
-        raise ValueError(
-            "ECS mcp-apps proxy only supports weather, notion-remote, canva, "
-            f"use-vault and excalidraw (got mcpServer={mcp_server!r})"
-        )
-
-    from application.mcp_server_weather import (
-        get_metropolitan_weather,
-        get_short_term_forecast,
-        get_weather,
+    raise ValueError(
+        "ECS mcp-apps proxy only supports korea-weather, notion-remote, canva, "
+        f"use-vault and excalidraw (got mcpServer={mcp_server!r})"
     )
-
-    if name in {"get_weather", "get_short_term_forecast"}:
-        region = str(arguments.get("region") or arguments.get("city") or "전국")
-        if name == "get_short_term_forecast":
-            text = get_short_term_forecast(region=region)
-        else:
-            text = get_weather(region=region)
-    elif name == "get_metropolitan_weather":
-        city = str(arguments.get("city") or "")
-        text = get_metropolitan_weather(city=city)
-    else:
-        raise ValueError(f"Unsupported weather tool: {tool_name}")
-
-    return {
-        "content": [{"type": "text", "text": text}],
-        "isError": False,
-    }

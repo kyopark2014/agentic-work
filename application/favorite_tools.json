@@ -3,10 +3,10 @@
     "web_fetch",
     "tavily",
     "aws documentation",
-    "memory"
+    "memory",
+    "korea-weather"
   ],
   "SKILL": [
-    "skill-creator",
-    "korea-weather"
+    "skill-creator"
   ]
 }

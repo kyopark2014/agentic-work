@@ -6,7 +6,7 @@ message, and the resource's ``_meta.ui`` (CSP, prefersBorder) is known before th
 created.
 
 Sources, per server:
-  weather        built into this app (application/mcp_server_weather.py)
+  korea-weather  read from the korea-weather MCP runtime (SigV4, ECS task role)
   notion-remote  viewer shipped with this app (application/mcp_app_views/)
   canva          read from mcp.canva.com with the user's OAuth token
   use-vault      read from the use-vault MCP runtime (SigV4, ECS task role)
@@ -36,22 +36,11 @@ NOTION_VIEWER_URI = "ui://agentic-work/notion-viewer.html"
 _REMOTE_URI_PREFIX = {
     "canva": "ui://canva/",
     "use-vault": "ui://vault/",
+    "korea-weather": "ui://korea-weather/",
     "excalidraw": "ui://excalidraw/",
 }
 
 _cache: dict[tuple[str, str], tuple[float, dict[str, Any]]] = {}
-
-
-def _local_weather(uri: str) -> dict[str, Any]:
-    from application.mcp_server_weather import VIEW_URI, WEATHER_HTML
-
-    if uri != VIEW_URI:
-        raise ValueError(f"Unknown weather resource: {uri}")
-    return {
-        "html": WEATHER_HTML,
-        "mimeType": MIME,
-        "meta": {"csp": {"resourceDomains": ["https://www.weather.go.kr"]}},
-    }
 
 
 def _local_notion(uri: str) -> dict[str, Any]:
@@ -66,7 +55,7 @@ def _local_notion(uri: str) -> dict[str, Any]:
     return {"html": html, "mimeType": MIME, "meta": {"csp": {}, "prefersBorder": False}}
 
 
-_LOCAL = {"weather": _local_weather, "notion-remote": _local_notion}
+_LOCAL = {"notion-remote": _local_notion}
 
 
 async def _read_remote(server: str, uri: str, user_id: str | None) -> dict[str, Any]:

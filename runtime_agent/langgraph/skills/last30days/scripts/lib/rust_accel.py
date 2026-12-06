@@ -96,9 +96,16 @@ def _candidate_binary_paths() -> list[Path]:
     if override:
         candidates.append(Path(override).expanduser())
     candidates.append(install_bin_path())
-    # Dev checkout layout: skills/last30days/scripts/lib/rust_accel.py -> repo root -> rust/target/release/
-    repo_root = Path(__file__).resolve().parents[4]
-    candidates.append(repo_root / "rust" / "target" / "release" / _BINARY_NAME)
+    # Dev checkout: skills/last30days/scripts/lib/rust_accel.py -> parents[4] = repo root.
+    # AgentCore Runtime image is flatter (/app/engine/lib/…) — parents[4] does not exist.
+    here = Path(__file__).resolve()
+    if len(here.parents) > 4:
+        repo_root = here.parents[4]
+        candidates.append(repo_root / "rust" / "target" / "release" / _BINARY_NAME)
+    for parent in list(here.parents)[:5]:
+        rust_bin = parent / "rust" / "target" / "release" / _BINARY_NAME
+        if rust_bin not in candidates:
+            candidates.append(rust_bin)
     found_on_path = shutil.which(_BINARY_NAME)
     if found_on_path:
         candidates.append(Path(found_on_path))

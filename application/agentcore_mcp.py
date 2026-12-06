@@ -1,7 +1,7 @@
-"""IAM (SigV4) access from ECS to an MCP server hosted on AgentCore Runtime (use-vault).
+"""IAM (SigV4) access from ECS to MCP servers hosted on AgentCore Runtime.
 
-The ECS task role already allows ``InvokeAgentRuntime`` on ``runtime/use_vault*``
-(see ``ecs-task-agentcore-policy-for-*`` in installer.py) and ``ListAgentRuntimes``, so the
+The ECS task role allows ``InvokeAgentRuntime`` on configured runtimes
+(``use_vault*``, ``korea_weather*``, …) and ``ListAgentRuntimes``, so the
 runtime ARN can be discovered by name when it is not configured.
 """
 
@@ -11,13 +11,13 @@ import logging
 import os
 import threading
 from typing import Any
-from urllib.parse import quote
 
 import httpx2
 
 logger = logging.getLogger("agentcore_mcp")
 
 VAULT_RUNTIME_NAMES = ("use_vault",)
+KOREA_WEATHER_RUNTIME_NAMES = ("korea_weather",)
 _lock = threading.Lock()
 _resolved: dict[str, tuple[str, str]] = {}  # key -> (url, region)
 
@@ -61,7 +61,7 @@ def _runtime_url(arn: str, region: str) -> str:
     return f"https://bedrock-agentcore.{region}.amazonaws.com/runtimes/{encoded}/invocations?qualifier=DEFAULT"
 
 
-def _find_runtime_arn(region: str) -> str | None:
+def _find_runtime_arn(region: str, names: tuple[str, ...]) -> str | None:
     import boto3
 
     client = boto3.client("bedrock-agentcore-control", region_name=region)
@@ -73,32 +73,82 @@ def _find_runtime_arn(region: str) -> str | None:
         page = client.list_agent_runtimes(**kwargs)
         for item in page.get("agentRuntimes", []):
             name = item.get("agentRuntimeName", "")
-            if any(name == n or name.startswith(n) for n in VAULT_RUNTIME_NAMES):
+            if any(name == n or name.startswith(n) for n in names):
                 return item.get("agentRuntimeArn")
         token = page.get("nextToken")
         if not token:
             return None
 
 
-def use_vault_endpoint() -> tuple[str, str]:
-    """``(streamable-http URL, region)`` of the use-vault MCP runtime (cached)."""
+def _endpoint(
+    key: str,
+    *,
+    url_keys: tuple[str, ...],
+    arn_keys: tuple[str, ...],
+    region_keys: tuple[str, ...],
+    runtime_names: tuple[str, ...],
+    missing_hint: str,
+) -> tuple[str, str]:
     with _lock:
-        if "use-vault" in _resolved:
-            return _resolved["use-vault"]
+        if key in _resolved:
+            return _resolved[key]
     cfg = _config()
-    region = (
-        cfg.get("use_vault_mcp_region") or cfg.get("region") or os.environ.get("AWS_REGION") or "us-west-2"
-    )
-    url = (cfg.get("use_vault_mcp_url") or os.environ.get("USE_VAULT_MCP_URL") or "").strip()
+    region = "us-west-2"
+    for rk in region_keys:
+        value = (cfg.get(rk) or os.environ.get(rk) or "").strip()
+        if value:
+            region = value
+            break
+    else:
+        region = (
+            cfg.get("region") or os.environ.get("AWS_REGION") or "us-west-2"
+        )
+
+    url = ""
+    for uk in url_keys:
+        url = (cfg.get(uk) or os.environ.get(uk) or "").strip()
+        if url:
+            break
     if not url:
-        arn = (cfg.get("use_vault_mcp_runtime_arn") or os.environ.get("USE_VAULT_MCP_RUNTIME_ARN") or "").strip()
-        if not arn:
-            arn = _find_runtime_arn(region) or ""
+        arn = ""
+        for ak in arn_keys:
+            arn = (cfg.get(ak) or os.environ.get(ak) or "").strip()
             if arn:
-                logger.info("Discovered use-vault runtime: %s", arn)
+                break
         if not arn:
-            raise ValueError("use-vault MCP runtime was not found (set use_vault_mcp_runtime_arn)")
+            arn = _find_runtime_arn(region, runtime_names) or ""
+            if arn:
+                logger.info("Discovered %s runtime: %s", key, arn)
+        if not arn:
+            raise ValueError(missing_hint)
         url = _runtime_url(arn, region)
     with _lock:
-        _resolved["use-vault"] = (url, region)
+        _resolved[key] = (url, region)
     return url, region
+
+
+def use_vault_endpoint() -> tuple[str, str]:
+    """``(streamable-http URL, region)`` of the use-vault MCP runtime (cached)."""
+    return _endpoint(
+        "use-vault",
+        url_keys=("use_vault_mcp_url", "USE_VAULT_MCP_URL"),
+        arn_keys=("use_vault_mcp_runtime_arn", "USE_VAULT_MCP_RUNTIME_ARN"),
+        region_keys=("use_vault_mcp_region",),
+        runtime_names=VAULT_RUNTIME_NAMES,
+        missing_hint="use-vault MCP runtime was not found (set use_vault_mcp_runtime_arn)",
+    )
+
+
+def korea_weather_endpoint() -> tuple[str, str]:
+    """``(streamable-http URL, region)`` of the korea-weather MCP runtime (cached)."""
+    return _endpoint(
+        "korea-weather",
+        url_keys=("korea_weather_mcp_url", "KOREA_WEATHER_MCP_URL"),
+        arn_keys=("korea_weather_mcp_runtime_arn", "KOREA_WEATHER_MCP_RUNTIME_ARN"),
+        region_keys=("korea_weather_mcp_region",),
+        runtime_names=KOREA_WEATHER_RUNTIME_NAMES,
+        missing_hint=(
+            "korea-weather MCP runtime was not found "
+            "(set korea_weather_mcp_runtime_arn)"
+        ),
+    )

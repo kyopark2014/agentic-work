@@ -49,8 +49,8 @@ async def main():
     print(f"runtime_session_id: {runtime_session_id}")
 
     prompt = "서울 날씨는?"
-    mcp_servers = ["tavily", "web_fetch"]
-    skill_list = ["skill-creator", "korea-weather"]
+    mcp_servers = ["tavily", "web_fetch", "korea-weather"]
+    skill_list = ["skill-creator"]
     model_name = "Claude 4.5 Haiku"
     user_id = target
 

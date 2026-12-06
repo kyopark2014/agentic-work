@@ -776,6 +776,10 @@ def _build_llm_gateway_chat(profile: dict, max_output_tokens: int):
         model_kind,
     )
 
+    # Kimi K3 / Amazon Ergo are not on the LiteLLM gateway; get_chat falls through to Bedrock.
+    if model_kind in ("kimi", "ergo"):
+        return None
+
     if model_kind == "openai":
         # GPT-6 family (Astra/Sol/Luna) rejects function tools on /v1/chat/completions
         # ("Function tools with reasoning_effort are not supported ... use /v1/responses"),
@@ -2442,30 +2446,19 @@ def append_tool_guidance_to_prompt(system_prompt: str, mcp_servers: list) -> str
         except Exception:
             pass
         if "use-vault" in selected:
+            # Keep this short: workflow/formatting lives in my-vaults skill.
+            # Long list/link rules here biased the model toward vault_list loops.
             extras.append(
-                "ob-note vault 작업은 use-vault MCP 도구(vault_read, vault_search, "
-                "vault_write, vault_append, vault_str_replace, vault_upload 등)를 사용하세요. "
-                "상세 워크플로(폴더 규약·합니다체·deep link·이미지)는 Skills over MCP로 "
-                "제공되는 my-vaults skill을 "
+                "ob-note vault 작업은 use-vault MCP의 vault_* 도구를 사용하세요. "
+                "폴더 규약·본문 형식·deep link·이미지 규칙은 "
                 'get_skill_instructions(plugin_name="base", skill_name="my-vaults")로 '
                 "로드한 뒤 따르세요. "
-                f'모든 도구 호출에 actor_id="{uid}" 를 반드시 전달하세요 '
-                "(계정 로그인 email). 닉네임·표시 이름을 쓰지 마세요. "
-                "최근/목록/문서 리스트 요청에는 vault_list(또는 vault_search)를 우선 사용하세요. "
-                "vault_tree는 전체 폴더 구조 탐색용입니다. "
-                "경로는 vault 상대경로(예: Meeting/Note.md)이며 YAML frontmatter는 넣지 마세요. "
-                "도구 JSON의 url은 로그인 후 노트로 이동하는 deep link입니다 "
-                "(/s/ 공개 공유가 아님). 노트 path를 말할 때는 반드시 "
-                "[제목](url) 마크다운 링크로 함께 보여 주세요. "
-                "list/search/tree 결과는 본문 전체를 붙여넣지 말고, 핵심 요약 + "
-                "클릭 가능한 목차(또는 path·url 표)로 정리하세요. MCP Apps UI가 "
-                "있어도 채팅 목차의 링크는 생략하지 마세요. "
-                "쓰기 성공 시 path·url·ok를 짧게 확인하세요. "
-                "긴 노트는 하나의 .md에 모으고 제목 아래 ## 목차를 두며, "
-                "다른 vault 노트 참조는 [제목](url)을 쓰세요. "
-                "이미지는 CloudFront/외부 URL을 노트에 넣지 말고, "
-                "vault_upload로 노트와 같은 폴더에 올린 뒤 vault 상대경로만 사용하세요. "
-                "이미지 업로드 API를 vault_search로 찾지 마세요."
+                f'모든 vault_* 호출에 actor_id="{uid}" 를 전달하세요 '
+                "(로그인 email; 닉네임 금지). "
+                "목록/검색은 사용자가 목록·검색을 요청할 때만 수행하세요. "
+                "추가·작성·수정 요청이면 vault_tree로 폴더만 확인한 뒤 쓰기에 집중하고, "
+                "전체 노트 목록을 나열하지 마세요. "
+                "이미 보여준 list/search 결과를 skill 로드 후 다시 출력하지 마세요."
             )
         if "search-note" in selected:
             extras.append(
@@ -2477,17 +2470,13 @@ def append_tool_guidance_to_prompt(system_prompt: str, mcp_servers: list) -> str
                 "excerpt에 url이 있으면 [제목](url)로 인용하세요."
             )
 
-    if "weather" in selected:
+    if selected & {"korea-weather", "weather"}:
+        # Keep short: workflow lives in korea-weather skill (Skills over MCP).
         extras.append(
-            "날씨 조회 시 weather MCP 도구를 우선 사용하세요: "
-            "`get_weather` 또는 `get_short_term_forecast` "
-            "(호환: `get_metropolitan_weather`). "
-            "이 도구들은 기상청 단기예보 종합"
-            "(https://www.weather.go.kr/w/forecast/overall/short-term.do)을 "
-            "지역별로 조회하고 채팅에 인터랙티브 UI(MCP Apps)를 렌더합니다. "
-            "전국/서울/부산/제주/강원 등 권역 예보에는 반드시 위 MCP 도구를 호출하고, "
-            "korea-weather skill/`execute_code`로 대체하지 마세요. "
-            "읍면동 단위 상세 동네예보가 필요할 때만 korea-weather skill을 사용하세요."
+            "한국 날씨는 korea-weather MCP의 get_weather 등을 사용하세요. "
+            "상세 규칙은 "
+            'get_skill_instructions(plugin_name="base", skill_name="korea-weather")로 '
+            "로드하세요. Bash/execute_code로 대체하지 마세요."
         )
 
     if selected & {"drive", "google-drive", "google drive", "google_drive"}:

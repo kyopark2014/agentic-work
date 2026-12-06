@@ -1529,7 +1529,16 @@ def _ecs_agent_runtime_resource_arns() -> List[str]:
                 seen.add(search_endpoint)
                 arns.append(search_endpoint)
 
-    # Always allow ob-note (and legacy names) use-vault / search-note MCP by name.
+        weather_runtime_arn = (config.get("korea_weather_mcp_runtime_arn") or "").strip()
+        if weather_runtime_arn and weather_runtime_arn not in seen:
+            seen.add(weather_runtime_arn)
+            arns.append(weather_runtime_arn)
+            weather_endpoint = f"{weather_runtime_arn}/runtime-endpoint/*"
+            if weather_endpoint not in seen:
+                seen.add(weather_endpoint)
+                arns.append(weather_endpoint)
+
+    # Always allow ob-note (and legacy names) use-vault / search-note / korea-weather MCP by name.
     for pattern_arn in (
         f"arn:aws:bedrock-agentcore:{region}:{account_id}:runtime/use_vault",
         f"arn:aws:bedrock-agentcore:{region}:{account_id}:runtime/use_vault-*",
@@ -1580,6 +1589,16 @@ def _ecs_agent_runtime_resource_arns() -> List[str]:
         (
             f"arn:aws:bedrock-agentcore:{region}:{account_id}:"
             f"runtime/search_note_of_ob_note-*/runtime-endpoint/*"
+        ),
+        f"arn:aws:bedrock-agentcore:{region}:{account_id}:runtime/korea_weather",
+        f"arn:aws:bedrock-agentcore:{region}:{account_id}:runtime/korea_weather-*",
+        (
+            f"arn:aws:bedrock-agentcore:{region}:{account_id}:"
+            f"runtime/korea_weather/runtime-endpoint/*"
+        ),
+        (
+            f"arn:aws:bedrock-agentcore:{region}:{account_id}:"
+            f"runtime/korea_weather-*/runtime-endpoint/*"
         ),
     ):
         if pattern_arn not in seen:
