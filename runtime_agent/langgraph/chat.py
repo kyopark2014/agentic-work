@@ -1813,39 +1813,76 @@ def s3_uri_to_console_url(uri: str, region: str) -> str:
     return f"https://{region}.console.aws.amazon.com/s3/object/{bucket}?prefix={enc_key}"
 
 
+def _knowledge_base_lookup_names() -> list[str]:
+    names = []
+    for key in ("knowledge_base_name", "projectName"):
+        value = (config.get(key) or "").strip()
+        if value and value not in names:
+            names.append(value)
+    for value in ("agentic-work-kb", "agentic-work-context", "agentic-work"):
+        if value not in names:
+            names.append(value)
+    return names
+
+
+def _retrieve_kwargs(query: str) -> dict:
+    """Managed KB uses managedSearchConfiguration (+ optional ACL userContext)."""
+    kwargs = {
+        "retrievalQuery": {"text": query},
+        "knowledgeBaseId": knowledge_base_id,
+        "retrievalConfiguration": {
+            "managedSearchConfiguration": {"numberOfResults": number_of_results},
+        },
+    }
+    # ACL-aware Managed KB returns 0 hits without a matching user email.
+    uid = (user_id or "").strip()
+    if uid and "@" in uid:
+        kwargs["userContext"] = {"userId": uid}
+    return kwargs
+
+
 def retrieve(query):
     global knowledge_base_id
     
     try:
-        response = bedrock_agent_runtime_client.retrieve(
-            retrievalQuery={"text": query},
-            knowledgeBaseId=knowledge_base_id,
-                retrievalConfiguration={
-                    "vectorSearchConfiguration": {"numberOfResults": number_of_results},
-                },
-            )
+        response = bedrock_agent_runtime_client.retrieve(**_retrieve_kwargs(query))
     except ClientError as e:
         error_code = e.response.get("Error", {}).get("Code", "")
-        
+        error_msg = str(e)
+
+        # Legacy customer-managed KB used vectorSearchConfiguration.
+        if "vectorSearchConfiguration" in error_msg or "managedSearchConfiguration" in error_msg:
+            try:
+                response = bedrock_agent_runtime_client.retrieve(
+                    retrievalQuery={"text": query},
+                    knowledgeBaseId=knowledge_base_id,
+                    retrievalConfiguration={
+                        "vectorSearchConfiguration": {"numberOfResults": number_of_results},
+                    },
+                )
+            except Exception as fallback_error:
+                logger.error(f"Retrieve fallback failed: {fallback_error}")
+                raise
         # Update knowledge_base_id only when ResourceNotFoundException occurs
-        if error_code == "ResourceNotFoundException":
+        elif error_code == "ResourceNotFoundException":
             logger.warning(f"ResourceNotFoundException occurred: {e}")
             logger.info("Attempting to update knowledge_base_id...")
             
             bedrock_region_local = config.get('region', 'us-west-2')
-            projectName_local = config.get('projectName')
 
             # Create bedrock-agent client with same credentials as bedrock-agent-runtime client
             bedrock_agent_client = boto3.client("bedrock-agent", region_name=bedrock_region_local)
             knowledge_base_list = bedrock_agent_client.list_knowledge_bases()
             
             updated = False
+            lookup_names = set(_knowledge_base_lookup_names())
             for knowledge_base in knowledge_base_list.get("knowledgeBaseSummaries", []):
-                if knowledge_base["name"] == projectName_local:
+                if knowledge_base["name"] in lookup_names:
                     new_knowledge_base_id = knowledge_base["knowledgeBaseId"]
                     knowledge_base_id = new_knowledge_base_id
 
                     config['knowledge_base_id'] = new_knowledge_base_id
+                    config['knowledge_base_name'] = knowledge_base["name"]
                     with open(config_path, "w", encoding="utf-8") as f:
                         json.dump(config, f, ensure_ascii=False, indent=4)
                     
@@ -1856,19 +1893,13 @@ def retrieve(query):
             if updated:
                 # Retry after updating knowledge_base_id
                 try:
-                    response = bedrock_agent_runtime_client.retrieve(
-                        retrievalQuery={"text": query},
-                        knowledgeBaseId=knowledge_base_id,
-                        retrievalConfiguration={
-                            "vectorSearchConfiguration": {"numberOfResults": number_of_results},
-                        },
-                    )
+                    response = bedrock_agent_runtime_client.retrieve(**_retrieve_kwargs(query))
                     logger.info("Retry successful after updating knowledge_base_id")
                 except Exception as retry_error:
                     logger.error(f"Retry failed after updating knowledge_base_id: {retry_error}")
                     raise
             else:
-                logger.error(f"Could not find knowledge base with name: {projectName_local}")
+                logger.error(f"Could not find knowledge base with names: {sorted(lookup_names)}")
                 raise
         else:
             # Re-raise other errors that are not ResourceNotFoundException

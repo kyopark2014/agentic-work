@@ -1227,15 +1227,22 @@ def delete_knowledge_bases():
             kb_list = bedrock_agent_client.list_knowledge_bases()
             knowledge_bases = kb_list.get("knowledgeBaseSummaries", [])
             
-            # Find knowledge bases matching project name
+            # Delete project KB names: legacy OpenSearch (project_name) and Managed KB.
+            kb_names = {
+                project_name,
+                "agentic-work-kb",
+                "agentic-work-context",
+            }
             kb_to_delete = []
             for kb in knowledge_bases:
-                if kb["name"] == project_name:
+                if kb["name"] in kb_names:
                     kb_to_delete.append(kb["knowledgeBaseId"])
-                    logger.info(f"  Knowledge Base found: {kb['knowledgeBaseId']}")
+                    logger.info(
+                        f"  Knowledge Base found: {kb['knowledgeBaseId']} ({kb['name']})"
+                    )
                                 
             if not kb_to_delete:
-                logger.info(f"  No Knowledge Base found with name: {project_name}")
+                logger.info(f"  No Knowledge Base found with names: {sorted(kb_names)}")
                 return
             
             # Delete each knowledge base
@@ -2712,7 +2719,7 @@ def main():
         "--aws-context-only",
         action="store_true",
         help=(
-            "Delete only the AWS Context stack (Managed KB agentic-work-context, "
+            "Delete only the AWS Context stack (Managed KB agentic-work-kb, "
             "Agent Context, Glue/KB connections, Context IAM, use-context MCP)."
         ),
     )

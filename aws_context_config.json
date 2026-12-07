@@ -15,17 +15,17 @@
   "kb_connection_name": "agentic-work-managed-kb",
   "knowledge_base_id": "UGY9BGLN8G",
   "knowledge_base_arn": "arn:aws:bedrock:us-west-2:262976740991:knowledge-base/UGY9BGLN8G",
-  "knowledge_base_name": "agentic-work-context",
+  "knowledge_base_name": "agentic-work-kb",
   "context_knowledge_base_id": "UGY9BGLN8G",
   "context_knowledge_base_arn": "arn:aws:bedrock:us-west-2:262976740991:knowledge-base/UGY9BGLN8G",
-  "context_data_source_id": "NJFKZCRMOC",
-  "data_source_id": "NJFKZCRMOC",
+  "context_data_source_id": "MDK11BFJXR",
+  "data_source_id": "MDK11BFJXR",
   "context_acl_user": "kyopark2014@gmail.com",
   "context_docs_prefixes": [
     "kyopark2014/documents/projects/markdown/",
     "session-uploads/kyopark2014/documents/projects/markdown/"
   ],
-  "context_acl_s3_uri": "s3://storage-for-agentic-work-262976740991-us-west-2/acl/agentic-work-context-global-acl.json",
+  "context_acl_s3_uri": "s3://storage-for-agentic-work-262976740991-us-west-2/acl/agentic-work-kb-global-acl.json",
   "s3_bucket": "storage-for-agentic-work-262976740991-us-west-2",
   "managed_kb_role_arn": "arn:aws:iam::262976740991:role/role-managed-kb-context-for-agentic-work-us-west-2",
   "glue_database": "businfo",
@@ -63,6 +63,6 @@
   "use_context_mcp_url": "https://bedrock-agentcore.us-west-2.amazonaws.com/runtimes/arn%3Aaws%3Abedrock-agentcore%3Aus-west-2%3A262976740991%3Aruntime%2Fuse_context-CcRixg9QS5/invocations?qualifier=DEFAULT",
   "use_context_mcp_role": "arn:aws:iam::262976740991:role/role-use-context-mcp-for-agentic-work-us-west-2",
   "use_context_mcp_ecr_repository": "use_context",
-  "use_context_mcp_image_tag": "20261207104329",
+  "use_context_mcp_image_tag": "20261207120328",
   "use_context_mcp_region": "us-west-2"
 }

@@ -10322,7 +10322,9 @@ def main():
         logger.info(f"S3 bucket created...")
         
         # 2. Create IAM roles
-        knowledge_base_role_arn = create_knowledge_base_role()
+        # Customer-managed OpenSearch KB is retired; Managed KB role comes from
+        # aws_context_stack (agentic-work-kb). Keep a placeholder for legacy logs.
+        knowledge_base_role_arn = ""
         ecs_roles = create_ecs_roles()
         agentcore_memory_role_arn = create_agentcore_memory_role()
         memory_id = create_agentcore_memory(agentcore_memory_role_arn)
@@ -10350,18 +10352,30 @@ def main():
                 agentcore_websearch_gateway_role_arn
             )
         logger.info(f"IAM roles created...")
-        
-        # 3. Create OpenSearch Serverless collection
-        opensearch_info = create_opensearch_collection(
-            knowledge_base_role_arn=knowledge_base_role_arn
-        )
-        logger.info("OpenSearch collection created...")
-        
-        # 4. Create Knowledge Base with OpenSearch
-        knowledge_base_id, data_source_id = create_knowledge_base_with_opensearch(
-            opensearch_info, knowledge_base_role_arn, s3_bucket_name
-        )
-        logger.info(f"Knowledge base created...")
+
+        # 3-4. Managed Knowledge Base (agentic-work-kb) via AWS Context stack.
+        # Replaces OpenSearch Serverless + customer-managed KB named agentic-work.
+        opensearch_info = {"name": "", "endpoint": "", "arn": ""}
+        aws_context_cfg = None
+        if not args.skip_aws_context:
+            from aws_context_stack import install_aws_context_stack
+
+            aws_context_cfg = install_aws_context_stack(
+                skip_use_context=args.skip_aws_context_mcp,
+                s3_bucket_name=s3_bucket_name or bucket_name,
+            )
+            knowledge_base_id = aws_context_cfg.get("knowledge_base_id")
+            data_source_id = aws_context_cfg.get("data_source_id") or aws_context_cfg.get(
+                "context_data_source_id"
+            )
+            knowledge_base_role_arn = aws_context_cfg.get("managed_kb_role_arn") or ""
+            logger.info(
+                "Managed Knowledge Base ready: %s (data source %s)",
+                knowledge_base_id,
+                data_source_id,
+            )
+        else:
+            logger.info("Skipping Managed KB / AWS Context (--skip-aws-context)")
         
         # 5. Create VPC
         vpc_info = create_vpc()
@@ -10518,29 +10532,13 @@ def main():
         logger.info(f"Checking if application is ready: {cloudfront_info['domain']}")
         check_application_ready(cloudfront_info["domain"])
 
-        aws_context_cfg = None
-        if not args.skip_aws_context:
+        # Managed KB / AWS Context was installed earlier (after S3). Refresh mirrors.
+        if aws_context_cfg:
             try:
-                from aws_context_stack import install_aws_context_stack
+                app_environment = load_application_config()
+            except Exception:
+                pass
 
-                aws_context_cfg = install_aws_context_stack(
-                    skip_use_context=args.skip_aws_context_mcp,
-                    s3_bucket_name=s3_bucket_name or bucket_name,
-                )
-                # Keep Agent UI config in sync with Context IDs / MCP URL.
-                try:
-                    app_environment = load_application_config()
-                except Exception:
-                    pass
-            except Exception as e:
-                logger.error("AWS Context stack install failed: %s", e)
-                logger.error(
-                    "Continue without Context, or rerun: python installer.py --aws-context-only"
-                )
-                raise
-        else:
-            logger.info("Skipping AWS Context stack (--skip-aws-context)")
-        
         deployment_success = True
         
         # Output summary
@@ -10566,18 +10564,14 @@ def main():
                 f"    https://{region}.console.aws.amazon.com/cloudwatch/home"
                 f"?region={region}#dashboards/dashboard/{user_dash}"
             )
-        logger.info(f"  OpenSearch Endpoint: {opensearch_info['endpoint']}")
-        logger.info(f"  OpenSearch Collection ARN: {opensearch_info['arn']}")
-        logger.info(f"  Knowledge Base ID: {knowledge_base_id}")
-        logger.info(f"  Knowledge Base Role: {knowledge_base_role_arn}")
+        logger.info(f"  Managed Knowledge Base: agentic-work-kb ({knowledge_base_id})")
+        logger.info(f"  Managed KB data source: {data_source_id}")
+        logger.info(f"  Managed KB Role: {knowledge_base_role_arn}")
         logger.info(f"  AgentCore Memory Role: {agentcore_memory_role_arn}")
         logger.info(f"  Memory ID: {memory_id}")
         if aws_context_cfg:
             logger.info(
                 f"  AWS Context Agent Context: {aws_context_cfg.get('agent_context_id')}"
-            )
-            logger.info(
-                f"  AWS Context Managed KB: {aws_context_cfg.get('context_knowledge_base_id')}"
             )
             logger.info(
                 f"  AWS Context ACL user: {aws_context_cfg.get('context_acl_user')}"
@@ -10619,9 +10613,6 @@ def main():
         logger.info("="*60)
         logger.info("Note: ECS service deployment and CloudFront distribution may take 15-20 minutes to fully deploy")
         logger.info("="*60)
-        
-        logger.info(f"OpenSearch Endpoint: {opensearch_info['endpoint']}")
-        logger.info(f"OpenSearch Collection ARN: {opensearch_info['arn']}")
         
         logger.info("="*60)
         logger.info("")

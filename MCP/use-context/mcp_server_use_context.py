@@ -22,7 +22,7 @@ logger = logging.getLogger("use-context-mcp")
 
 INSTRUCTIONS = """\
 You query an AWS Context Agent Context that combines:
-- Amazon Bedrock Managed Knowledge Base (agentic-work-context documents, ACL)
+- Amazon Bedrock Managed Knowledge Base (agentic-work-kb documents, ACL)
 - AWS Glue Data Catalog businfo analytics (prefer businfo_parquet for SQL)
 
 Follow skill://aws-context/SKILL.md. Prefer tools over inventing data.

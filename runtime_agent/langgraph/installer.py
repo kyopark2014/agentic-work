@@ -359,29 +359,24 @@ def _repo_root() -> str:
 
 
 def get_knowledge_base_name() -> str:
-    """Return project_name from repo root installer.py (Bedrock Knowledge Base name)."""
-    root_installer_path = os.path.join(_repo_root(), "installer.py")
-    try:
-        with open(root_installer_path, "r", encoding="utf-8") as f:
-            for line in f:
-                stripped = line.strip()
-                if stripped.startswith("project_name = "):
-                    value = stripped.split("=", 1)[1].strip()
-                    if "#" in value:
-                        value = value.split("#", 1)[0].strip()
-                    return value.strip('"').strip("'")
-    except OSError as e:
-        print(f"Warning: Could not read root installer.py: {e}")
+    """Return Managed KB name (agentic-work-kb), falling back to config / legacy names."""
+    for rel in (
+        os.path.join("aws_context_config.json"),
+        os.path.join("application", "config.json"),
+        os.path.join("runtime_agent", "langgraph", "config.json"),
+    ):
+        path = os.path.join(_repo_root(), rel)
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                cfg = json.load(f)
+            name = (cfg.get("knowledge_base_name") or "").strip()
+            if name:
+                return name
+        except (OSError, json.JSONDecodeError):
+            pass
 
-    app_config_path = os.path.join(_repo_root(), "application", "config.json")
-    try:
-        with open(app_config_path, "r", encoding="utf-8") as f:
-            app_config = json.load(f)
-            project_name = app_config.get("projectName")
-            if project_name:
-                return project_name
-    except (OSError, json.JSONDecodeError):
-        pass
+    # Preferred Managed KB name after OpenSearch customer KB retirement.
+    return "agentic-work-kb"
 
     return "langgraph-runtime"
 

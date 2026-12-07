@@ -46,9 +46,9 @@ python3 uninstaller.py --skip-aws-context --yes
 
 | 구성요소 | 이름 / 위치 | 역할 |
 |----------|-------------|------|
-| Managed KB | `agentic-work-context` | Smart Parsing + 서비스 관리형 임베딩 |
-| S3 data source | `agentic-work-context-s3-acl` | **`aclEnabled=true`** (생성 후 변경 불가) |
-| Global ACL | `s3://{bucket}/acl/agentic-work-context-global-acl.json` | prefix별 ALLOW 이메일 |
+| Managed KB | `agentic-work-kb` | Smart Parsing + 서비스 관리형 임베딩 (**유일한** 앱 KB) |
+| S3 data source | `agentic-work-kb-s3-acl` | **`aclEnabled=true`** (생성 후 변경 불가) |
+| Global ACL | `s3://{bucket}/acl/agentic-work-kb-global-acl.json` | prefix별 ALLOW 이메일 |
 | Glue connection | `agentic-work-glue-businfo` | `analytics-for-bus-schedule`의 `businfo` |
 | Parquet 스냅샷 | Glue `businfo.businfo_parquet` | Context `ExecuteSql`용 (Hive 파티션 JSON 회피) |
 | KB connection | `agentic-work-managed-kb` | Managed KB → Context |
@@ -58,11 +58,12 @@ python3 uninstaller.py --skip-aws-context --yes
 
 **유지하는 것 (Context uninstaller가 지우지 않음)**
 
-- 레거시 Customer-managed KB 이름 `agentic-work` (OpenSearch)
 - `analytics-for-bus-schedule` 라이브 `businfo` 파이프라인/S3
 - Documents markdown 원본 객체
 
-형제 [`../aws-context`](../aws-context)는 기존 `rag-managed-kb`를 **연결만** 합니다. agentic-work는 Context용 Managed KB를 **직접 생성**하고 ACL을 켭니다.
+레거시 Customer-managed KB `agentic-work`(OpenSearch Serverless)는 **사용하지 않으며** 풀 uninstaller / 운영 전환 시 삭제합니다. 앱·Agent Runtime의 `knowledge_base_id` / `data_source_id`는 Managed KB `agentic-work-kb`를 가리킵니다.
+
+형제 [`../aws-context`](../aws-context)는 기존 `rag-managed-kb`를 **연결만** 합니다. agentic-work는 Managed KB를 **직접 생성**하고 ACL을 켭니다.
 
 ---
 
@@ -77,8 +78,7 @@ python3 uninstaller.py --skip-aws-context --yes
 session-uploads/{storage_user}/documents/projects/markdown/
 ```
 
-로그인 `user_id`는 전체 이메일(`kyopark2014@gmail.com`)을 유지하고, **S3/마운트 경로만 이메일 local-part**(`kyopark2014`)를 씁니다.  
-Managed KB `inclusionPrefixes`에 `@`가 있으면 sync가 COMPLETE여도 scanned=0이 됩니다.
+로그인 `user_id`는 전체 이메일(`kyopark2014@gmail.com`)을 유지하고, **S3/마운트 경로만 이메일 local-part**(`kyopark2014`)를 씁니다.
 
 예:
 
@@ -87,8 +87,25 @@ s3://storage-for-agentic-work-262976740991-us-west-2/kyopark2014/documents/proje
 ```
 
 - Settings → Documents → Configure → Sync가 PDF 등을 Multimodal OCR로 markdown으로 만들고 위 경로에 publish합니다 (`document-ocr.md`).
-- inclusionPatterns: `.*\.md`
+- Managed KB 필터는 **`inclusionPrefixes`만** 사용합니다. **`inclusionPatterns`는 설정하지 않습니다** (아래 함정 참고).
 - ACL이 없는 문서는 **인제스트되지 않음** (Managed KB S3 ACL 규칙)
+
+#### Managed KB sync 함정: `inclusionPatterns` 금지
+
+ingestion이 **COMPLETE인데 `numberOfDocumentsScanned=0`** 이면, 예전에 `@`가 든 S3 prefix 탓으로 오인하기 쉽습니다. A/B로 확인한 실제 원인은 다릅니다.
+
+| 데이터소스 필터 | 결과 |
+|-----------------|------|
+| `inclusionPrefixes`만 (예: `docs/…`, `kyopark2014/…`) | scanned ≥ 1, 인덱싱됨 |
+| 동일 prefix + `inclusionPatterns: [".*\\.md", ".*\\.MD"]` | COMPLETE + **scanned=0** |
+| `inclusionPrefixes`에 `@` 포함 (예: `kyopark2014@gmail.com/…`), 패턴 없음 | scanned ≥ 1 (정상) |
+
+정리:
+
+- **`inclusionPatterns`를 넣지 말 것.** Managed KB S3 connector에서 `.*\.md` 형태 패턴이 객체를 전부 걸러 scanned=0을 만든다.
+- 범위는 markdown이 쌓이는 **`inclusionPrefixes`만**으로 제한한다 (`aws_context_stack.py`의 `_managed_ds_config`).
+- S3 경로를 email local-part로 쓰는 것은 URL/경로 편의 목적이다. **`@` 문자 자체가 sync 실패 원인은 아니다.**
+- 기존 DS에 패턴이 남아 있으면 필터를 바꿀 수 없으므로 DS를 삭제·재생성한 뒤 다시 ingestion한다.
 
 ### 2. 정형 — 버스 도착 (`businfo`)
 
@@ -119,7 +136,7 @@ Agent UI에서 MCP `use-context`를 켠 뒤 채팅으로 “버스 도착 건수
 
 ```text
 aclEnabled: true
-aclConfiguration.globalAccessControlListS3Uri → acl/agentic-work-context-global-acl.json
+aclConfiguration.globalAccessControlListS3Uri → acl/agentic-work-kb-global-acl.json
 ```
 
 Global ACL 요지:

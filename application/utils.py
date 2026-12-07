@@ -111,8 +111,7 @@ def sanitize_user_path_segment(user_id: str | None) -> str | None:
     """Return a safe single path segment for per-user workspace folders, or None.
 
     Login identity may be a full email, but S3/mount paths use the local-part
-    only (``user@domain`` → ``user``). Managed KB ``inclusionPrefixes`` fail to
-    scan objects when the prefix contains ``@``.
+    only (``user@domain`` → ``user``) for shorter, URL-safe prefixes.
     """
     if not user_id:
         return None

@@ -48,7 +48,9 @@ region = "us-west-2"
 # Main Documents user indexed at install time (ACL ALLOW only for this email).
 CONTEXT_ACL_USER = "kyopark2014@gmail.com"
 
-MANAGED_KB_NAME = "agentic-work-context"
+MANAGED_KB_NAME = "agentic-work-kb"
+# Previous Managed KB name (renamed in place when found).
+MANAGED_KB_NAME_LEGACY = "agentic-work-context"
 AGENT_CONTEXT_NAME = "agentic-work-context"
 GLUE_CONNECTION_NAME = "agentic-work-glue-businfo"
 KB_CONNECTION_NAME = "agentic-work-managed-kb"
@@ -123,8 +125,8 @@ def storage_user_id(user_id: str = CONTEXT_ACL_USER) -> str:
 def docs_prefixes(user_id: str = CONTEXT_ACL_USER) -> List[str]:
     """S3 prefixes that hold Documents project markdown for *user_id*.
 
-    Paths use the email local-part so Managed KB ``inclusionPrefixes`` do not
-    contain ``@`` (which causes sync to complete with 0 documents scanned).
+    Paths use the email local-part (stable with app storage). Sync scanned=0
+    was caused by ``inclusionPatterns``, not by ``@`` in prefixes.
     """
     user = storage_user_id(user_id)
     return [
@@ -134,6 +136,10 @@ def docs_prefixes(user_id: str = CONTEXT_ACL_USER) -> List[str]:
 
 
 def acl_object_key() -> str:
+    return "acl/agentic-work-kb-global-acl.json"
+
+
+def acl_object_key_legacy() -> str:
     return "acl/agentic-work-context-global-acl.json"
 
 
@@ -162,6 +168,13 @@ def ensure_global_acl_file(s3, bucket: str, user_id: str = CONTEXT_ACL_USER) -> 
         Body=body.encode("utf-8"),
         ContentType="application/json; charset=utf-8",
     )
+    # Best-effort cleanup of the previous ACL object key.
+    legacy_key = acl_object_key_legacy()
+    if legacy_key != key:
+        try:
+            s3.delete_object(Bucket=bucket, Key=legacy_key)
+        except ClientError:
+            pass
     uri = f"s3://{bucket}/{key}"
     logger.info(
         "  ✓ Global ACL uploaded: %s (ALLOW %s on %s)",
@@ -342,7 +355,39 @@ def ensure_managed_kb_with_acl(
     """Create/reuse Managed KB + S3 data source with aclEnabled=true."""
     logger.info("[context] Ensuring Managed KB %s (ACL for %s)", MANAGED_KB_NAME, user_id)
     prefixes = docs_prefixes(user_id)
+    def _rename_managed_kb(kb_id: str, details: Dict[str, Any]) -> Dict[str, Any]:
+        logger.info(
+            "  Renaming Managed KB %s (%s) → %s",
+            details.get("name"),
+            kb_id,
+            MANAGED_KB_NAME,
+        )
+        update_kwargs: Dict[str, Any] = {
+            "knowledgeBaseId": kb_id,
+            "name": MANAGED_KB_NAME,
+            "description": (
+                "Managed KB for agentic-work "
+                f"(Documents markdown ACL={user_id})"
+            ),
+            "roleArn": details.get("roleArn") or role_arn,
+            "knowledgeBaseConfiguration": details["knowledgeBaseConfiguration"],
+        }
+        if details.get("storageConfiguration"):
+            update_kwargs["storageConfiguration"] = details["storageConfiguration"]
+        bedrock_agent.update_knowledge_base(**update_kwargs)
+        wait_kb_active(bedrock_agent, kb_id)
+        return bedrock_agent.get_knowledge_base(knowledgeBaseId=kb_id)["knowledgeBase"]
+
     existing = find_kb_by_name(bedrock_agent, MANAGED_KB_NAME)
+    if not existing:
+        legacy = find_kb_by_name(bedrock_agent, MANAGED_KB_NAME_LEGACY)
+        if legacy:
+            kb_id = legacy["knowledgeBaseId"]
+            details = bedrock_agent.get_knowledge_base(knowledgeBaseId=kb_id)[
+                "knowledgeBase"
+            ]
+            details = _rename_managed_kb(kb_id, details)
+            existing = {"knowledgeBaseId": kb_id, "name": MANAGED_KB_NAME}
     if existing:
         kb_id = existing["knowledgeBaseId"]
         details = bedrock_agent.get_knowledge_base(knowledgeBaseId=kb_id)[
@@ -350,6 +395,8 @@ def ensure_managed_kb_with_acl(
         ]
         kb_type = details.get("knowledgeBaseConfiguration", {}).get("type")
         if kb_type == "MANAGED":
+            if details.get("name") != MANAGED_KB_NAME:
+                details = _rename_managed_kb(kb_id, details)
             wait_kb_active(bedrock_agent, kb_id)
             ds_id = ensure_acl_s3_data_source(
                 bedrock_agent,
@@ -371,7 +418,7 @@ def ensure_managed_kb_with_acl(
     resp = bedrock_agent.create_knowledge_base(
         name=MANAGED_KB_NAME,
         description=(
-            "Managed KB for agentic-work AWS Context "
+            "Managed KB for agentic-work "
             f"(Documents markdown ACL={user_id})"
         ),
         roleArn=role_arn,
@@ -431,9 +478,12 @@ def _managed_ds_config(
                     "bucketName": bucket,
                     "bucketOwnerAccountId": account_id,
                 },
+                # Do not set inclusionPatterns here. Managed KB S3 connector
+                # treats patterns like ``.*\.md`` as matching nothing (scanned=0)
+                # even when objects exist under inclusionPrefixes. Scope with
+                # prefixes only; markdown publish paths already end in .md.
                 "filterConfiguration": {
                     "inclusionPrefixes": prefixes,
-                    "inclusionPatterns": [r".*\.md", r".*\.MD"],
                 },
                 "aclConfiguration": {
                     "globalAccessControlListS3Uri": acl_uri,
@@ -453,9 +503,10 @@ def ensure_acl_s3_data_source(
     prefixes: List[str],
 ) -> str:
     ds_name = f"{MANAGED_KB_NAME}-s3-acl"
+    legacy_ds_name = f"{MANAGED_KB_NAME_LEGACY}-s3-acl"
     listed = bedrock_agent.list_data_sources(knowledgeBaseId=kb_id, maxResults=100)
     for ds in listed.get("dataSourceSummaries", []):
-        if ds.get("name") != ds_name:
+        if ds.get("name") not in (ds_name, legacy_ds_name):
             continue
         ds_id = ds["dataSourceId"]
         details = bedrock_agent.get_data_source(
@@ -474,18 +525,33 @@ def ensure_acl_s3_data_source(
         filters = params.get("filterConfiguration") or {}
         existing_prefixes = list(filters.get("inclusionPrefixes") or [])
         prefixes_ok = sorted(existing_prefixes) == sorted(prefixes)
-        has_at = any("@" in p for p in existing_prefixes)
+        has_patterns = bool(filters.get("inclusionPatterns"))
+        acl_cfg = params.get("aclConfiguration") or {}
+        acl_uri_ok = acl_cfg.get("globalAccessControlListS3Uri") == acl_uri
         if (
             params.get("aclEnabled") is True
             and prefixes_ok
-            and not has_at
+            and not has_patterns
+            and acl_uri_ok
         ):
+            if details.get("name") != ds_name:
+                logger.info("  Renaming data source %s → %s", details.get("name"), ds_name)
+                bedrock_agent.update_data_source(
+                    knowledgeBaseId=kb_id,
+                    dataSourceId=ds_id,
+                    name=ds_name,
+                    description=(
+                        f"ACL-aware S3 source for {CONTEXT_ACL_USER} "
+                        "documents/projects/markdown"
+                    ),
+                    dataSourceConfiguration=details.get("dataSourceConfiguration"),
+                )
             logger.info("  Reusing ACL data source: %s", ds_id)
             wait_data_source_available(bedrock_agent, kb_id, ds_id)
             return ds_id
         reason = (
-            "prefixes changed / contain @"
-            if (not prefixes_ok or has_at)
+            "prefixes/ACL URI changed or has inclusionPatterns"
+            if (not prefixes_ok or has_patterns or not acl_uri_ok)
             else "lacks aclEnabled"
         )
         logger.warning(
@@ -1042,6 +1108,7 @@ def persist_config(cfg: Dict[str, Any]) -> None:
             "knowledge_base_id",
             "knowledge_base_arn",
             "knowledge_base_name",
+            "data_source_id",
             "context_knowledge_base_id",
             "context_knowledge_base_arn",
             "context_data_source_id",
