@@ -27,29 +27,26 @@ workingDir = os.path.dirname(os.path.abspath(__file__))
 # 상위 디렉토리의 contents 폴더 경로 추가
 parent_dir = os.path.dirname(workingDir)
 contents_dir = os.path.join(parent_dir, "contents")
-# runtime_agent/langgraph/MCP/search-context (Skills over MCP for AWS Context)
-search_context_dir = os.path.join(workingDir, "MCP", "search-context")
-search_context_server = os.path.join(search_context_dir, "mcp_server_search_context.py")
-search_context_local_config = os.path.join(search_context_dir, "config.json")
+# agentic-work/MCP/use-context (Skills over MCP for AWS Context)
 _agentic_work_root = os.path.dirname(parent_dir)
-_aws_context_config = os.path.normpath(
-    os.path.join(
-        os.path.dirname(_agentic_work_root), "aws-context", "config.json"
-    )
-)
+use_context_dir = os.path.join(_agentic_work_root, "MCP", "use-context")
+use_context_server = os.path.join(use_context_dir, "mcp_server_use_context.py")
+use_context_local_config = os.path.join(use_context_dir, "config.json")
+_aws_context_config = os.path.join(_agentic_work_root, "aws_context_config.json")
 logger.info(f"workingDir: {workingDir}")
 logger.info(f"contents_dir: {contents_dir}")
-logger.info(f"search_context_dir: {search_context_dir}")
+logger.info(f"use_context_dir: {use_context_dir}")
 
 
 def _resolve_aws_context_config_path() -> str | None:
-    """Prefer a real Agent Context config.json for local stdio search-context."""
+    """Prefer a real Agent Context config.json for local stdio use-context."""
     env = (os.environ.get("AWS_CONTEXT_CONFIG") or "").strip()
     if env and os.path.isfile(env):
         return env
     for candidate in (
-        search_context_local_config,
+        use_context_local_config,
         _aws_context_config,
+        os.path.join(_agentic_work_root, "application", "config.json"),
         os.path.join(workingDir, "config.json"),
     ):
         if candidate and os.path.isfile(candidate):
@@ -92,7 +89,7 @@ def get_agentcore_gateway_mcp_url(gateway_name: str, gateway_region: str) -> str
 
 _VAULT_RUNTIME_NAMES = ("use_vault",)
 _SEARCH_NOTE_RUNTIME_NAMES = ("search_note",)
-_SEARCH_CONTEXT_RUNTIME_NAMES = ("search_context",)
+_USE_CONTEXT_RUNTIME_NAMES = ("use_context",)
 _KOREA_WEATHER_RUNTIME_NAMES = ("korea_weather",)
 _LAST30DAYS_RUNTIME_NAMES = ("last30days",)
 
@@ -131,9 +128,9 @@ def _find_search_note_runtime_arn(vault_region: str) -> str | None:
     return _find_agent_runtime_arn(vault_region, _SEARCH_NOTE_RUNTIME_NAMES)
 
 
-def _find_search_context_runtime_arn(vault_region: str) -> str | None:
-    """Discover the aws-context search-context AgentCore Runtime ARN by name prefix."""
-    return _find_agent_runtime_arn(vault_region, _SEARCH_CONTEXT_RUNTIME_NAMES)
+def _find_use_context_runtime_arn(vault_region: str) -> str | None:
+    """Discover the agentic-work use-context AgentCore Runtime ARN by name prefix."""
+    return _find_agent_runtime_arn(vault_region, _USE_CONTEXT_RUNTIME_NAMES)
 
 
 def _runtime_mcp_url_from_arn(arn: str, vault_region: str) -> str:
@@ -218,68 +215,62 @@ def get_search_note_mcp_url() -> str | None:
     return _runtime_mcp_url_from_arn(arn, r)
 
 
-def get_search_context_mcp_url() -> str | None:
-    """Streamable-HTTP URL for aws-context search-context AgentCore Runtime MCP."""
+def get_use_context_mcp_url() -> str | None:
+    """Streamable-HTTP URL for agentic-work use-context AgentCore Runtime MCP."""
     configured = (
-        config.get("search_context_mcp_url")
-        or os.environ.get("search_context_mcp_url")
-        or os.environ.get("SEARCH_CONTEXT_MCP_URL")
+        config.get("use_context_mcp_url")
+        or os.environ.get("use_context_mcp_url")
+        or os.environ.get("USE_CONTEXT_MCP_URL")
         or ""
     ).strip()
     if configured:
         return configured
 
-    # Sibling aws-context/config.json (local install sync)
-    aws_ctx_cfg = os.path.join(
-        os.path.dirname(os.path.dirname(workingDir)),
-        "..",
-        "aws-context",
-        "config.json",
-    )
-    aws_ctx_cfg = os.path.normpath(aws_ctx_cfg)
-    if os.path.isfile(aws_ctx_cfg):
+    # Prefer agentic-work aws_context_config.json
+    for aws_ctx_cfg in (
+        _aws_context_config,
+        os.path.join(_agentic_work_root, "aws_context_config.json"),
+    ):
+        if not aws_ctx_cfg or not os.path.isfile(aws_ctx_cfg):
+            continue
         try:
             with open(aws_ctx_cfg, encoding="utf-8") as f:
                 data = json.load(f)
             url = (
-                (data.get("search_context_mcp_url") or data.get("mcp_url") or "")
+                (data.get("use_context_mcp_url") or data.get("mcp_url") or "")
                 .strip()
             )
             if url:
                 return url
-            arn = (data.get("search_context_mcp_runtime_arn") or "").strip()
-            r = data.get("search_context_mcp_region") or data.get("region") or region
+            arn = (data.get("use_context_mcp_runtime_arn") or "").strip()
+            r = data.get("use_context_mcp_region") or data.get("region") or region
             if arn:
                 return _runtime_mcp_url_from_arn(arn, r or "us-west-2")
         except Exception as e:
-            logger.warning("Failed reading aws-context config for search-context: %s", e)
+            logger.warning("Failed reading aws_context_config for use-context: %s", e)
 
     r = (
-        config.get("search_context_mcp_region")
+        config.get("use_context_mcp_region")
         or config.get("region")
         or region
         or "us-west-2"
     )
     arn = (
-        config.get("search_context_mcp_runtime_arn")
-        or os.environ.get("search_context_mcp_runtime_arn")
-        or os.environ.get("SEARCH_CONTEXT_MCP_RUNTIME_ARN")
+        config.get("use_context_mcp_runtime_arn")
+        or os.environ.get("use_context_mcp_runtime_arn")
+        or os.environ.get("USE_CONTEXT_MCP_RUNTIME_ARN")
         or ""
     ).strip()
     if not arn:
-        arn = _find_search_context_runtime_arn(r) or ""
+        arn = _find_use_context_runtime_arn(r) or ""
         if arn:
-            logger.info(f"Discovered search-context runtime: {arn}")
-            config["search_context_mcp_runtime_arn"] = arn
-            config["search_context_mcp_region"] = r
+            logger.info(f"Discovered use-context runtime: {arn}")
+            config["use_context_mcp_runtime_arn"] = arn
+            config["use_context_mcp_region"] = r
     if not arn:
         return None
     return _runtime_mcp_url_from_arn(arn, r)
 
-
-def _find_korea_weather_runtime_arn(weather_region: str) -> str | None:
-    """Discover the korea-weather AgentCore Runtime ARN by name prefix."""
-    return _find_agent_runtime_arn(weather_region, _KOREA_WEATHER_RUNTIME_NAMES)
 
 
 def get_korea_weather_mcp_url() -> str | None:
@@ -586,19 +577,27 @@ def load_config(mcp_type):
             }
         }
 
-    elif mcp_type in ("search-context", "search_context", "aws-context", "context"):
-        mcp_url = get_search_context_mcp_url()
+    elif mcp_type in (
+        "use-context",
+        "use_context",
+        "search-context",
+        "search_context",
+        "aws-context",
+        "context",
+    ):
+        # Prefer use-context; keep search-context aliases for old UI selections.
+        mcp_url = get_use_context_mcp_url()
         if mcp_url:
             auth_region = (
-                config.get("search_context_mcp_region")
+                config.get("use_context_mcp_region")
                 or config.get("region")
                 or region
                 or "us-west-2"
             )
-            logger.info("Using search-context AgentCore Runtime: %s", mcp_url)
+            logger.info("Using use-context AgentCore Runtime: %s", mcp_url)
             return {
                 "mcpServers": {
-                    "search-context": {
+                    "use-context": {
                         "type": "streamable_http",
                         "url": mcp_url,
                         "auth_type": "aws_sigv4",
@@ -607,37 +606,37 @@ def load_config(mcp_type):
                     }
                 }
             }
-        if not os.path.isfile(search_context_server):
+        if not os.path.isfile(use_context_server):
             logger.error(
-                "search-context MCP skipped: AgentCore URL missing and local "
+                "use-context MCP skipped: AgentCore URL missing and local "
                 "server not found at %s",
-                search_context_server,
+                use_context_server,
             )
             return {}
         cfg_path = _resolve_aws_context_config_path()
         if not cfg_path:
             logger.error(
-                "search-context MCP skipped: Agent Context config.json not found. "
-                "Copy aws-context/MCP/search-context/config.json or set AWS_CONTEXT_CONFIG."
+                "use-context MCP skipped: Agent Context config.json not found. "
+                "Run installer.py --aws-context-only or set AWS_CONTEXT_CONFIG."
             )
             return {}
         env = {
             "AWS_CONTEXT_CONFIG": cfg_path,
-            "PYTHONPATH": search_context_dir,
+            "PYTHONPATH": use_context_dir,
             "MCP_TRANSPORT": "stdio",
         }
         existing = os.environ.get("PYTHONPATH")
         if existing:
-            env["PYTHONPATH"] = f"{search_context_dir}{os.pathsep}{existing}"
+            env["PYTHONPATH"] = f"{use_context_dir}{os.pathsep}{existing}"
         logger.info(
-            "Using local search-context stdio MCP (AgentCore not installed) cfg=%s",
+            "Using local use-context stdio MCP (AgentCore not installed) cfg=%s",
             cfg_path,
         )
         return {
             "mcpServers": {
-                "search-context": {
+                "use-context": {
                     "command": sys.executable or "python3",
-                    "args": [search_context_server],
+                    "args": [use_context_server],
                     "env": env,
                 }
             }

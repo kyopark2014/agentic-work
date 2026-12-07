@@ -97,17 +97,31 @@ def session_object_key(*parts: str) -> str:
     return "/".join(cleaned)
 
 
-def sanitize_user_path_segment(user_id: str | None) -> str | None:
-    """Return a safe single path segment for per-user workspace folders, or None."""
+def identity_email(user_id: str | None) -> str | None:
+    """Return login email for ACL/TIP when *user_id* contains ``@``; else None."""
     if not user_id:
         return None
+    value = str(user_id).strip()
+    if "@" not in value:
+        return None
+    return value.lower() or None
+
+
+def sanitize_user_path_segment(user_id: str | None) -> str | None:
+    """Return a safe single path segment for per-user workspace folders, or None.
+
+    Login identity may be a full email, but S3/mount paths use the local-part
+    only (``user@domain`` → ``user``). Managed KB ``inclusionPrefixes`` fail to
+    scan objects when the prefix contains ``@``.
+    """
+    if not user_id:
+        return None
+    segment = str(user_id).strip()
+    if "@" in segment:
+        segment = segment.split("@", 1)[0].strip()
     # Collapse path separators so user_id cannot escape the intended prefix.
     segment = (
-        str(user_id)
-        .strip()
-        .replace("/", "_")
-        .replace("\\", "_")
-        .replace("..", "_")
+        segment.replace("/", "_").replace("\\", "_").replace("..", "_")
     )
     return segment or None
 
@@ -3170,17 +3184,28 @@ def build_documents_md_metadata_document(
     team: str = "mycompany",
     is_confidential: bool = False,
     created_time: int | float | None = None,
+    acl_names: list[str] | tuple[str, ...] | None = None,
 ) -> dict:
     """Bedrock KB ``.metadata.json`` body (rag-managed-kb format + ``original_url``).
 
     Managed KB accepts STRING / NUMBER / STRING_LIST only (BOOLEAN rejected).
     ``original_url`` is the CloudFront URL for the source file under ``docs/``.
+
+    ``owners`` feed metadataAttributes (usually storage local-part).
+    ``acl_names`` feed accessControlList.Name and should be login emails for TIP.
+    When ``acl_names`` is omitted, ``owners`` are reused (legacy).
     """
     from datetime import datetime, timezone
 
     owner_list = [o.strip() for o in (owners or []) if o and str(o).strip()]
     if not owner_list:
         owner_list = ["default"]
+
+    acl_list = [
+        n.strip()
+        for n in (acl_names if acl_names is not None else owner_list)
+        if n and str(n).strip()
+    ]
 
     if created_time is None:
         created_time = int(datetime.now(timezone.utc).timestamp())
@@ -3208,9 +3233,9 @@ def build_documents_md_metadata_document(
     # Per-document ACL for Managed KB (S3 ACL-aware data sources).
     # Name must match the email used in global ACL / TIP identity.
     access_control_list = [
-        {"Name": owner, "Type": "USER", "Access": "ALLOW"}
-        for owner in owner_list
-        if owner and owner != "default"
+        {"Name": name, "Type": "USER", "Access": "ALLOW"}
+        for name in acl_list
+        if name and name != "default"
     ]
 
     doc: dict = {
@@ -3251,8 +3276,10 @@ def write_documents_md_metadata_sidecar(
         or ""
     )
     segment = sanitize_user_path_segment(user_id) or "default"
+    acl_name = identity_email(user_id) or segment
     doc = build_documents_md_metadata_document(
         owners=[segment],
+        acl_names=[acl_name],
         original_url=original_url,
         team=team,
         is_confidential=is_confidential,

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Unified uninstallation script for search-context MCP.
+Unified uninstallation script for use-context MCP.
 
 Sequentially deletes: AgentCore runtime → ECR repository → IAM role.
 Does NOT delete the parent Agent Context / Glue / KB connections
@@ -9,8 +9,8 @@ Does NOT delete the parent Agent Context / Glue / KB connections
 Format follows ob-note/MCP/use-vault uninstaller.
 
 Usage:
-  cd runtime_agent/langgraph/MCP/search-context && python uninstaller.py
-  cd runtime_agent/langgraph/MCP/search-context && python uninstaller.py --yes
+  cd MCP/use-context && python uninstaller.py
+  cd MCP/use-context && python uninstaller.py --yes
 """
 
 from __future__ import annotations
@@ -28,14 +28,15 @@ from botocore.exceptions import ClientError
 
 script_dir = os.path.dirname(os.path.abspath(__file__))
 config_path = os.path.join(script_dir, "config.json")
-parent_config_path = str(Path(script_dir).resolve().parents[1] / "config.json")
-_repo_root = Path(script_dir).resolve().parents[3]
+parent_config_path = str(Path(script_dir).resolve().parents[1] / "application" / "config.json")
+_repo_root = Path(script_dir).resolve().parents[1]
 aws_context_config_path = str(_repo_root / "aws_context_config.json")
 application_config_path = str(_repo_root / "application" / "config.json")
+langgraph_config_path = str(_repo_root / "runtime_agent" / "langgraph" / "config.json")
 
-RUNTIME_PREFIX = "search_context_aw"
-ROLE_SLUG = "search-context-mcp"
-CONFIG_PREFIX = "search_context_mcp"
+RUNTIME_PREFIX = "use_context"
+ROLE_SLUG = "use-context-mcp"
+CONFIG_PREFIX = "use_context_mcp"
 PARENT_DROP_KEYS = (
     f"{CONFIG_PREFIX}_runtime_arn",
     f"{CONFIG_PREFIX}_url",
@@ -48,7 +49,7 @@ LOCAL_DROP_KEYS = (
     "agent_runtime_arn",
     "agent_runtime_name",
     "agent_runtime_role",
-    "search_context_mcp_url",
+    "use_context_mcp_url",
     "mcp_url",
     "latest_image_tag",
     "ecr_repository",
@@ -66,7 +67,7 @@ def load_config() -> Optional[dict[str, Any]]:
         print(f"Failed to parse local config.json: {e}")
 
     parent: dict[str, Any] = {}
-    for path in (aws_context_config_path, parent_config_path, application_config_path):
+    for path in (aws_context_config_path, parent_config_path, application_config_path, langgraph_config_path):
         if not os.path.isfile(path):
             continue
         try:
@@ -462,7 +463,7 @@ def delete_iam_resources() -> bool:
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="search-context MCP AgentCore Uninstaller"
+        description="use-context MCP AgentCore Uninstaller"
     )
     parser.add_argument(
         "--yes",
@@ -474,7 +475,7 @@ def main() -> int:
     os.chdir(script_dir)
 
     print("\n" + "=" * 60)
-    print("search-context MCP — AgentCore Runtime Uninstallation")
+    print("use-context MCP — AgentCore Runtime Uninstallation")
     print("=" * 60)
 
     config = load_config()
@@ -492,7 +493,7 @@ def main() -> int:
     if not args.yes:
         print("\n" + "=" * 60)
         print(
-            "WARNING: This will delete search-context MCP runtime, ECR, and IAM role"
+            "WARNING: This will delete use-context MCP runtime, ECR, and IAM role"
         )
         print("=" * 60)
         response = input("\nAre you sure you want to continue? (yes/no): ")

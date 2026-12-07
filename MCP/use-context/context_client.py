@@ -1,4 +1,4 @@
-"""AWS Context API helpers for search-context MCP."""
+"""AWS Context API helpers for use-context MCP."""
 
 from __future__ import annotations
 
@@ -13,46 +13,33 @@ from typing import Any
 import boto3
 from botocore.config import Config
 
-logger = logging.getLogger("search-context.client")
+logger = logging.getLogger("use-context.client")
 
 _ROOT = Path(__file__).resolve().parent
-
-
-def _default_candidates() -> tuple[Path, ...]:
-    """Local MCP config, langgraph config, sibling aws-context project config."""
-    candidates: list[Path] = [
-        _ROOT / "config.json",
-        _ROOT.parent.parent / "config.json",
-    ]
-    # agentic-work/.../MCP/search-context → ../../../../aws-context/config.json
-    # aws-context/MCP/search-context → ../../config.json (already covered)
-    if len(_ROOT.parents) >= 4:
-        candidates.append(_ROOT.parents[3] / "aws-context" / "config.json")
-    if len(_ROOT.parents) >= 5:
-        candidates.append(_ROOT.parents[4] / "aws-context" / "config.json")
-    return tuple(candidates)
+_REPO_ROOT = _ROOT.parent.parent  # agentic-work/
+_DEFAULT_CANDIDATES = (
+    _ROOT / "config.json",
+    _REPO_ROOT / "aws_context_config.json",
+    _REPO_ROOT / "application" / "config.json",
+)
 
 
 def config_path() -> Path:
-    env = (os.environ.get("AWS_CONTEXT_CONFIG") or "").strip()
+    env = os.environ.get("AWS_CONTEXT_CONFIG")
     if env:
         return Path(env)
-    candidates = _default_candidates()
-    for candidate in candidates:
-        try:
-            if candidate.is_file():
-                return candidate
-        except OSError:
-            continue
-    return candidates[0]
+    for candidate in _DEFAULT_CANDIDATES:
+        if candidate.is_file():
+            return candidate
+    return _DEFAULT_CANDIDATES[0]
 
 
 def load_config() -> dict[str, Any]:
     path = config_path()
     if not path.is_file():
         raise FileNotFoundError(
-            f"config.json not found at {path}. Run aws-context/installer.py "
-            "(Agent Context) then MCP/search-context/installer.py, "
+            f"config.json not found at {path}. Run agentic-work installer "
+            "(--aws-context-only) then MCP/use-context/installer.py, "
             "or set AWS_CONTEXT_CONFIG."
         )
     with path.open(encoding="utf-8") as f:

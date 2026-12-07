@@ -1,15 +1,15 @@
 ---
-name: search-context
+name: aws-context
 description: AWS Context Agent Context를 조회합니다. Managed Knowledge Base 문서와 Glue businfo 버스 도착 데이터를 Search·Traverse·ExecuteSql·AgenticRetrieve로 검색할 때 사용합니다. "버스 데이터", "businfo", "지식그래프", "Agent Context", "문서에서 찾아줘", "SQL로 조회" 요청에 사용합니다.
 ---
 
-# search-context (AWS Context MCP)
+# aws-context (use-context MCP skill)
 
 AWS Context **Agent Context**에 연결된 두 소스를 조회합니다.
 
 | 소스 | 내용 |
 |------|------|
-| Bedrock Managed KB (`rag-managed-kb`) | 업로드된 문서(비정형) |
+| Bedrock Managed KB (`agentic-work-context`, S3 ACL) | Documents project markdown (비정형) |
 | Glue `businfo` / `businfo_parquet` | 버스 도착 수집 데이터(정형) |
 
 도구 JSON만 근거로 답하세요. 추측으로 행·인용을 만들지 마세요.

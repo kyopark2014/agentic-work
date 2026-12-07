@@ -1,7 +1,7 @@
-"""Streamable-stdio MCP server for AWS Context (search-context).
+"""Streamable-stdio MCP server for AWS Context (use-context).
 
 Exposes Search / Traverse / ExecuteSql / AgenticRetrieve tools and
-Skills over MCP (``skills/search-context/SKILL.md``).
+Skills over MCP (``skills/aws-context/SKILL.md``).
 """
 
 from __future__ import annotations
@@ -18,14 +18,14 @@ logging.basicConfig(
     format="%(filename)s:%(lineno)d | %(message)s",
     handlers=[logging.StreamHandler(sys.stderr)],
 )
-logger = logging.getLogger("search-context-mcp")
+logger = logging.getLogger("use-context-mcp")
 
 INSTRUCTIONS = """\
 You query an AWS Context Agent Context that combines:
-- Amazon Bedrock Managed Knowledge Base (rag-managed-kb documents)
+- Amazon Bedrock Managed Knowledge Base (agentic-work-context documents, ACL)
 - AWS Glue Data Catalog businfo analytics (prefer businfo_parquet for SQL)
 
-Follow skill://search-context/SKILL.md. Prefer tools over inventing data.
+Follow skill://aws-context/SKILL.md. Prefer tools over inventing data.
 Workflow:
 1. Schema/entity discovery → context_search (then context_traverse if needed)
 2. Structured numbers → context_execute_sql on businfo_parquet ARN
@@ -36,7 +36,7 @@ Do not invent table rows or document quotes. Use tool JSON only.
 
 try:
     mcp = MCPServer(
-        name="search-context",
+        name="use-context",
         instructions=INSTRUCTIONS,
         extensions=[skills],
     )

@@ -10198,7 +10198,7 @@ def main():
         action="store_true",
         help=(
             "Install only the AWS Context stack (Managed KB+ACL, Glue businfo, "
-            "Agent Context, search-context MCP). Requires the storage S3 bucket."
+            "Agent Context, use-context MCP). Requires the storage S3 bucket."
         ),
     )
     parser.add_argument(
@@ -10209,7 +10209,7 @@ def main():
     parser.add_argument(
         "--skip-aws-context-mcp",
         action="store_true",
-        help="When installing AWS Context, skip search-context MCP Runtime deploy.",
+        help="When installing AWS Context, skip use-context MCP Runtime deploy.",
     )
     
     args = parser.parse_args()
@@ -10218,14 +10218,14 @@ def main():
         from aws_context_stack import install_aws_context_stack
 
         cfg = install_aws_context_stack(
-            skip_search_context=args.skip_aws_context_mcp,
+            skip_use_context=args.skip_aws_context_mcp,
             s3_bucket_name=bucket_name,
         )
         for key in (
             "agent_context_id",
             "context_knowledge_base_id",
             "context_acl_user",
-            "search_context_mcp_url",
+            "use_context_mcp_url",
         ):
             if cfg.get(key):
                 logger.info("  %s: %s", key, cfg[key])
@@ -10524,7 +10524,7 @@ def main():
                 from aws_context_stack import install_aws_context_stack
 
                 aws_context_cfg = install_aws_context_stack(
-                    skip_search_context=args.skip_aws_context_mcp,
+                    skip_use_context=args.skip_aws_context_mcp,
                     s3_bucket_name=s3_bucket_name or bucket_name,
                 )
                 # Keep Agent UI config in sync with Context IDs / MCP URL.
@@ -10582,9 +10582,9 @@ def main():
             logger.info(
                 f"  AWS Context ACL user: {aws_context_cfg.get('context_acl_user')}"
             )
-            if aws_context_cfg.get("search_context_mcp_url"):
+            if aws_context_cfg.get("use_context_mcp_url"):
                 logger.info(
-                    f"  search-context MCP: {aws_context_cfg.get('search_context_mcp_url')}"
+                    f"  use-context MCP: {aws_context_cfg.get('use_context_mcp_url')}"
                 )
         if agentcore_websearch_gateway_info:
             logger.info(

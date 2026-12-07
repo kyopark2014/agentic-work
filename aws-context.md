@@ -6,7 +6,7 @@ agentic-work에 **AWS Context**를 설치하는 방식, 가져오는 데이터, 
 
 ## 한 줄 요약
 
-설치 시 **Managed Knowledge Base(S3 ACL)** + **Glue `businfo`** 를 하나의 Agent Context에 묶고, Agent UI는 **search-context MCP**로 Search / Traverse / ExecuteSql / AgenticRetrieve를 호출합니다.  
+설치 시 **Managed Knowledge Base(S3 ACL)** + **Glue `businfo`** 를 하나의 Agent Context에 묶고, Agent UI는 **use-context MCP**로 Search / Traverse / ExecuteSql / AgenticRetrieve를 호출합니다.  
 문서 ACL은 **`kyopark2014@gmail.com`만 ALLOW** 하도록 데이터 소스에 심어 두었고, **현재 MCP 호출은 서비스 자격증명**이라 TIP(사용자 신원 전파)가 켜지기 전까지 Context 경로에서 이메일 단위 필터는 적용되지 않습니다.
 
 ---
@@ -54,7 +54,7 @@ python3 uninstaller.py --skip-aws-context --yes
 | KB connection | `agentic-work-managed-kb` | Managed KB → Context |
 | Agent Context | `agentic-work-context` | Glue + KB 매핑 + ontology |
 | Context IAM | `role-context-*-for-agentic-work` | ingestion / data-access (`sts:SetContext` 포함) |
-| search-context MCP | Runtime `search_context_aw` | AgentCore Streamable HTTP + SigV4 |
+| use-context MCP | Runtime `use_context` | AgentCore Streamable HTTP + SigV4 |
 
 **유지하는 것 (Context uninstaller가 지우지 않음)**
 
@@ -73,14 +73,17 @@ python3 uninstaller.py --skip-aws-context --yes
 인덱싱 prefix (설치 시 메인 사용자 고정):
 
 ```text
-{userid}/documents/projects/markdown/
-session-uploads/{userid}/documents/projects/markdown/
+{storage_user}/documents/projects/markdown/
+session-uploads/{storage_user}/documents/projects/markdown/
 ```
+
+로그인 `user_id`는 전체 이메일(`kyopark2014@gmail.com`)을 유지하고, **S3/마운트 경로만 이메일 local-part**(`kyopark2014`)를 씁니다.  
+Managed KB `inclusionPrefixes`에 `@`가 있으면 sync가 COMPLETE여도 scanned=0이 됩니다.
 
 예:
 
 ```text
-s3://storage-for-agentic-work-262976740991-us-west-2/kyopark2014@gmail.com/documents/projects/markdown/
+s3://storage-for-agentic-work-262976740991-us-west-2/kyopark2014/documents/projects/markdown/
 ```
 
 - Settings → Documents → Configure → Sync가 PDF 등을 Multimodal OCR로 markdown으로 만들고 위 경로에 publish합니다 (`document-ocr.md`).
@@ -95,7 +98,7 @@ s3://storage-for-agentic-work-262976740991-us-west-2/kyopark2014@gmail.com/docum
 
 ### 3. 그래프 / 검색 API (활용)
 
-search-context MCP 도구 → Context API:
+use-context MCP 도구 → Context API:
 
 | 도구 / API | 용도 |
 |------------|------|
@@ -104,7 +107,7 @@ search-context MCP 도구 → Context API:
 | `ExecuteSql` | Glue 테이블 SQL |
 | `AgenticRetrieve` | 자연어 + citation (KB·그래프) |
 
-Agent UI에서 MCP `search-context`를 켠 뒤 채팅으로 “버스 도착 건수”, “프로젝트 문서 요약” 등을 요청하면 위 API가 호출됩니다.
+Agent UI에서 MCP `use-context`를 켠 뒤 채팅으로 “버스 도착 건수”, “프로젝트 문서 요약” 등을 요청하면 위 API가 호출됩니다.
 
 ---
 
@@ -124,13 +127,13 @@ Global ACL 요지:
 ```json
 [
   {
-    "keyPrefix": "s3://…/kyopark2014@gmail.com/documents/projects/markdown/",
+    "keyPrefix": "s3://…/kyopark2014/documents/projects/markdown/",
     "aclEntries": [
       { "Name": "kyopark2014@gmail.com", "Type": "USER", "Access": "ALLOW" }
     ]
   },
   {
-    "keyPrefix": "s3://…/session-uploads/kyopark2014@gmail.com/documents/projects/markdown/",
+    "keyPrefix": "s3://…/session-uploads/kyopark2014/documents/projects/markdown/",
     "aclEntries": [
       { "Name": "kyopark2014@gmail.com", "Type": "USER", "Access": "ALLOW" }
     ]
@@ -138,7 +141,10 @@ Global ACL 요지:
 ]
 ```
 
-추가 보강: Documents Sync가 올리는 `{file}.md.metadata.json`에 `accessControlList` (해당 user ALLOW)를 넣도록 `application/utils.py`의 `build_documents_md_metadata_document`를 수정했습니다. per-doc ACL이 global보다 우선합니다.
+- **keyPrefix / 저장 경로**: local-part (`kyopark2014`)
+- **ACL `Name` / TIP**: 로그인 이메일 (`kyopark2014@gmail.com`)
+
+추가 보강: Documents Sync가 올리는 `{file}.md.metadata.json`에서 `metadataAttributes.owner`는 storage local-part, `accessControlList[].Name`은 이메일을 넣습니다. per-doc ACL이 global보다 우선합니다.
 
 공식 문서: [S3 document-level ACLs](https://docs.aws.amazon.com/bedrock/latest/userguide/kb-managed-ds-s3-acl.html)  
 주의: ACL awareness는 **필터링**이지 단독 인가 경계가 아닙니다. 앱이 검증한 신원을 넘겨야 의미가 있습니다.
@@ -155,13 +161,13 @@ KB access policy에 `bedrock:Retrieve` · `bedrock:GetDocumentContent` · `bedro
 
 ```text
 Agent UI (Google 로그인 쿠키)
-  → LangGraph + search-context MCP (AgentCore Runtime, SigV4)
+  → LangGraph + use-context MCP (AgentCore Runtime, SigV4)
     → boto3 context client (서비스 IAM 역할)
       → Agent Context
         → data access role (공유)
 ```
 
-- search-context는 **엔드유저 이메일을 Context에 전달하지 않습니다.**
+- use-context는 **엔드유저 이메일을 Context에 전달하지 않습니다.**
 - 따라서 Context가 KB ACL을 “kyopark2014@…”로 매칭하는 **사용자별 필터는 아직 동작하지 않습니다.**
 - Glue 쪽도 Lake Formation 사용자 권한이 아니라 **공유 data access role** 범위로 읽습니다.
 
@@ -194,7 +200,7 @@ MCP IAM(`context:SearchAgentContext` 등)은 **Runtime이 Context API를 호출�
 | `aws_context_stack.py` | Managed KB+ACL, Glue, Agent Context, IAM, MCP 호출 |
 | `installer.py` | `--aws-context-only` / `--skip-aws-context` / 풀 설치 연동 |
 | `uninstaller.py` | `--aws-context-only` / `--skip-aws-context` |
-| `runtime_agent/langgraph/MCP/search-context/` | Context MCP Runtime (`search_context_aw`) |
+| `MCP/use-context/` | Context MCP Runtime (`use_context`) |
 | `application/utils.py` | markdown `.metadata.json` + `accessControlList` |
 | `document-ocr.md` | Documents Multimodal OCR → markdown 경로 |
 
@@ -206,7 +212,7 @@ MCP IAM(`context:SearchAgentContext` 등)은 **Runtime이 Context API를 호출�
 2. `python3 installer.py --aws-context-only` (또는 풀 설치)  
 3. 메인 사용자로 Documents Configure → Sync → markdown이 S3 prefix에 쌓임  
 4. Managed KB **Sync/Ingestion** (콘솔 또는 API)으로 ACL·문서를 인덱싱  
-5. Agent UI에서 search-context MCP로 Glue SQL / (TIP 도입 후) 문서 AgenticRetrieve 검증  
+5. Agent UI에서 use-context MCP로 Glue SQL / (TIP 도입 후) 문서 AgenticRetrieve 검증  
 
 TIP를 켜기 전에는 AgenticRetrieve가 ACL 문서를 비우거나, 서비스 role 관점에서만 동작할 수 있습니다. Glue `ExecuteSql`은 data access role 권한으로 검증하는 것이 안전합니다.
 

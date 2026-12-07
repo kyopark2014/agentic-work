@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Unified installation script for search-context MCP (AgentCore Runtime, IAM auth).
+Unified installation script for use-context MCP (AgentCore Runtime, IAM auth).
 
 Sequentially: IAM role → Docker/ECR → AgentCore runtime (+ resource policy).
 Format follows ob-note/MCP/use-vault installer.
@@ -11,7 +11,7 @@ Prerequisites:
   - Docker + AWS CLI available
 
 Usage:
-  cd runtime_agent/langgraph/MCP/search-context && python installer.py
+  cd MCP/use-context && python installer.py
 """
 
 from __future__ import annotations
@@ -36,27 +36,30 @@ logging.basicConfig(
     format="%(filename)s:%(lineno)d | %(message)s",
     handlers=[logging.StreamHandler(sys.stderr)],
 )
-logger = logging.getLogger("search-context-installer")
+logger = logging.getLogger("use-context-installer")
 
 script_dir = os.path.dirname(os.path.abspath(__file__))
 config_path = os.path.join(script_dir, "config.json")
-# runtime_agent/langgraph/config.json
-parent_config_path = str(Path(script_dir).resolve().parents[1] / "config.json")
-# agentic-work/aws_context_config.json (written by aws_context_stack.py)
-_repo_root = Path(script_dir).resolve().parents[3]
+# agentic-work/MCP/use-context → parents[1] = agentic-work root
+_repo_root = Path(script_dir).resolve().parents[1]
 aws_context_config_path = str(_repo_root / "aws_context_config.json")
 application_config_path = str(_repo_root / "application" / "config.json")
+langgraph_config_path = str(
+    _repo_root / "runtime_agent" / "langgraph" / "config.json"
+)
+# Prefer application config as the primary parent mirror target.
+parent_config_path = application_config_path
 
 MCP_DESCRIPTION = (
-    "AWS Context search-context Streamable HTTP MCP for agentic-work "
+    "AWS Context use-context Streamable HTTP MCP for agentic-work "
     "(Managed KB ACL docs + Glue businfo via Context API)"
 )
 # Distinct from sibling aws-context project's ``search_context`` runtime/ECR.
-RUNTIME_PREFIX = "search_context_aw"
-ROLE_SLUG = "search-context-mcp"
-CONFIG_PREFIX = "search_context_mcp"
+RUNTIME_PREFIX = "use_context"
+ROLE_SLUG = "use-context-mcp"
+CONFIG_PREFIX = "use_context_mcp"
 
-# Keys copied from parent aws-context/config.json into the MCP image config.
+# Keys copied from aws_context_config.json into the MCP image config.
 _CONTEXT_KEYS = (
     "projectName",
     "accountId",
@@ -94,11 +97,11 @@ def load_config() -> dict[str, Any]:
     """Load package config; bootstrap from aws_context_config / langgraph / application."""
     config: dict[str, Any] = _read_dict(config_path)
 
-    # Prefer dedicated Context config, then langgraph, then application.
+    # Prefer dedicated Context config, then application / langgraph.
     parents = [
         _read_dict(aws_context_config_path),
-        _read_dict(parent_config_path),
         _read_dict(application_config_path),
+        _read_dict(langgraph_config_path),
     ]
     merged_parent: dict[str, Any] = {}
     for parent in parents:
@@ -164,7 +167,7 @@ def update_config(key: str, value: Any) -> bool:
 def _mirror_mcp_keys(path: str, config: dict[str, Any]) -> None:
     parent = _read_dict(path)
     parent[f"{CONFIG_PREFIX}_runtime_arn"] = config.get("agent_runtime_arn")
-    parent[f"{CONFIG_PREFIX}_url"] = config.get("search_context_mcp_url") or config.get(
+    parent[f"{CONFIG_PREFIX}_url"] = config.get("use_context_mcp_url") or config.get(
         "mcp_url"
     )
     parent[f"{CONFIG_PREFIX}_role"] = config.get("agent_runtime_role")
@@ -179,16 +182,13 @@ def _mirror_mcp_keys(path: str, config: dict[str, Any]) -> None:
 
 
 def sync_parent_config(config: dict[str, Any]) -> None:
-    """Mirror search-context MCP keys into agentic-work configs."""
+    """Mirror use-context MCP keys into agentic-work configs."""
     for path in (
         aws_context_config_path,
-        parent_config_path,
         application_config_path,
+        langgraph_config_path,
     ):
         try:
-            if path == parent_config_path and not os.path.isfile(path):
-                print(f"Parent config not found (skip): {path}")
-                continue
             _mirror_mcp_keys(path, config)
         except Exception as e:
             print(f"Warning: failed to sync {path}: {e}")
@@ -203,7 +203,7 @@ def mcp_runtime_url(agent_runtime_arn: str, region: str) -> str:
 
 
 def runtime_repository_name(config: dict[str, Any]) -> str:
-    """ECR / Agent Runtime name: ``search_context_aw`` (agentic-work)."""
+    """ECR / Agent Runtime name: ``use_context`` (agentic-work)."""
     return RUNTIME_PREFIX.replace("-", "_")
 
 
@@ -352,7 +352,7 @@ def create_bedrock_agentcore_role(config: dict[str, Any]) -> Optional[str]:
             resp = iam.create_role(
                 RoleName=name,
                 AssumeRolePolicyDocument=json.dumps(trust),
-                Description="Execution role for search-context MCP AgentCore Runtime",
+                Description="Execution role for use-context MCP AgentCore Runtime",
             )
             role_arn = resp["Role"]["Arn"]
             print(f"✓ New role created: {role_arn}")
@@ -790,7 +790,7 @@ def create_agent_runtime() -> bool:
 
         update_config("agent_runtime_arn", agent_runtime_arn)
         update_config("agent_runtime_name", runtime_name)
-        update_config("search_context_mcp_url", url)
+        update_config("use_context_mcp_url", url)
         update_config("mcp_url", url)
         update_config("latest_image_tag", image_tag)
         update_config("ecr_repository", repository_name)
@@ -815,14 +815,14 @@ def main(argv: list[str] | None = None) -> int:
     import argparse
 
     parser = argparse.ArgumentParser(
-        description="Deploy search-context MCP as AgentCore Runtime (IAM auth)"
+        description="Deploy use-context MCP as AgentCore Runtime (IAM auth)"
     )
     parser.parse_args(argv)
 
     os.chdir(script_dir)
 
     print("\n" + "=" * 60)
-    print("search-context MCP — AgentCore Runtime Installation")
+    print("use-context MCP — AgentCore Runtime Installation")
     print("=" * 60)
 
     config = load_config()
@@ -854,7 +854,7 @@ def main(argv: list[str] | None = None) -> int:
     config = load_config()
     role_arn = config.get("agent_runtime_role")
     arn = config.get("agent_runtime_arn")
-    url = config.get("search_context_mcp_url") or config.get("mcp_url")
+    url = config.get("use_context_mcp_url") or config.get("mcp_url")
 
     if role_arn:
         print(f"\nCreated AgentCore Runtime Role ARN: {role_arn}")

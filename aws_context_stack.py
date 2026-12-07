@@ -7,8 +7,8 @@ Creates:
      scoped to the main user's documents/projects/markdown prefix
   2) Glue Data Catalog connection to analytics-for-bus-schedule ``businfo``
   3) Agent Context mapping both connections + IAM ingestion/data-access roles
-  4) search-context MCP AgentCore Runtime
-     (``runtime_agent/langgraph/MCP/search-context``)
+  4) use-context MCP AgentCore Runtime
+     (``MCP/use-context``)
 
 Does NOT delete analytics-for-bus-schedule live pipelines or the legacy
 customer-managed OpenSearch Knowledge Base named ``agentic-work``.
@@ -35,11 +35,11 @@ CONFIG_PATH = ROOT / "aws_context_config.json"
 APP_CONFIG_PATH = ROOT / "application" / "config.json"
 LANGGRAPH_CONFIG_PATH = ROOT / "runtime_agent" / "langgraph" / "config.json"
 BUS_CONFIG_PATH = ROOT.parent / "analytics-for-bus-schedule" / "config.json"
-SEARCH_CONTEXT_INSTALLER = (
-    ROOT / "runtime_agent" / "langgraph" / "MCP" / "search-context" / "installer.py"
+USE_CONTEXT_INSTALLER = (
+    ROOT / "MCP" / "use-context" / "installer.py"
 )
-SEARCH_CONTEXT_UNINSTALLER = (
-    ROOT / "runtime_agent" / "langgraph" / "MCP" / "search-context" / "uninstaller.py"
+USE_CONTEXT_UNINSTALLER = (
+    ROOT / "MCP" / "use-context" / "uninstaller.py"
 )
 
 project_name = "agentic-work"
@@ -112,9 +112,21 @@ def merge_config_keys(path: Path, updates: Dict[str, Any]) -> None:
     save_json(path, cfg)
 
 
-def docs_prefixes(user_id: str = CONTEXT_ACL_USER) -> List[str]:
-    """S3 prefixes that hold Documents project markdown for *user_id*."""
+def storage_user_id(user_id: str = CONTEXT_ACL_USER) -> str:
+    """S3/path segment for *user_id* (email local-part; never contains ``@``)."""
     user = (user_id or CONTEXT_ACL_USER).strip()
+    if "@" in user:
+        user = user.split("@", 1)[0].strip()
+    return user or "default"
+
+
+def docs_prefixes(user_id: str = CONTEXT_ACL_USER) -> List[str]:
+    """S3 prefixes that hold Documents project markdown for *user_id*.
+
+    Paths use the email local-part so Managed KB ``inclusionPrefixes`` do not
+    contain ``@`` (which causes sync to complete with 0 documents scanned).
+    """
+    user = storage_user_id(user_id)
     return [
         f"{user}/documents/projects/markdown/",
         f"session-uploads/{user}/documents/projects/markdown/",
@@ -126,7 +138,8 @@ def acl_object_key() -> str:
 
 
 def ensure_global_acl_file(s3, bucket: str, user_id: str = CONTEXT_ACL_USER) -> str:
-    """Upload global ACL JSON (ALLOW only for *user_id* on markdown prefixes)."""
+    """Upload global ACL JSON (ALLOW only for *user_id* email on markdown prefixes)."""
+    acl_name = (user_id or CONTEXT_ACL_USER).strip()
     entries = []
     for prefix in docs_prefixes(user_id):
         entries.append(
@@ -134,7 +147,7 @@ def ensure_global_acl_file(s3, bucket: str, user_id: str = CONTEXT_ACL_USER) -> 
                 "keyPrefix": f"s3://{bucket}/{prefix}",
                 "aclEntries": [
                     {
-                        "Name": user_id,
+                        "Name": acl_name,
                         "Type": "USER",
                         "Access": "ALLOW",
                     }
@@ -150,7 +163,12 @@ def ensure_global_acl_file(s3, bucket: str, user_id: str = CONTEXT_ACL_USER) -> 
         ContentType="application/json; charset=utf-8",
     )
     uri = f"s3://{bucket}/{key}"
-    logger.info("  ✓ Global ACL uploaded: %s (ALLOW %s)", uri, user_id)
+    logger.info(
+        "  ✓ Global ACL uploaded: %s (ALLOW %s on %s)",
+        uri,
+        acl_name,
+        storage_user_id(user_id),
+    )
     return uri
 
 
@@ -453,15 +471,37 @@ def ensure_acl_s3_data_source(
                 params = json.loads(params)
             except json.JSONDecodeError:
                 params = {}
-        if params.get("aclEnabled") is True:
+        filters = params.get("filterConfiguration") or {}
+        existing_prefixes = list(filters.get("inclusionPrefixes") or [])
+        prefixes_ok = sorted(existing_prefixes) == sorted(prefixes)
+        has_at = any("@" in p for p in existing_prefixes)
+        if (
+            params.get("aclEnabled") is True
+            and prefixes_ok
+            and not has_at
+        ):
             logger.info("  Reusing ACL data source: %s", ds_id)
             wait_data_source_available(bedrock_agent, kb_id, ds_id)
             return ds_id
+        reason = (
+            "prefixes changed / contain @"
+            if (not prefixes_ok or has_at)
+            else "lacks aclEnabled"
+        )
         logger.warning(
-            "  Data source %s lacks aclEnabled; deleting and recreating", ds_id
+            "  Data source %s needs recreate (%s); deleting", ds_id, reason
         )
         bedrock_agent.delete_data_source(knowledgeBaseId=kb_id, dataSourceId=ds_id)
-        time.sleep(8)
+        for _ in range(90):
+            ids = [
+                x["dataSourceId"]
+                for x in bedrock_agent.list_data_sources(
+                    knowledgeBaseId=kb_id, maxResults=100
+                ).get("dataSourceSummaries", [])
+            ]
+            if ds_id not in ids:
+                break
+            time.sleep(10)
         break
 
     logger.info(
@@ -985,7 +1025,7 @@ def create_agent_context(
 
 def persist_config(cfg: Dict[str, Any]) -> None:
     save_json(CONFIG_PATH, cfg)
-    # Mirror keys used by Agent UI / search-context MCP.
+    # Mirror keys used by Agent UI / use-context MCP.
     mirror_keys = {
         k: cfg[k]
         for k in (
@@ -1013,12 +1053,12 @@ def persist_config(cfg: Dict[str, Any]) -> None:
             "glue_table_arn",
             "glue_query_table",
             "glue_query_table_arn",
-            "search_context_mcp_runtime_arn",
-            "search_context_mcp_url",
-            "search_context_mcp_region",
-            "search_context_mcp_role",
-            "search_context_mcp_ecr_repository",
-            "search_context_mcp_image_tag",
+            "use_context_mcp_runtime_arn",
+            "use_context_mcp_url",
+            "use_context_mcp_region",
+            "use_context_mcp_role",
+            "use_context_mcp_ecr_repository",
+            "use_context_mcp_image_tag",
         )
         if k in cfg
     }
@@ -1028,35 +1068,35 @@ def persist_config(cfg: Dict[str, Any]) -> None:
     logger.info("  ✓ Saved %s (+ application/langgraph config mirrors)", CONFIG_PATH)
 
 
-def deploy_search_context_mcp() -> int:
-    if not SEARCH_CONTEXT_INSTALLER.is_file():
-        logger.error("Missing %s", SEARCH_CONTEXT_INSTALLER)
+def deploy_use_context_mcp() -> int:
+    if not USE_CONTEXT_INSTALLER.is_file():
+        logger.error("Missing %s", USE_CONTEXT_INSTALLER)
         return 1
-    logger.info("[context] Deploying search-context MCP (%s)", SEARCH_CONTEXT_INSTALLER)
+    logger.info("[context] Deploying use-context MCP (%s)", USE_CONTEXT_INSTALLER)
     result = subprocess.run(
-        [sys.executable, str(SEARCH_CONTEXT_INSTALLER)],
-        cwd=str(SEARCH_CONTEXT_INSTALLER.parent),
+        [sys.executable, str(USE_CONTEXT_INSTALLER)],
+        cwd=str(USE_CONTEXT_INSTALLER.parent),
         check=False,
     )
     return int(result.returncode)
 
 
-def uninstall_search_context_mcp(*, yes: bool = False) -> int:
-    if not SEARCH_CONTEXT_UNINSTALLER.is_file():
-        logger.error("Missing %s", SEARCH_CONTEXT_UNINSTALLER)
+def uninstall_use_context_mcp(*, yes: bool = False) -> int:
+    if not USE_CONTEXT_UNINSTALLER.is_file():
+        logger.error("Missing %s", USE_CONTEXT_UNINSTALLER)
         return 1
-    cmd = [sys.executable, str(SEARCH_CONTEXT_UNINSTALLER)]
+    cmd = [sys.executable, str(USE_CONTEXT_UNINSTALLER)]
     if yes:
         cmd.append("--yes")
     result = subprocess.run(
-        cmd, cwd=str(SEARCH_CONTEXT_UNINSTALLER.parent), check=False
+        cmd, cwd=str(USE_CONTEXT_UNINSTALLER.parent), check=False
     )
     return int(result.returncode)
 
 
 def install_aws_context_stack(
     *,
-    skip_search_context: bool = False,
+    skip_use_context: bool = False,
     s3_bucket_name: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Install Managed KB (ACL) + Glue + Agent Context (+ optional MCP)."""
@@ -1149,7 +1189,7 @@ def install_aws_context_stack(
             "tip_enabled": False,
             "notes": (
                 "S3 global ACL ALLOW only for context_acl_user. "
-                "search-context MCP uses service credentials (no end-user TIP). "
+                "use-context MCP uses service credentials (no end-user TIP). "
                 "User-scoped Context retrieval requires Trusted Identity Propagation."
             ),
         },
@@ -1157,31 +1197,31 @@ def install_aws_context_stack(
 
     existing = load_json(CONFIG_PATH)
     for key, value in existing.items():
-        if key.startswith("search_context_mcp_") and key not in cfg:
+        if key.startswith("use_context_mcp_") and key not in cfg:
             cfg[key] = value
 
     persist_config(cfg)
 
-    if not skip_search_context:
-        rc = deploy_search_context_mcp()
+    if not skip_use_context:
+        rc = deploy_use_context_mcp()
         if rc != 0:
-            logger.warning("search-context MCP deploy returned %s", rc)
+            logger.warning("use-context MCP deploy returned %s", rc)
         else:
             # Reload MCP keys mirrored by the MCP installer into langgraph config.
             lg = load_json(LANGGRAPH_CONFIG_PATH)
             for key in (
-                "search_context_mcp_runtime_arn",
-                "search_context_mcp_url",
-                "search_context_mcp_region",
-                "search_context_mcp_role",
-                "search_context_mcp_ecr_repository",
-                "search_context_mcp_image_tag",
+                "use_context_mcp_runtime_arn",
+                "use_context_mcp_url",
+                "use_context_mcp_region",
+                "use_context_mcp_role",
+                "use_context_mcp_ecr_repository",
+                "use_context_mcp_image_tag",
             ):
                 if lg.get(key):
                     cfg[key] = lg[key]
             persist_config(cfg)
     else:
-        logger.info("Skipping search-context MCP deploy")
+        logger.info("Skipping use-context MCP deploy")
 
     logger.info("✓ AWS Context stack installed (agent_context_id=%s)", cfg["agent_context_id"])
     return cfg
@@ -1248,7 +1288,7 @@ def wait_gone_connection(context_client, connection_id: str, timeout: int = 180)
 def uninstall_aws_context_stack(
     *,
     yes: bool = False,
-    skip_search_context: bool = False,
+    skip_use_context: bool = False,
     delete_managed_kb: bool = True,
 ) -> Dict[str, Any]:
     """Remove Agent Context, connections, context IAM, Managed KB, optional MCP."""
@@ -1256,8 +1296,8 @@ def uninstall_aws_context_stack(
     cfg = load_json(CONFIG_PATH) or load_json(APP_CONFIG_PATH)
 
     print("Will delete (agentic-work AWS Context stack):")
-    if not skip_search_context:
-        print("  - search-context MCP AgentCore Runtime / ECR / IAM (agentic-work)")
+    if not skip_use_context:
+        print("  - use-context MCP AgentCore Runtime / ECR / IAM (agentic-work)")
     print(f"  - Agent Context '{AGENT_CONTEXT_NAME}'")
     print(f"  - Connections '{GLUE_CONNECTION_NAME}', '{KB_CONNECTION_NAME}'")
     print(f"  - Context IAM roles: {', '.join(CONTEXT_ROLE_NAMES)}")
@@ -1277,8 +1317,8 @@ def uninstall_aws_context_stack(
 
     summary: Dict[str, Any] = {}
 
-    if not skip_search_context:
-        summary["searchContextMcp"] = uninstall_search_context_mcp(yes=True)
+    if not skip_use_context:
+        summary["useContextMcp"] = uninstall_use_context_mcp(yes=True)
 
     # Agent Context
     ac_id = cfg.get("agent_context_id")
@@ -1380,8 +1420,8 @@ def uninstall_aws_context_stack(
         "context_knowledge_base_id",
         "context_knowledge_base_arn",
         "context_data_source_id",
-        "search_context_mcp_runtime_arn",
-        "search_context_mcp_url",
+        "use_context_mcp_runtime_arn",
+        "use_context_mcp_url",
     ):
         cfg.pop(key, None)
     save_json(CONFIG_PATH, cfg)
@@ -1400,11 +1440,11 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="agentic-work AWS Context stack")
     parser.add_argument("--uninstall", action="store_true")
     parser.add_argument("--yes", "-y", action="store_true")
-    parser.add_argument("--skip-search-context", action="store_true")
+    parser.add_argument("--skip-use-context", action="store_true")
     args = parser.parse_args()
     if args.uninstall:
         uninstall_aws_context_stack(
-            yes=args.yes, skip_search_context=args.skip_search_context
+            yes=args.yes, skip_use_context=args.skip_use_context
         )
     else:
-        install_aws_context_stack(skip_search_context=args.skip_search_context)
+        install_aws_context_stack(skip_use_context=args.skip_use_context)
