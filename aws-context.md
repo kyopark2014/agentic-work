@@ -6,8 +6,8 @@ agentic-work에 **AWS Context**를 설치하는 방식, 가져오는 데이터, 
 
 ## 한 줄 요약
 
-설치 시 **Managed Knowledge Base(S3 ACL)** + **Glue `businfo`** 를 하나의 Agent Context에 묶고, Agent UI는 **use-context MCP**로 Search / Traverse / ExecuteSql / AgenticRetrieve를 호출합니다.  
-문서 ACL은 **`kyopark2014@gmail.com`만 ALLOW** 하도록 데이터 소스에 심어 두었고, **현재 MCP 호출은 서비스 자격증명**이라 TIP(사용자 신원 전파)가 켜지기 전까지 Context 경로에서 이메일 단위 필터는 적용되지 않습니다.
+설치 시 **Managed Knowledge Base(S3 ACL)** + **Glue `businfo`** 를 하나의 Agent Context에 묶고, Agent UI는 **use-context MCP**로 Search / Traverse / ExecuteSql / AgenticRetrieve / KB Retrieve를 호출합니다.  
+문서 ACL은 **`kyopark2014@gmail.com`만 ALLOW** 하도록 데이터 소스에 심어 두었습니다. Context API(`AgenticRetrieve` 등)는 TIP 없이는 사용자 이메일을 실어 보내지 못하므로, use-context는 **Bedrock `Retrieve` + `userContext.userId`** 로 ACL 문서를 보강합니다 (`context_acl_user` / 도구 `user_id`).
 
 ---
 
@@ -115,16 +115,19 @@ ingestion이 **COMPLETE인데 `numberOfDocumentsScanned=0`** 이면, 예전에 `
 
 ### 3. 그래프 / 검색 API (활용)
 
-use-context MCP 도구 → Context API:
+use-context MCP 도구:
 
-| 도구 / API | 용도 |
-|------------|------|
-| `SearchAgentContext` | 엔티티·스키마·문서 노드 검색 |
-| `TraverseAgentContext` | 관계 hop 탐색 |
-| `ExecuteSql` | Glue 테이블 SQL |
-| `AgenticRetrieve` | 자연어 + citation (KB·그래프) |
+| MCP 도구 | 백엔드 | 용도 |
+|----------|--------|------|
+| `context_search` | `SearchAgentContext` (+ ACL KB 보강) | 엔티티·스키마 검색. `user_id`가 있으면 `kbItems`에 Managed KB 히트 포함 |
+| `context_traverse` | `TraverseAgentContext` | 관계 hop 탐색 |
+| `context_execute_sql` | `ExecuteSql` | Glue 테이블 SQL |
+| `context_agentic_retrieve` | `AgenticRetrieve` (+ ACL KB 보강) | 자연어 + citation. TIP 없으면 Context 쪽 KB는 비고, `user_id`로 Bedrock Retrieve 결과를 `retrievedContext`에 합침 |
+| `context_kb_retrieve` | Bedrock `Retrieve` + `userContext` | **ACL 문서 전용**. `user_id`(이메일) 필수에 가깝고, 없으면 config `context_acl_user` 사용 |
+| `context_status` | GetAgentContext / GetConnection | Agent Context·KB·`context_acl_user` 확인 |
 
-Agent UI에서 MCP `use-context`를 켠 뒤 채팅으로 “버스 도착 건수”, “프로젝트 문서 요약” 등을 요청하면 위 API가 호출됩니다.
+Agent UI에서 MCP `use-context`를 켠 뒤 채팅으로 “버스 도착 건수”, “Entra ID 문서” 등을 요청하면 위 도구가 호출됩니다.  
+ACL markdown(예: `Entra_ID_PDF.md`)은 **`context_kb_retrieve` 또는 `user_id`가 실린 search/agentic** 경로로 가져와야 합니다.
 
 ---
 
@@ -174,26 +177,49 @@ KB access policy에 `bedrock:Retrieve` · `bedrock:GetDocumentContent` · `bedro
 이는 AWS 문서의 “사용자 신원을 connection에 붙이기” 전제 조건입니다.  
 [User-level access with TIP](https://docs.aws.amazon.com/context/latest/userguide/identity-user-level-access.html)
 
-### C. 현재 호출 경로 (TIP 없음)
+### C. 현재 호출 경로 (TIP 없음 + ACL Retrieve 보강)
 
 ```text
 Agent UI (Google 로그인 쿠키)
   → LangGraph + use-context MCP (AgentCore Runtime, SigV4)
-    → boto3 context client (서비스 IAM 역할)
-      → Agent Context
-        → data access role (공유)
+    → (A) boto3 context client — Search / Traverse / ExecuteSql / AgenticRetrieve
+    → (B) boto3 bedrock-agent-runtime — Retrieve(userContext.userId=ACL 이메일)
 ```
 
-- use-context는 **엔드유저 이메일을 Context에 전달하지 않습니다.**
-- 따라서 Context가 KB ACL을 “kyopark2014@…”로 매칭하는 **사용자별 필터는 아직 동작하지 않습니다.**
-- Glue 쪽도 Lake Formation 사용자 권한이 아니라 **공유 data access role** 범위로 읽습니다.
+- **(A) Context API**에는 도구 인자로 “다른 사용자”를 넣을 수 없습니다. 호출은 Runtime **서비스 IAM**으로 서명되며, TIP 세션이 없으면 Managed KB ACL 문서는 AgenticRetrieve/Search에서 **비거나 Glue 노드만** 돌아옵니다.  
+  ([Pass user identity](https://docs.aws.amazon.com/context/latest/userguide/pass-user-identity-through-to-context.html) · [Auth for MCP](https://docs.aws.amazon.com/context/latest/userguide/authentication-and-identity-for-mcp.html))
+- **(B) ACL 보강 (구현됨)** — use-context가 Managed KB에 대해 Bedrock `Retrieve`를 호출할 때 `userContext.userId`에 이메일을 넣습니다.
 
-`aws_context_config.json`의 `access_control` 필드에 이 상태가 기록됩니다 (`tip_enabled: false`).
+이메일 결정 순서 (`MCP/use-context/context_client.resolve_acl_user`):
+
+1. 도구 인자 `user_id`  
+2. 환경변수 `CONTEXT_ACL_USER` / `AGENTCORE_USER_ID`  
+3. config `context_acl_user` (기본 `kyopark2014@gmail.com`)
+
+`user_id` / `context_acl_user` **없이** ACL KB만 치면 결과는 **0건**(fail-closed)입니다.  
+Glue `ExecuteSql`은 여전히 **공유 data access role** 범위입니다.
+
+`aws_context_config.json`의 `access_control`에는 `tip_enabled: false`와 함께 이 상태가 기록됩니다.
 
 ### D. MCP로 “사용자만 허용”은 하지 않음
 
-MCP IAM(`context:SearchAgentContext` 등)은 **Runtime이 Context API를 호출할 수 있는지**만 제어합니다.  
-문서 ACL·사용자 스코핑을 MCP 정책으로 “부여”하는 방식은 지원되지 않으며, 이 프로젝트에서도 그렇게 구현하지 않았습니다.
+MCP IAM(`context:SearchAgentContext`, `bedrock:Retrieve` 등)은 **Runtime이 API를 호출할 수 있는지**만 제어합니다.  
+문서 ACL 필터는 Bedrock이 `userContext.userId`와 ACL `Name`을 맞춰 적용합니다. `userId`는 앱이 신뢰하는 로그인 이메일이어야 하며, 인자만으로 임의 사용자를 사칭하지 않도록 호출 경로를 제한해야 합니다.
+
+### E. use-context ACL 문서 검색 (구현 요약)
+
+| 항목 | 내용 |
+|------|------|
+| 증상 | `AgenticRetrieve("Entra ID?")`만 호출하면 businfo만 나오고 markdown(`Entra_ID_PDF.md`)이 안 보임 |
+| 원인 | Managed KB `aclEnabled=true` + Context 호출에 사용자 이메일(TIP) 없음 → KB fail-closed |
+| 조치 | `context_kb_retrieve` 또는 search/agentic에 `user_id=kyopark2014@gmail.com` (또는 config 기본값) |
+| 코드 | `MCP/use-context/context_client.py` (`kb_retrieve`, `agentic_retrieve` 보강) |
+| 배포 | `cd MCP/use-context && python3 installer.py` (Runtime IAM에 `bedrock:Retrieve` 포함) |
+| 검증 (MCP) | `cd MCP/use-context && python test_aws_context.py --local --query "Entra ID" --message "Entra ID?"` |
+| 검증 (root) | `python test_aws_context.py` — use-context client + ACL assert |
+
+`AgenticRetrieve`의 **answer 문장**은 여전히 Context(TIP 없음) 기준이라 “문서를 못 찾았다”고 말할 수 있습니다.  
+이때도 응답 JSON의 `retrievedContext` / `kbRetrieveCount` · `kbItems`에 ACL Retrieve 본문이 붙습니다. 에이전트는 그 필드를 근거로 답해야 합니다.
 
 ---
 
@@ -202,11 +228,11 @@ MCP IAM(`context:SearchAgentContext` 등)은 **Runtime이 Context API를 호출�
 | 방식 | 설명 | 상태 |
 |------|------|------|
 | **1. Trusted Identity Propagation** | IdC/federation 세션에 이메일을 실어 Context까지 전파. ACL `Name`과 일치해야 함 | **권장 정석.** data-access role의 `sts:SetContext`는 이미 준비됨. AgentCore/앱 TIP 연동은 **미구현** |
-| **2. Bedrock Retrieve + `userContext`** | Context를 우회하고 Managed KB `Retrieve`에 `userId=세션 이메일` 전달 | ACL 필터는 동작. Context 그래프/`ExecuteSql`과는 별 경로 |
-| **3. prefix만 인덱싱** | 지금처럼 메인 유저 prefix만 inclusion | 구현됨. Context를 호출할 수 있는 주체는 그 prefix 문서를 (신원 없이) 볼 수 있는 모델에 가깝고, ACL-on + 신원 없음이면 KB 결과는 비는 경우가 많음 |
+| **2. Bedrock Retrieve + `userContext`** | Managed KB `Retrieve`에 `userId=이메일` 전달. use-context의 `context_kb_retrieve` 및 search/agentic 보강 | **구현됨** (서비스 역할이 이메일을 넣음 — ACL 필터용, TIP 대체는 아님) |
+| **3. prefix만 인덱싱** | 지금처럼 메인 유저 prefix만 inclusion | 구현됨. 신원 없이 Context만 치면 ACL KB는 비는 경우가 많음 |
 | **4. Lake Formation (Glue)** | TIP 사용자/그룹에 테이블 권한 | Glue 사용자별 제한용. 문서 ACL과 별개 |
 
-정리: **ACL 파일·aclEnabled·SetContext 골격은 설치되어 있고**, **엔드유저 TIP(또는 Retrieve userContext)를 붙이면** `kyopark2014@gmail.com`만 문서가 보이게 됩니다. MCP IAM만으로는 불가합니다.
+정리: **ACL 파일·aclEnabled·Retrieve `userContext` 보강은 동작**합니다. Context 그래프 경로에서 이메일 단위로 완전히 묶으려면 **TIP**가 추가로 필요합니다.
 
 ---
 
@@ -218,6 +244,10 @@ MCP IAM(`context:SearchAgentContext` 등)은 **Runtime이 Context API를 호출�
 | `installer.py` | `--aws-context-only` / `--skip-aws-context` / 풀 설치 연동 |
 | `uninstaller.py` | `--aws-context-only` / `--skip-aws-context` |
 | `MCP/use-context/` | Context MCP Runtime (`use_context`) |
+| `MCP/use-context/context_client.py` | Context API + ACL `kb_retrieve` / `resolve_acl_user` |
+| `MCP/use-context/mcp_server_use_context.py` | MCP 도구 (`context_kb_retrieve`, `user_id` 인자) |
+| `test_aws_context.py` (repo root) | use-context ACL 스모크 (`Entra ID?`) |
+| `MCP/use-context/test_aws_context.py` | Runtime/local 도구 스모크 (`--user-id`) |
 | `application/utils.py` | markdown `.metadata.json` + `accessControlList` |
 | `document-ocr.md` | Documents Multimodal OCR → markdown 경로 |
 
@@ -229,9 +259,14 @@ MCP IAM(`context:SearchAgentContext` 등)은 **Runtime이 Context API를 호출�
 2. `python3 installer.py --aws-context-only` (또는 풀 설치)  
 3. 메인 사용자로 Documents Configure → Sync → markdown이 S3 prefix에 쌓임  
 4. Managed KB **Sync/Ingestion** (콘솔 또는 API)으로 ACL·문서를 인덱싱  
-5. Agent UI에서 use-context MCP로 Glue SQL / (TIP 도입 후) 문서 AgenticRetrieve 검증  
+5. use-context MCP 배포: `cd MCP/use-context && python3 installer.py`  
+6. ACL 문서 검증:
+   - `python test_aws_context.py` (root)
+   - 또는 `cd MCP/use-context && python test_aws_context.py --local --query "Entra ID" --message "Entra ID?"`
+7. Agent UI에서 use-context로 Glue SQL + 문서 질의 (`user_id` / `context_acl_user` 전제)
 
-TIP를 켜기 전에는 AgenticRetrieve가 ACL 문서를 비우거나, 서비스 role 관점에서만 동작할 수 있습니다. Glue `ExecuteSql`은 data access role 권한으로 검증하는 것이 안전합니다.
+TIP 없이도 ACL 문서 본문은 `context_kb_retrieve` / 보강된 search·agentic으로 검증할 수 있습니다.  
+Context-native AgenticRetrieve **답변 문장**이 KB를 인용하게 하려면 TIP가 필요합니다. Glue `ExecuteSql`은 data access role 권한으로 검증하는 것이 안전합니다.
 
 ---
 
@@ -239,6 +274,10 @@ TIP를 켜기 전에는 AgenticRetrieve가 ACL 문서를 비우거나, 서비스
 
 - [Governing access (AWS Context)](https://docs.aws.amazon.com/context/latest/userguide/governing-access.html)
 - [User-level access with TIP](https://docs.aws.amazon.com/context/latest/userguide/identity-user-level-access.html)
+- [Pass user identity through to Context](https://docs.aws.amazon.com/context/latest/userguide/pass-user-identity-through-to-context.html)
+- [Authentication and identity for MCP](https://docs.aws.amazon.com/context/latest/userguide/authentication-and-identity-for-mcp.html)
 - [Managed KB ACLs](https://docs.aws.amazon.com/context/latest/userguide/mkb-acls.html)
+- [ACL-aware retrieval (`userContext`)](https://docs.aws.amazon.com/bedrock/latest/userguide/kb-test-retrieve-acl.html)
 - [S3 document-level ACLs](https://docs.aws.amazon.com/bedrock/latest/userguide/kb-managed-ds-s3-acl.html)
+- use-context MCP: [`MCP/use-context/README.md`](MCP/use-context/README.md)
 - 형제 프로젝트: [`../aws-context/README.md`](../aws-context/README.md) — 권한 제어 절

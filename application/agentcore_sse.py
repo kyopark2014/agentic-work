@@ -165,10 +165,18 @@ def _process_tool_events(data_json: dict, notification_queue, stream_state: dict
             mcp_server=data_json.get("mcpServer"),
             skill_name=data_json.get("skillName"),
         )
+        result_for_ui = tool_result
+        if tool_name == "get_skill_instructions":
+            # Full SKILL.md stays in the runtime ToolMessage; UI only gets a stub.
+            skill_label = data_json.get("skillName")
+            if isinstance(skill_label, str) and skill_label.strip():
+                result_for_ui = f"{skill_label.strip()} 지침을 로드했습니다."
+            else:
+                result_for_ui = "스킬 지침을 로드했습니다."
         tool_slot_update(
             notification_queue,
             f"{tool_use_id}:result",
-            f"Tool Result: {_truncate_text(tool_result, _NOTIFY_TRUNCATE_CHARS)}",
+            f"Tool Result: {_truncate_text(result_for_ui, _NOTIFY_TRUNCATE_CHARS)}",
             mcp_server=data_json.get("mcpServer"),
             skill_name=data_json.get("skillName"),
             mcp_app=data_json.get("mcpApp"),

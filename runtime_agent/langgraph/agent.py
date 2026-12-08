@@ -609,8 +609,20 @@ async def agent_langgraph(payload):
                 mcp_app = mcp_apps_host.build_app_payload(
                     tool_name, normalized, structured, app_tool_input
                 )
+                # UI stream only — full ToolMessage content stays in graph state for the LLM.
+                stream_result = utils.truncate_for_stream(normalized)
+                skill_name = None
+                if tool_name == "get_skill_instructions":
+                    raw_skill = (tool_args_by_id.get(tool_use_id) or {}).get("skill_name")
+                    if isinstance(raw_skill, str) and raw_skill.strip():
+                        skill_name = raw_skill.strip()
+                    stream_result = (
+                        f"{skill_name} 지침을 로드했습니다."
+                        if skill_name
+                        else "스킬 지침을 로드했습니다."
+                    )
                 tool_result_payload = {
-                    "toolResult": utils.truncate_for_stream(normalized),
+                    "toolResult": stream_result,
                     "toolUseId": tool_use_id,
                     "tool": tool_name,
                 }
@@ -622,10 +634,8 @@ async def agent_langgraph(payload):
                 if mcp_app:
                     # Keep full HTML outside truncated toolResult text.
                     tool_result_payload["mcpApp"] = mcp_app
-                if tool_name == "get_skill_instructions":
-                    skill_name = (tool_args_by_id.get(tool_use_id) or {}).get("skill_name")
-                    if isinstance(skill_name, str) and skill_name.strip():
-                        tool_result_payload["skillName"] = skill_name.strip()
+                if skill_name:
+                    tool_result_payload["skillName"] = skill_name
                 yield tool_result_payload
 
         for tool_use_id, args_raw in tool_input_list.items():

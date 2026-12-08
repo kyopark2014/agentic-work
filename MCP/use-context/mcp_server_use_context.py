@@ -29,9 +29,11 @@ Follow skill://aws-context/SKILL.md. Prefer tools over inventing data.
 Workflow:
 1. Schema/entity discovery → context_search (then context_traverse if needed)
 2. Structured numbers → context_execute_sql on businfo_parquet ARN
-3. Natural-language grounded answers → context_agentic_retrieve
-4. Health → context_status
+3. Document ACL search → context_kb_retrieve (pass user_id email) or context_agentic_retrieve
+4. Natural-language grounded answers → context_agentic_retrieve (ACL user_id supplements KB)
+5. Health → context_status
 Do not invent table rows or document quotes. Use tool JSON only.
+Managed KB is ACL-enabled: without user_id (email) KB docs are empty.
 """
 
 try:
@@ -75,24 +77,62 @@ def context_search(
     query: str,
     search_type: str = "AUTO",
     max_results: int = 10,
+    user_id: str = "",
 ) -> str:
     """
     Search the Agent Context graph (SearchAgentContext).
 
     Finds Glue tables/columns and knowledge entities related to the query.
-    query: natural language or keywords (e.g. businfo predicttime, insurance)
+    Also supplements ACL Managed KB hits via Bedrock Retrieve when user_id
+    (or config context_acl_user) is an email.
+
+    query: natural language or keywords (e.g. businfo predicttime, Entra ID)
     search_type: AUTO | KEYWORD | SEMANTIC (default AUTO)
     max_results: 1–50 (default 10)
-    return: JSON items with nodeId, score, summary
+    user_id: ACL email for Managed KB (e.g. kyopark2014@gmail.com)
+    return: JSON items (+ kbItems when ACL retrieve succeeds)
     """
     try:
         if not (query or "").strip():
             raise ValueError("query is required")
-        logger.info("context_search query=%r type=%s", query, search_type)
+        logger.info("context_search query=%r type=%s user=%r", query, search_type, user_id)
         return _ok(
             ctx.search(
                 query.strip(),
                 search_type=(search_type or "AUTO").upper(),
+                max_results=max_results,
+                user_id=(user_id or "").strip() or None,
+            )
+        )
+    except Exception as e:
+        return _err(e)
+
+
+@mcp.tool()
+def context_kb_retrieve(
+    query: str,
+    user_id: str = "",
+    max_results: int = 10,
+) -> str:
+    """
+    Retrieve Managed KB documents with ACL userContext.
+
+    Required for agentic-work-kb (aclEnabled): pass the login email as user_id
+    (or rely on config context_acl_user). Without it, ACL sources return 0 hits.
+
+    query: natural language or keywords (e.g. Entra ID)
+    user_id: ACL email (e.g. kyopark2014@gmail.com)
+    max_results: 1–50 (default 10)
+    return: JSON {items: [{documentId, uri, text, score}], acl_user}
+    """
+    try:
+        if not (query or "").strip():
+            raise ValueError("query is required")
+        logger.info("context_kb_retrieve query=%r user=%r", query, user_id)
+        return _ok(
+            ctx.kb_retrieve(
+                query.strip(),
+                user_id=(user_id or "").strip() or None,
                 max_results=max_results,
             )
         )
@@ -164,6 +204,7 @@ def context_execute_sql(
 def context_agentic_retrieve(
     message: str,
     session_id: str = "",
+    user_id: str = "",
 ) -> str:
     """
     High-level natural-language retrieval (AgenticRetrieve).
@@ -171,18 +212,28 @@ def context_agentic_retrieve(
     Searches the graph and Managed KB, returns an answer plus retrievedContext
     citations. Use for open questions that need documents and/or structured facts.
 
+    Without TIP, Context AgenticRetrieve omits ACL KB docs; when user_id (or
+    config context_acl_user) is set, results are supplemented via Bedrock
+    Retrieve + userContext.
+
     message: user question in Korean or English
     session_id: optional session continuity id
-    return: JSON {answer, citations, retrievedContext}
+    user_id: ACL email for Managed KB supplement (e.g. kyopark2014@gmail.com)
+    return: JSON {answer, citations, retrievedContext, acl_user, kbRetrieveCount}
     """
     try:
         if not (message or "").strip():
             raise ValueError("message is required")
-        logger.info("context_agentic_retrieve bytes=%s", len(message))
+        logger.info(
+            "context_agentic_retrieve bytes=%s user=%r",
+            len(message),
+            user_id,
+        )
         return _ok(
             ctx.agentic_retrieve(
                 message.strip(),
                 session_id=(session_id or "").strip() or None,
+                user_id=(user_id or "").strip() or None,
             )
         )
     except Exception as e:

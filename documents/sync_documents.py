@@ -73,7 +73,15 @@ def _session_storage() -> Path:
 
 
 def _safe_user(user_id: str) -> str:
+    """Match ``application.utils.sanitize_user_path_segment``.
+
+    Login ids are often emails, but uploads/materialize store under the
+    local-part only (``user@domain`` → ``user``). Sync must use the same
+    segment or it will fingerprint an empty sibling tree and no-op.
+    """
     raw = (user_id or "").strip() or "default"
+    if "@" in raw:
+        raw = raw.split("@", 1)[0].strip() or "default"
     return (
         raw.replace("/", "_")
         .replace("\\", "_")
@@ -192,6 +200,23 @@ def _list_source_docs(sources_dir: Path) -> list[Path]:
         and not _is_extraction_sidecar(p)
     ]
     return sorted(files, key=lambda p: p.name.lower())
+
+
+def _sources_missing_markdown(files: list[Path]) -> list[Path]:
+    """Sources that still need a ``markdown/{stem}.md`` sidecar.
+
+    Native markdown uploads are themselves the extract output, so they are
+    skipped. Used as a safety net when the docs fingerprint is stale/wrong
+    but extracted markdown was never written (or was deleted).
+    """
+    missing: list[Path] = []
+    for src in files:
+        if src.suffix.lower() in {".md", ".markdown"}:
+            continue
+        md_dir, _ = _extraction_dirs_for_source(src)
+        if not (md_dir / f"{src.stem}.md").is_file():
+            missing.append(src)
+    return missing
 
 
 def _fingerprint(*dirs: Path) -> str:
@@ -898,8 +923,15 @@ def sync_user(
     incomplete: list[Path] = []
     if use_fmp:
         incomplete = _incomplete_foundation_pdfs(converted, candidates=files)
+    missing_md = _sources_missing_markdown(files)
 
-    if not full and fp == prev and prev and not incomplete:
+    if (
+        not full
+        and fp == prev
+        and prev
+        and not incomplete
+        and not missing_md
+    ):
         print("No files changed since last run. Nothing to update.")
         # Keep registry in sync with filesystem even on no-op.
         sync_all_doc_lists(docs_root, user_id=user_id)
@@ -912,13 +944,23 @@ def sync_user(
         return 0
 
     mode = "foundation-model" if use_fmp else "pdfplumber/pypdf"
-    print(f"[documents sync] user={user_id} documents={docs_root}", flush=True)
+    print(
+        f"[documents sync] user={user_id} segment={_safe_user(user_id)} "
+        f"documents={docs_root}",
+        flush=True,
+    )
     print(f"[documents sync] pdf parser: {mode}", flush=True)
     print(
         f"[documents sync] sources: "
         f"{len(project_files)} project(s), {len(drawing_files)} drawing(s)",
         flush=True,
     )
+    if missing_md and fp == prev and prev:
+        print(
+            f"[documents sync] {len(missing_md)} source(s) missing markdown "
+            "— forcing extract despite unchanged fingerprint",
+            flush=True,
+        )
 
     to_stage: list[Path] = []
     if full or not prev:
@@ -934,7 +976,7 @@ def sync_user(
             )
         to_stage = list(files)
     else:
-        # Incremental: only new/changed + incomplete resumes.
+        # Incremental: only new/changed + incomplete resumes + missing markdown.
         changed: list[Path] = []
         for src in files:
             key = str(src.resolve())
@@ -968,6 +1010,11 @@ def sync_user(
 
         seen = {str(p.resolve()) for p in changed}
         for src in incomplete:
+            k = str(src.resolve())
+            if k not in seen:
+                changed.append(src)
+                seen.add(k)
+        for src in missing_md:
             k = str(src.resolve())
             if k not in seen:
                 changed.append(src)

@@ -163,6 +163,12 @@ def _tool_events_from_checkpoint_messages(messages: list[Any]) -> list[dict[str,
                     if ev.get("mcpServer"):
                         result_event["mcpServer"] = ev["mcpServer"]
                     break
+            if (name or "") == "get_skill_instructions":
+                from application.tool_events_slim import (
+                    redact_skill_instructions_event,
+                )
+
+                result_event = redact_skill_instructions_event(result_event)
             events.append(result_event)
     return events
 

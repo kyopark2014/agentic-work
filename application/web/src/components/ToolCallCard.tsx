@@ -56,6 +56,13 @@ function skillNameFromEvent(event: ToolEvent): string | undefined {
   return undefined;
 }
 
+/** Hide SKILL.md bodies in the UI; the model still receives the full ToolMessage. */
+function formatSkillInstructionsResult(skillName?: string): string {
+  return skillName
+    ? `${skillName} 지침을 로드했습니다.`
+    : "스킬 지침을 로드했습니다.";
+}
+
 /** `Tools: {name}` or `Tools: {name} ({label})`. */
 function formatToolLabel(
   tool?: string,
@@ -93,6 +100,10 @@ export function ToolCallCard({ event }: Props) {
     const hasApp = Boolean(
       event.mcpApp && (event.mcpApp.html || (event.mcpApp.resourceUri && event.mcpApp.mcpServer)),
     );
+    const payload =
+      event.tool === "get_skill_instructions"
+        ? formatSkillInstructionsResult(skillName)
+        : formatToolPayload(event.data);
     return (
       <div className="tool-card-stack">
         {hasApp && event.mcpApp ? <McpAppFrame app={event.mcpApp} /> : null}
@@ -100,7 +111,7 @@ export function ToolCallCard({ event }: Props) {
           <summary>
             {formatToolResultLabel(event.tool, event.mcpServer, skillName)}
           </summary>
-          <pre>{formatToolPayload(event.data)}</pre>
+          <pre>{payload}</pre>
         </details>
       </div>
     );

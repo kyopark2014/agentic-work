@@ -73,6 +73,7 @@ _CONTEXT_KEYS = (
     "kb_connection_arn",
     "knowledge_base_id",
     "knowledge_base_arn",
+    "context_acl_user",
     "glue_database",
     "glue_table",
     "glue_table_arn",
@@ -285,6 +286,20 @@ def inline_policy_document(config: dict[str, Any]) -> dict[str, Any]:
                     kb_conn,
                     f"arn:aws:context:{region}:{account_id}:agent-context/*",
                     f"arn:aws:context:{region}:{account_id}:connection/*",
+                ],
+            },
+            {
+                "Sid": "BedrockKbRetrieveAcl",
+                "Effect": "Allow",
+                "Action": [
+                    "bedrock:Retrieve",
+                    "bedrock:GetKnowledgeBase",
+                    "bedrock:GetDocumentContent",
+                ],
+                "Resource": [
+                    config.get("knowledge_base_arn")
+                    or f"arn:aws:bedrock:{region}:{account_id}:knowledge-base/*",
+                    f"arn:aws:bedrock:{region}:{account_id}:knowledge-base/*",
                 ],
             },
             {

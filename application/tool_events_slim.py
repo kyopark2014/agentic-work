@@ -28,6 +28,32 @@ TOOL_EVENT_FIELD_MAX_CHARS = 2_000
 # Safety cap so a single turn cannot dominate the response.
 TOOL_EVENTS_MAX_COUNT = 300
 
+SKILL_INSTRUCTIONS_TOOL = "get_skill_instructions"
+
+
+def skill_instructions_result_stub(skill_name: str | None = None) -> str:
+    """Short UI-facing stub; full SKILL.md stays in the model ToolMessage only."""
+    name = (skill_name or "").strip()
+    if name:
+        return f"{name} 지침을 로드했습니다."
+    return "스킬 지침을 로드했습니다."
+
+
+def redact_skill_instructions_event(event: dict[str, Any]) -> dict[str, Any]:
+    """Replace get_skill_instructions tool_result bodies with a short stub."""
+    if not isinstance(event, dict):
+        return event
+    if event.get("type") != "tool_result":
+        return event
+    if event.get("tool") != SKILL_INSTRUCTIONS_TOOL:
+        return event
+    slim = dict(event)
+    skill = slim.get("skillName")
+    if not isinstance(skill, str) or not skill.strip():
+        skill = None
+    slim["data"] = skill_instructions_result_stub(skill)
+    return slim
+
 
 def _truncate_text(text: str, max_chars: int) -> str:
     if max_chars <= 0 or len(text) <= max_chars:
@@ -63,7 +89,7 @@ def slim_tool_events(events: list[dict[str, Any]] | None) -> list[dict[str, Any]
     for event in selected:
         if not isinstance(event, dict):
             continue
-        slim = dict(event)
+        slim = redact_skill_instructions_event(dict(event))
         if "data" in slim:
             slim["data"] = _slim_value(slim.get("data"))
         if "content" in slim:

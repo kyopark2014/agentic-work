@@ -222,6 +222,14 @@ def ensure_documents_sync(
         state.finished_at = None
         state.updated_at = state.started_at
         state.pid = None
+        # Drop prior-run progress so the modal does not show a stale 100% file.
+        state.progress_file = None
+        state.progress_file_i = None
+        state.progress_file_n = None
+        state.progress_page = None
+        state.progress_page_n = None
+        state.progress_pct = None
+        state.progress_aggregated = False
         _running_users.add(user_id)
         _persist_state(user_id, state)
 
@@ -454,6 +462,15 @@ def _run_sync(user_id: str, full: bool, model: str | None = None) -> None:
                     last_progress
                     or "No files changed since last run. Nothing to update."
                 )
+                # No-op runs never emit progress lines; clear leftovers from the
+                # previous successful extract so the UI does not look stuck.
+                state.progress_file = None
+                state.progress_file_i = None
+                state.progress_file_n = None
+                state.progress_page = None
+                state.progress_page_n = None
+                state.progress_pct = None
+                state.progress_aggregated = False
             else:
                 state.status = "ready"
                 state.last_success_at = now

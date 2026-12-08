@@ -26,18 +26,21 @@ AWS Context **Agent Context**에 연결된 두 소스를 조회합니다.
 | 도구 | 용도 |
 |------|------|
 | `context_status` | Agent Context / Connection / 테이블 ARN 확인 |
-| `context_search` | 그래프 검색 (`SearchAgentContext`) |
+| `context_search` | 그래프 검색 (`SearchAgentContext`) + ACL KB 보강 |
+| `context_kb_retrieve` | Managed KB `Retrieve` + **ACL `userContext.userId`** |
 | `context_traverse` | 노드 이웃 탐색 (`TraverseAgentContext`) |
 | `context_execute_sql` | Glue SQL (`ExecuteSql`) — **businfo_parquet 권장** |
-| `context_agentic_retrieve` | 자연어 통합 질의 (`AgenticRetrieve`) |
+| `context_agentic_retrieve` | 자연어 통합 질의 (`AgenticRetrieve`, ACL user로 KB 보강) |
 
 ## Workflow
 
 1. **상태 확인** — 처음이거나 ARN이 불명확하면 `context_status`.
 2. **스키마/엔티티** — `context_search`. 필요 시 `nodeId`로 `context_traverse`.
 3. **숫자·집계** — `context_execute_sql` (아래 SQL 규칙).
-4. **문서+데이터 혼합 질문** — `context_agentic_retrieve`.
-5. 사용자에게는 한국어로 요약하고, 근거(테이블/문서)를 짧게 밝히세요.
+4. **ACL 문서 검색** — `context_kb_retrieve`에 로그인 이메일(`user_id`) 전달.  
+   Managed KB는 `aclEnabled`라서 이메일이 없으면 문서가 0건입니다.
+5. **문서+데이터 혼합 질문** — `context_agentic_retrieve` (가능하면 `user_id` 함께).
+6. 사용자에게는 한국어로 요약하고, 근거(테이블/문서)를 짧게 밝히세요.
 
 ## SQL 규칙 (ExecuteSql)
 
@@ -64,7 +67,7 @@ LIMIT 10
 
 1. ad-hoc `boto3`/`aws` CLI를 새로 짜지 마세요. 위 MCP 도구만 사용합니다.
 2. `context_search` 결과의 `nodeId` 없이 Traverse 하지 마세요.
-3. KB 문서 내용은 `context_agentic_retrieve` 또는 search 결과의 summary만 인용하세요.
+3. KB 문서 내용은 `context_kb_retrieve` / `context_agentic_retrieve` 결과만 인용하세요. ACL 문서면 `user_id` 이메일을 반드시 넣으세요.
 4. SQL 실패 시 원본 `businfo`로 재시도하지 말고 `businfo_parquet` ARN을 확인하세요.
 5. 도구 오류 JSON(`ok: false`)을 사용자에게 숨기지 말고 원인을 짧게 설명하세요.
 

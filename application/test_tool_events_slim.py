@@ -7,6 +7,7 @@ import unittest
 from application.tool_events_slim import (
     TOOL_EVENT_FIELD_MAX_CHARS,
     TOOL_EVENTS_MAX_COUNT,
+    redact_skill_instructions_event,
     slim_messages_for_api,
     slim_tool_events,
 )
@@ -42,6 +43,21 @@ class ToolEventsSlimTests(unittest.TestCase):
         out = slim_messages_for_api(messages)
         self.assertEqual(out[0]["content"], "ok")
         self.assertIn("truncated", out[0]["tool_events"][0]["data"])
+
+    def test_redacts_get_skill_instructions_body(self):
+        body = "SKILL_DIR=/app/skills/myslide\n# MySlide\n" + ("x" * 500)
+        event = {
+            "type": "tool_result",
+            "tool": "get_skill_instructions",
+            "skillName": "myslide",
+            "data": body,
+        }
+        redacted = redact_skill_instructions_event(event)
+        self.assertEqual(redacted["data"], "myslide 지침을 로드했습니다.")
+        self.assertNotIn("SKILL_DIR", redacted["data"])
+
+        out = slim_tool_events([event])
+        self.assertEqual(out[0]["data"], "myslide 지침을 로드했습니다.")
 
 
 if __name__ == "__main__":

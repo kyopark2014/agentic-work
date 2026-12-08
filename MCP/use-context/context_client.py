@@ -78,6 +78,57 @@ def context_client(region: str | None = None):
     )
 
 
+def bedrock_runtime_client(region: str | None = None):
+    cfg = load_config()
+    return boto3.client(
+        "bedrock-agent-runtime",
+        region_name=region or cfg.get("region") or "us-west-2",
+        config=Config(read_timeout=180, retries={"max_attempts": 5}),
+    )
+
+
+def resolve_acl_user(user_id: str | None = None) -> str | None:
+    """Email used for Managed KB ACL filtering (userContext.userId).
+
+    Priority: explicit arg → CONTEXT_ACL_USER / AGENTCORE_USER_ID →
+    config context_acl_user / access_control.acl_user → parent aws_context_config.
+    """
+    candidates: list[Any] = [
+        user_id,
+        os.environ.get("CONTEXT_ACL_USER"),
+        os.environ.get("AGENTCORE_USER_ID"),
+    ]
+    cfg = load_config()
+    candidates.append(cfg.get("context_acl_user"))
+    access = cfg.get("access_control")
+    if isinstance(access, dict):
+        candidates.append(access.get("acl_user"))
+
+    # MCP config.json may omit ACL fields; fall back to repo aws_context_config.
+    parent = _REPO_ROOT / "aws_context_config.json"
+    if parent.is_file() and config_path().resolve() != parent.resolve():
+        try:
+            with parent.open(encoding="utf-8") as f:
+                parent_cfg = json.load(f)
+            candidates.append(parent_cfg.get("context_acl_user"))
+            pac = parent_cfg.get("access_control")
+            if isinstance(pac, dict):
+                candidates.append(pac.get("acl_user"))
+        except Exception:
+            pass
+
+    for value in candidates:
+        text = (str(value).strip() if value is not None else "")
+        if text and "@" in text:
+            return text
+    return None
+
+
+def knowledge_base_id(cfg: dict[str, Any] | None = None) -> str | None:
+    cfg = cfg or load_config()
+    return cfg.get("knowledge_base_id") or cfg.get("context_knowledge_base_id")
+
+
 def _cell_value(cell: dict[str, Any]) -> Any:
     for key in (
         "stringValue",
@@ -105,6 +156,7 @@ def search(
     *,
     search_type: str = "AUTO",
     max_results: int = 10,
+    user_id: str | None = None,
 ) -> dict[str, Any]:
     cfg = load_config()
     client = context_client(cfg.get("region"))
@@ -114,11 +166,89 @@ def search(
         searchType=search_type or "AUTO",
         maxResults=max(1, min(int(max_results), 50)),
     )
+    items = _jsonable(resp.get("items") or [])
+    # Context Search has no userContext; without TIP, ACL KB docs are omitted.
+    # Supplement with Bedrock Retrieve + ACL email when available.
+    kb_items: list[dict[str, Any]] = []
+    acl_user = resolve_acl_user(user_id)
+    if acl_user and knowledge_base_id(cfg):
+        try:
+            kb = kb_retrieve(query, user_id=acl_user, max_results=max_results)
+            kb_items = kb.get("items") or []
+        except Exception as exc:
+            logger.warning("ACL kb_retrieve supplement failed: %s", exc)
     return {
         "ok": True,
         "agent_context_id": cfg["agent_context_id"],
-        "items": _jsonable(resp.get("items") or []),
+        "acl_user": acl_user,
+        "items": items,
+        "kbItems": kb_items,
         "nextToken": resp.get("nextToken"),
+    }
+
+
+def kb_retrieve(
+    query: str,
+    *,
+    user_id: str | None = None,
+    max_results: int = 10,
+) -> dict[str, Any]:
+    """Managed KB Retrieve with ACL userContext (required when aclEnabled=true)."""
+    cfg = load_config()
+    kb_id = knowledge_base_id(cfg)
+    if not kb_id:
+        raise RuntimeError(
+            "knowledge_base_id missing in config — cannot call Bedrock Retrieve."
+        )
+    acl_user = resolve_acl_user(user_id)
+    if not acl_user:
+        raise RuntimeError(
+            "ACL user email required for Managed KB retrieve. "
+            "Pass user_id or set context_acl_user / CONTEXT_ACL_USER."
+        )
+
+    client = bedrock_runtime_client(cfg.get("region"))
+    n = max(1, min(int(max_results), 50))
+    resp = client.retrieve(
+        knowledgeBaseId=kb_id,
+        retrievalQuery={"text": query},
+        retrievalConfiguration={
+            "managedSearchConfiguration": {"numberOfResults": n},
+        },
+        userContext={"userId": acl_user},
+    )
+
+    items: list[dict[str, Any]] = []
+    for result in resp.get("retrievalResults") or []:
+        content = result.get("content") or {}
+        text = content.get("text") if isinstance(content, dict) else ""
+        loc = result.get("location") or {}
+        s3 = loc.get("s3Location") if isinstance(loc, dict) else {}
+        uri = ""
+        if isinstance(s3, dict):
+            uri = s3.get("uri") or ""
+        metadata = result.get("metadata") or {}
+        doc_id = None
+        if isinstance(metadata, dict):
+            doc_id = metadata.get("x-amz-bedrock-kb-source-uri") or metadata.get(
+                "sourceUri"
+            )
+        items.append(
+            {
+                "documentId": doc_id or uri or None,
+                "uri": uri or doc_id,
+                "text": text or "",
+                "score": result.get("score"),
+                "metadata": _jsonable(metadata) if metadata else {},
+            }
+        )
+
+    return {
+        "ok": True,
+        "knowledge_base_id": kb_id,
+        "acl_user": acl_user,
+        "items": items,
+        "retrievedCount": len(items),
     }
 
 
@@ -177,7 +307,12 @@ def execute_sql(
     }
 
 
-def agentic_retrieve(message: str, *, session_id: str | None = None) -> dict[str, Any]:
+def agentic_retrieve(
+    message: str,
+    *,
+    session_id: str | None = None,
+    user_id: str | None = None,
+) -> dict[str, Any]:
     cfg = load_config()
     client = context_client(cfg.get("region"))
     kwargs: dict[str, Any] = {
@@ -192,11 +327,35 @@ def agentic_retrieve(message: str, *, session_id: str | None = None) -> dict[str
         content = item.get("content") or {}
         if isinstance(content, dict) and "text" in content:
             item["text"] = content.get("text")
+
+    # AgenticRetrieve cannot take userContext; without TIP, ACL KB docs are empty.
+    # Supplement with Bedrock Retrieve + ACL email (same pattern as chat.retrieve).
+    acl_user = resolve_acl_user(user_id)
+    kb_items: list[dict[str, Any]] = []
+    if acl_user and knowledge_base_id(cfg):
+        try:
+            kb = kb_retrieve(message, user_id=acl_user)
+            kb_items = kb.get("items") or []
+            for doc in kb_items:
+                retrieved.append(
+                    {
+                        "documentId": doc.get("documentId") or doc.get("uri"),
+                        "text": doc.get("text") or "",
+                        "score": doc.get("score"),
+                        "source": "bedrock_retrieve_acl",
+                        "uri": doc.get("uri"),
+                    }
+                )
+        except Exception as exc:
+            logger.warning("ACL kb_retrieve supplement failed: %s", exc)
+
     return {
         "ok": True,
         "answer": resp.get("answer") or "",
         "citations": _jsonable(resp.get("citations") or []),
         "retrievedContext": retrieved,
+        "acl_user": acl_user,
+        "kbRetrieveCount": len(kb_items),
     }
 
 
@@ -211,7 +370,8 @@ def status() -> dict[str, Any]:
             "region": cfg.get("region"),
             "glue_query_table": cfg.get("glue_query_table"),
             "glue_query_table_arn": cfg.get("glue_query_table_arn"),
-            "knowledge_base_id": cfg.get("knowledge_base_id"),
+            "knowledge_base_id": knowledge_base_id(cfg),
+            "context_acl_user": resolve_acl_user(),
             "glue_connection_id": cfg.get("glue_connection_id"),
             "kb_connection_id": cfg.get("kb_connection_id"),
         },

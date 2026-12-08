@@ -226,6 +226,10 @@ class ChatStreamService:
                 mapped = {**mapped, "mcpServer": meta["mcpServer"]}
             if "skillName" not in mapped and meta.get("skillName"):
                 mapped = {**mapped, "skillName": meta["skillName"]}
+            from application.tool_events_slim import redact_skill_instructions_event
+
+            mapped = redact_skill_instructions_event(mapped)
+            events_to_emit[-1] = mapped
             self.upsert_tool_event(tool_events, mapped)
             return events_to_emit
 
