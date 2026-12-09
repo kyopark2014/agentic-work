@@ -226,6 +226,20 @@ _DEFAULT_VAULT_URL = "https://vault.my-agentic-ai.click"
 _VAULT_KEY_RE = re.compile(
     r"^[^/]+/vault/(.+\.(?:md|markdown))$", re.IGNORECASE
 )
+# Documents under cowork ``sharing_url`` (no CF S3 behavior) → SPA trap.
+# Flat + legacy projects/drawings layouts.
+_DOCUMENTS_MARKDOWN_KEY_RE = re.compile(
+    r"^(?:session-uploads/)?"
+    r"[^/]+/documents/(?:(?:projects|drawings)/)?markdown/"
+    r"([^/]+\.(?:md|markdown))$",
+    re.IGNORECASE,
+)
+_DOCUMENTS_DOCS_KEY_RE = re.compile(
+    r"^(?:session-uploads/)?"
+    r"[^/]+/documents/(?:(?:projects|drawings)/)?docs/"
+    r"([^/]+)$",
+    re.IGNORECASE,
+)
 
 
 def _vault_base_url(cfg: dict[str, Any] | None = None) -> str:
@@ -273,10 +287,55 @@ def _vault_note_viewer_url(note_path: str, cfg: dict[str, Any] | None = None) ->
     return f"{_vault_base_url(cfg)}/?note={quote(note, safe='')}"
 
 
-def _normalize_document_http_url(
-    url: str, *, cfg: dict[str, Any] | None = None
+def _sharing_base(
+    sharing_url: str | None = None, cfg: dict[str, Any] | None = None
 ) -> str:
-    """Rewrite mistaken cowork ``/{user}/vault/*.md`` links to the vault note viewer."""
+    cfg = cfg or {}
+    return (
+        (sharing_url or "").strip()
+        or str(cfg.get("sharing_url") or "").strip()
+        or ""
+    ).rstrip("/")
+
+
+def _documents_viewer_url_from_key(
+    key: str,
+    *,
+    sharing_url: str | None = None,
+    cfg: dict[str, Any] | None = None,
+    origin: str | None = None,
+) -> str | None:
+    """Map Documents S3 keys to authenticated ``/api/documents/...`` viewers.
+
+    CloudFront only exposes ``/docs/*`` / ``/artifacts/*`` / ``/images/*``;
+    ``/{user}/documents/...`` falls through to the React SPA.
+    """
+    from urllib.parse import quote
+
+    raw = (key or "").lstrip("/")
+    if not raw or raw.lower().startswith("api/documents/"):
+        return None
+    base = (origin or "").rstrip("/") or _sharing_base(sharing_url, cfg)
+    md = _DOCUMENTS_MARKDOWN_KEY_RE.match(raw)
+    if md:
+        name = md.group(1)
+        path = f"/api/documents/{quote(name, safe='')}/markdown"
+        return f"{base}{path}" if base else path
+    docs = _DOCUMENTS_DOCS_KEY_RE.match(raw)
+    if docs:
+        name = docs.group(1)
+        path = f"/api/documents/{quote(name, safe='')}/pdf"
+        return f"{base}{path}" if base else path
+    return None
+
+
+def _normalize_document_http_url(
+    url: str,
+    *,
+    cfg: dict[str, Any] | None = None,
+    sharing_url: str | None = None,
+) -> str:
+    """Rewrite cowork SPA-trap links to vault / Documents API viewers."""
     from urllib.parse import unquote, urlparse
 
     u = (url or "").strip()
@@ -284,19 +343,30 @@ def _normalize_document_http_url(
         return u
     parsed = urlparse(u)
     path = unquote(parsed.path or "").lstrip("/")
+    if path.lower().startswith("api/documents/"):
+        return u
+
     note = _vault_note_path_from_key(path, cfg)
-    if not note:
-        return u
-    # Already a vault app deep-link.
-    if "note=" in (parsed.query or ""):
-        return u
-    host = (parsed.hostname or "").lower()
-    vault_host = urlparse(_vault_base_url(cfg)).hostname or ""
-    # Only rewrite when the URL is clearly not already on the vault host,
-    # or when the path is the raw S3-style vault key (SPA trap on cowork).
-    if host and vault_host and host == vault_host.lower():
-        return u
-    return _vault_note_viewer_url(note, cfg)
+    if note:
+        # Already a vault app deep-link.
+        if "note=" in (parsed.query or ""):
+            return u
+        host = (parsed.hostname or "").lower()
+        vault_host = urlparse(_vault_base_url(cfg)).hostname or ""
+        # Only rewrite when the URL is clearly not already on the vault host,
+        # or when the path is the raw S3-style vault key (SPA trap on cowork).
+        if not (host and vault_host and host == vault_host.lower()):
+            return _vault_note_viewer_url(note, cfg)
+
+    origin = ""
+    if parsed.scheme and parsed.netloc:
+        origin = f"{parsed.scheme}://{parsed.netloc}"
+    docs_viewer = _documents_viewer_url_from_key(
+        path, sharing_url=sharing_url, cfg=cfg, origin=origin
+    )
+    if docs_viewer:
+        return docs_viewer
+    return u
 
 
 def _s3_uri_to_http(
@@ -308,13 +378,16 @@ def _s3_uri_to_http(
     """Map ``s3://bucket/key`` → viewer/sharing HTTPS URL when available.
 
     Ob-note vault markdown goes to ``{ob_docs_url}/?note=…`` (vault app viewer).
-    Agentic-work docs/artifacts keep ``sharing_url`` + key (CloudFront/S3).
+    Documents markdown/docs go to ``/api/documents/...`` (SPA trap avoidance).
+    Other agentic-work keys (``/docs/*``, artifacts) keep ``sharing_url`` + key.
     """
     if not uri or not isinstance(uri, str):
         return None
     u = uri.strip()
     if u.startswith("http://") or u.startswith("https://"):
-        return _normalize_document_http_url(u, cfg=cfg)
+        return _normalize_document_http_url(
+            u, cfg=cfg, sharing_url=sharing_url
+        )
     if not u.startswith("s3://"):
         return None
     rest = u[5:]
@@ -332,7 +405,13 @@ def _s3_uri_to_http(
         if note:
             return _vault_note_viewer_url(note, cfg)
 
-    base = (sharing_url or "").rstrip("/")
+    docs_viewer = _documents_viewer_url_from_key(
+        key, sharing_url=sharing_url, cfg=cfg
+    )
+    if docs_viewer:
+        return docs_viewer
+
+    base = _sharing_base(sharing_url, cfg)
     if not base:
         return None
     from urllib.parse import quote

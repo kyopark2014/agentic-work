@@ -1,4 +1,4 @@
-"""Unit tests: ob-note vault S3 URIs map to vault note viewer, not cowork SPA."""
+"""Unit tests: vault + Documents URLs avoid cowork SPA traps."""
 
 from __future__ import annotations
 
@@ -26,6 +26,23 @@ S3_URI = (
 BROKEN_COWORK = (
     "https://cowork.my-agentic-ai.click/kyopark2014/vault/"
     "Project/AWSome%20AI%20Gateway/Entra%20ID/Entra%20ID%20%EC%84%A4%EC%A0%95.md"
+)
+
+DOC_MD_S3 = (
+    "s3://storage-for-agentic-work-262976740991-us-west-2/"
+    "kyopark2014/documents/projects/markdown/Bedrock_Gateway_Smart_routing.md"
+)
+DOC_MD_HTTP = (
+    "https://cowork.my-agentic-ai.click/kyopark2014/documents/projects/markdown/"
+    "Bedrock_Gateway_Smart_routing.md"
+)
+DOC_FLAT_MD_S3 = (
+    "s3://storage-for-agentic-work-262976740991-us-west-2/"
+    "kyopark2014/documents/markdown/policy.md"
+)
+DOC_ORIGINAL_S3 = (
+    "s3://storage-for-agentic-work-262976740991-us-west-2/"
+    "kyopark2014/documents/docs/policy.pdf"
 )
 
 
@@ -57,8 +74,46 @@ def test_agentic_work_docs_still_use_sharing_url():
     assert url == "https://cowork.my-agentic-ai.click/docs/policy.md"
 
 
+def test_documents_projects_markdown_s3_maps_to_api_viewer():
+    url = _client._s3_uri_to_http(DOC_MD_S3, CFG["sharing_url"], cfg=CFG)
+    assert (
+        url
+        == "https://cowork.my-agentic-ai.click/api/documents/"
+        "Bedrock_Gateway_Smart_routing.md/markdown"
+    )
+
+
+def test_documents_projects_markdown_http_spa_trap_rewritten():
+    url = _client._s3_uri_to_http(DOC_MD_HTTP, CFG["sharing_url"], cfg=CFG)
+    assert (
+        url
+        == "https://cowork.my-agentic-ai.click/api/documents/"
+        "Bedrock_Gateway_Smart_routing.md/markdown"
+    )
+
+
+def test_documents_flat_markdown_s3_maps_to_api_viewer():
+    url = _client._s3_uri_to_http(DOC_FLAT_MD_S3, CFG["sharing_url"], cfg=CFG)
+    assert (
+        url
+        == "https://cowork.my-agentic-ai.click/api/documents/policy.md/markdown"
+    )
+
+
+def test_documents_original_docs_maps_to_pdf_viewer():
+    url = _client._s3_uri_to_http(DOC_ORIGINAL_S3, CFG["sharing_url"], cfg=CFG)
+    assert (
+        url
+        == "https://cowork.my-agentic-ai.click/api/documents/policy.pdf/pdf"
+    )
+
+
 if __name__ == "__main__":
     test_vault_s3_uri_maps_to_note_viewer()
     test_broken_cowork_vault_url_is_rewritten()
     test_agentic_work_docs_still_use_sharing_url()
+    test_documents_projects_markdown_s3_maps_to_api_viewer()
+    test_documents_projects_markdown_http_spa_trap_rewritten()
+    test_documents_flat_markdown_s3_maps_to_api_viewer()
+    test_documents_original_docs_maps_to_pdf_viewer()
     print("ok")

@@ -24,7 +24,7 @@
   "glue_query_table": "businfo_parquet",
   "glue_query_table_arn": "arn:aws:glue:us-west-2:262976740991:table/businfo/businfo_parquet",
   "agent_runtime_role": "arn:aws:iam::262976740991:role/role-use-context-mcp-for-agentic-work-us-west-2",
-  "latest_image_tag": "20261210024405",
+  "latest_image_tag": "20261210034601",
   "ecr_repository": "use_context",
   "agent_runtime_arn": "arn:aws:bedrock-agentcore:us-west-2:262976740991:runtime/use_context-CcRixg9QS5",
   "agent_runtime_name": "use_context",

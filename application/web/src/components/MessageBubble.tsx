@@ -104,13 +104,57 @@ function resolveVaultNoteHref(href: string | undefined): string | undefined {
   }
 }
 
-/** Prefer artifact viewer, then vault note viewer, else original href. */
+/**
+ * Rewrite cowork ``/{user}/documents/.../(markdown|docs)/...`` SPA traps to
+ * the authenticated Documents API viewers.
+ */
+function resolveDocumentsViewerHref(
+  href: string | undefined,
+): string | undefined {
+  if (!href) return href;
+  try {
+    const url = new URL(href, window.location.origin);
+    if (
+      url.searchParams.has("X-Amz-Algorithm") ||
+      url.searchParams.has("X-Amz-Signature")
+    ) {
+      return href;
+    }
+    const path = decodeURIComponent(url.pathname || "");
+    if (/^\/api\/documents\//i.test(path)) return href;
+
+    let match = path.match(
+      /^(?:\/session-uploads)?\/[^/]+\/documents\/(?:(?:projects|drawings)\/)?markdown\/([^/]+\.(?:md|markdown))$/i,
+    );
+    if (match) {
+      const name = match[1];
+      if (!name || name.includes("..")) return href;
+      return `/api/documents/${encodeURIComponent(name)}/markdown`;
+    }
+
+    match = path.match(
+      /^(?:\/session-uploads)?\/[^/]+\/documents\/(?:(?:projects|drawings)\/)?docs\/([^/]+)$/i,
+    );
+    if (match) {
+      const name = match[1];
+      if (!name || name.includes("..")) return href;
+      return `/api/documents/${encodeURIComponent(name)}/pdf`;
+    }
+    return href;
+  } catch {
+    return href;
+  }
+}
+
+/** Prefer artifact, vault, then Documents viewers; else original href. */
 function resolveDocumentHref(href: string | undefined): string | undefined {
   if (!href) return href;
   const artifact = resolveArtifactViewerHref(href);
   if (artifact && artifact !== href) return artifact;
   const vault = resolveVaultNoteHref(href);
   if (vault && vault !== href) return vault;
+  const documents = resolveDocumentsViewerHref(href);
+  if (documents && documents !== href) return documents;
   return href;
 }
 

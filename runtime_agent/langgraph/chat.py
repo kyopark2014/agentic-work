@@ -2059,6 +2059,18 @@ tool_input_list = dict()
 sharing_url = config["sharing_url"] if "sharing_url" in config else None
 _DEFAULT_VAULT_URL = "https://vault.my-agentic-ai.click"
 _VAULT_KEY_RE = re.compile(r"^[^/]+/vault/(.+\.(?:md|markdown))$", re.IGNORECASE)
+_DOCUMENTS_MARKDOWN_KEY_RE = re.compile(
+    r"^(?:session-uploads/)?"
+    r"[^/]+/documents/(?:(?:projects|drawings)/)?markdown/"
+    r"([^/]+\.(?:md|markdown))$",
+    re.IGNORECASE,
+)
+_DOCUMENTS_DOCS_KEY_RE = re.compile(
+    r"^(?:session-uploads/)?"
+    r"[^/]+/documents/(?:(?:projects|drawings)/)?docs/"
+    r"([^/]+)$",
+    re.IGNORECASE,
+)
 
 
 def _vault_base_url() -> str:
@@ -2098,30 +2110,63 @@ def _vault_note_viewer_url(note_path: str) -> str:
     return f"{_vault_base_url()}/?note={parse.quote(note, safe='')}"
 
 
+def _sharing_base() -> str:
+    return ((sharing_url or path or "") or "").rstrip("/")
+
+
+def _documents_viewer_url_from_key(
+    key: str, *, origin: str | None = None
+) -> str | None:
+    """Map Documents S3 keys to ``/api/documents/...`` (avoid cowork SPA trap)."""
+    raw = (key or "").lstrip("/")
+    if not raw or raw.lower().startswith("api/documents/"):
+        return None
+    base = (origin or "").rstrip("/") or _sharing_base()
+    md = _DOCUMENTS_MARKDOWN_KEY_RE.match(raw)
+    if md:
+        name = md.group(1)
+        viewer = f"/api/documents/{parse.quote(name, safe='')}/markdown"
+        return f"{base}{viewer}" if base else viewer
+    docs = _DOCUMENTS_DOCS_KEY_RE.match(raw)
+    if docs:
+        name = docs.group(1)
+        viewer = f"/api/documents/{parse.quote(name, safe='')}/pdf"
+        return f"{base}{viewer}" if base else viewer
+    return None
+
+
 def _normalize_document_http_url(url: str) -> str:
-    """Rewrite cowork ``/{user}/vault/*.md`` SPA traps to the vault note viewer."""
+    """Rewrite cowork SPA-trap links to vault / Documents API viewers."""
     u = (url or "").strip()
     if not u.startswith(("http://", "https://")):
         return u
     parsed = parse.urlparse(u)
-    path = parse.unquote(parsed.path or "").lstrip("/")
-    note = _vault_note_path_from_key(path)
-    if not note:
+    path_key = parse.unquote(parsed.path or "").lstrip("/")
+    if path_key.lower().startswith("api/documents/"):
         return u
-    if "note=" in (parsed.query or ""):
-        return u
-    host = (parsed.hostname or "").lower()
-    vault_host = parse.urlparse(_vault_base_url()).hostname or ""
-    if host and vault_host and host == vault_host.lower():
-        return u
-    return _vault_note_viewer_url(note)
+    note = _vault_note_path_from_key(path_key)
+    if note:
+        if "note=" in (parsed.query or ""):
+            return u
+        host = (parsed.hostname or "").lower()
+        vault_host = parse.urlparse(_vault_base_url()).hostname or ""
+        if not (host and vault_host and host == vault_host.lower()):
+            return _vault_note_viewer_url(note)
+    origin = ""
+    if parsed.scheme and parsed.netloc:
+        origin = f"{parsed.scheme}://{parsed.netloc}"
+    docs_viewer = _documents_viewer_url_from_key(path_key, origin=origin)
+    if docs_viewer:
+        return docs_viewer
+    return u
 
 
 def _s3_or_http_to_sharing_url(uri: str | None) -> str | None:
     """Map document ids to HTTPS viewer/sharing URLs for Context citations.
 
     Ob-note vault markdown → ``{ob_docs_url}/?note=…``.
-    Project docs/artifacts → ``sharing_url`` + S3 key.
+    Documents markdown/docs → ``/api/documents/...``.
+    Other project keys (``/docs/*``, artifacts) → ``sharing_url`` + S3 key.
     """
     if not uri or not isinstance(uri, str):
         return None
@@ -2140,7 +2185,10 @@ def _s3_or_http_to_sharing_url(uri: str | None) -> str | None:
         note = _vault_note_path_from_key(key)
         if note:
             return _vault_note_viewer_url(note)
-    base = (sharing_url or path or "").rstrip("/")
+    docs_viewer = _documents_viewer_url_from_key(key)
+    if docs_viewer:
+        return docs_viewer
+    base = _sharing_base()
     if not base:
         return None
     parts = [parse.quote(p, safe="") for p in key.split("/")]

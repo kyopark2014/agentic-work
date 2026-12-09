@@ -211,7 +211,8 @@ sequenceDiagram
 
 `context_agentic_retrieve` · `context_kb_retrieve` 모두 `sources`를 채웁니다.  
 `sharing_url`(예: `https://cowork.my-agentic-ai.click`)이 config에 있으면 agentic-work `docs/`·artifacts의 `s3://bucket/key` → `https://…/key` 로 `url` / `original_url`을 만듭니다.  
-**ob-note vault** markdown(`storage-for-ob-note-…/{user}/vault/*.md`)은 cowork SPA trap을 피하기 위해 `ob_docs_url`(기본 `https://vault.my-agentic-ai.click`)의 `/?note=<vault-relative-path>` viewer로 매핑합니다.
+**ob-note vault** markdown(`storage-for-ob-note-…/{user}/vault/*.md`)은 cowork SPA trap을 피하기 위해 `ob_docs_url`(기본 `https://vault.my-agentic-ai.click`)의 `/?note=<vault-relative-path>` viewer로 매핑합니다.  
+**Documents** markdown/docs(`{user}/documents/.../markdown|docs/...`)도 CF S3 behavior가 없어 SPA로 떨어지므로 `/{sharing}/api/documents/{filename}/markdown|pdf` 뷰어로 매핑합니다 (`context_client`, `chat.py`, `MessageBubble`).
 
 `context_client`는 Context 그래프 NODE의 `attributes.original_url`을 DOCUMENT 청크에 매핑하고, 없거나 깨진 경우 markdown frontmatter/`documents/docs/` 경로로 추론합니다.
 
