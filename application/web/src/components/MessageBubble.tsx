@@ -36,6 +36,8 @@ function fileNameFromRef(ref: string): string {
   }
 }
 
+const DEFAULT_VAULT_URL = "https://vault.my-agentic-ai.click";
+
 /** Rewrite CloudFront/S3 artifact .md/.json/.csv links to the in-app viewer. */
 function resolveArtifactViewerHref(href: string | undefined): string | undefined {
   if (!href) return href;
@@ -70,6 +72,48 @@ function resolveArtifactViewerHref(href: string | undefined): string | undefined
   }
 }
 
+/**
+ * Rewrite mistaken cowork ``/{user}/vault/*.md`` links (SPA trap) to the
+ * ob-note vault note viewer: ``{vault}/?note=<path>``.
+ */
+function resolveVaultNoteHref(href: string | undefined): string | undefined {
+  if (!href) return href;
+  try {
+    const url = new URL(href, window.location.origin);
+    if (url.searchParams.has("note") || url.searchParams.has("path")) {
+      return href;
+    }
+    const path = decodeURIComponent(url.pathname || "");
+    const match = path.match(/^\/[^/]+\/vault\/(.+\.(?:md|markdown))$/i);
+    if (!match) return href;
+    const notePath = match[1];
+    if (!notePath || notePath.includes("..")) return href;
+    const vaultHost = (() => {
+      try {
+        return new URL(DEFAULT_VAULT_URL).hostname.toLowerCase();
+      } catch {
+        return "vault.my-agentic-ai.click";
+      }
+    })();
+    if ((url.hostname || "").toLowerCase() === vaultHost) {
+      return href;
+    }
+    return `${DEFAULT_VAULT_URL}/?note=${encodeURIComponent(notePath)}`;
+  } catch {
+    return href;
+  }
+}
+
+/** Prefer artifact viewer, then vault note viewer, else original href. */
+function resolveDocumentHref(href: string | undefined): string | undefined {
+  if (!href) return href;
+  const artifact = resolveArtifactViewerHref(href);
+  if (artifact && artifact !== href) return artifact;
+  const vault = resolveVaultNoteHref(href);
+  if (vault && vault !== href) return vault;
+  return href;
+}
+
 /** Map an attachment ref to a browser-openable URL (new tab), if possible. */
 function resolveAttachmentOpenUrl(ref: string): string | null {
   const trimmed = (ref || "").trim();
@@ -78,9 +122,9 @@ function resolveAttachmentOpenUrl(ref: string): string | null {
   const name = fileNameFromRef(trimmed);
   if (!name) return null;
 
-  // CloudFront artifact text files → authenticated artifact viewer.
-  const artifactViewer = resolveArtifactViewerHref(trimmed);
-  if (artifactViewer && artifactViewer !== trimmed) return artifactViewer;
+  // CloudFront artifact / vault note links → authenticated or vault viewers.
+  const documentViewer = resolveDocumentHref(trimmed);
+  if (documentViewer && documentViewer !== trimmed) return documentViewer;
 
   if (/^https?:\/\//i.test(trimmed)) return trimmed;
   if (trimmed.startsWith("/api/")) return trimmed;
@@ -200,7 +244,7 @@ function MarkdownText({ content }: { content: string }) {
       remarkPlugins={[[remarkGfm, { singleTilde: false }]]}
       components={{
         a: ({ href, children, ...props }) => {
-          const openHref = resolveArtifactViewerHref(href);
+          const openHref = resolveDocumentHref(href);
           return (
             <a href={openHref} target="_blank" rel="noopener noreferrer" {...props}>
               {children}

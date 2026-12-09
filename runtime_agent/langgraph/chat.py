@@ -2057,22 +2057,89 @@ def extract_thinking_tag(response, st):
 tool_input_list = dict()
 
 sharing_url = config["sharing_url"] if "sharing_url" in config else None
+_DEFAULT_VAULT_URL = "https://vault.my-agentic-ai.click"
+_VAULT_KEY_RE = re.compile(r"^[^/]+/vault/(.+\.(?:md|markdown))$", re.IGNORECASE)
+
+
+def _vault_base_url() -> str:
+    return (
+        str(config.get("ob_docs_url") or config.get("ob_note_url") or "").strip()
+        or _DEFAULT_VAULT_URL
+    ).rstrip("/")
+
+
+def _vault_note_path_from_key(key: str) -> str | None:
+    raw = (key or "").lstrip("/")
+    if not raw:
+        return None
+    prefix = str(config.get("ob_note_s3_prefix") or "").lstrip("/")
+    if prefix and not prefix.endswith("/"):
+        prefix = f"{prefix}/"
+    if prefix and raw.startswith(prefix):
+        rest = raw[len(prefix) :]
+        if rest.lower().endswith((".md", ".markdown")):
+            return rest
+    match = _VAULT_KEY_RE.match(raw)
+    return match.group(1) if match else None
+
+
+def _is_ob_note_bucket(bucket: str) -> bool:
+    b = (bucket or "").strip()
+    if not b:
+        return False
+    configured = str(config.get("ob_note_s3_bucket") or "").strip()
+    if configured and b == configured:
+        return True
+    return b.startswith("storage-for-ob-note")
+
+
+def _vault_note_viewer_url(note_path: str) -> str:
+    note = (note_path or "").lstrip("/")
+    return f"{_vault_base_url()}/?note={parse.quote(note, safe='')}"
+
+
+def _normalize_document_http_url(url: str) -> str:
+    """Rewrite cowork ``/{user}/vault/*.md`` SPA traps to the vault note viewer."""
+    u = (url or "").strip()
+    if not u.startswith(("http://", "https://")):
+        return u
+    parsed = parse.urlparse(u)
+    path = parse.unquote(parsed.path or "").lstrip("/")
+    note = _vault_note_path_from_key(path)
+    if not note:
+        return u
+    if "note=" in (parsed.query or ""):
+        return u
+    host = (parsed.hostname or "").lower()
+    vault_host = parse.urlparse(_vault_base_url()).hostname or ""
+    if host and vault_host and host == vault_host.lower():
+        return u
+    return _vault_note_viewer_url(note)
 
 
 def _s3_or_http_to_sharing_url(uri: str | None) -> str | None:
-    """Prefer CloudFront/sharing_url for s3:// document ids used in Context citations."""
+    """Map document ids to HTTPS viewer/sharing URLs for Context citations.
+
+    Ob-note vault markdown → ``{ob_docs_url}/?note=…``.
+    Project docs/artifacts → ``sharing_url`` + S3 key.
+    """
     if not uri or not isinstance(uri, str):
         return None
     u = uri.strip()
     if u.startswith("http://") or u.startswith("https://"):
-        return u
+        return _normalize_document_http_url(u)
     if not u.startswith("s3://"):
         return None
     rest = u[5:]
     slash = rest.find("/")
     if slash < 0:
         return None
+    bucket = rest[:slash]
     key = rest[slash + 1 :]
+    if _is_ob_note_bucket(bucket) or _vault_note_path_from_key(key):
+        note = _vault_note_path_from_key(key)
+        if note:
+            return _vault_note_viewer_url(note)
     base = (sharing_url or path or "").rstrip("/")
     if not base:
         return None
@@ -2133,6 +2200,8 @@ def _references_from_context_payload(payload: dict) -> list:
         href = (url or "").strip() or _s3_or_http_to_sharing_url(document_id) or (
             document_id or ""
         ).strip()
+        if href:
+            href = _s3_or_http_to_sharing_url(href) or href
         if not href:
             return
         if href in seen:

@@ -84,6 +84,10 @@ _CONTEXT_KEYS = (
     "glue_query_table_arn",
     "sharing_url",
     "cloudfront_distribution_id",
+    "ob_docs_url",
+    "ob_note_url",
+    "ob_note_s3_bucket",
+    "ob_note_s3_prefix",
 )
 
 

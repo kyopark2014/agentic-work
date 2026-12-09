@@ -24,7 +24,7 @@
   "glue_query_table": "businfo_parquet",
   "glue_query_table_arn": "arn:aws:glue:us-west-2:262976740991:table/businfo/businfo_parquet",
   "agent_runtime_role": "arn:aws:iam::262976740991:role/role-use-context-mcp-for-agentic-work-us-west-2",
-  "latest_image_tag": "20261210022053",
+  "latest_image_tag": "20261210024405",
   "ecr_repository": "use_context",
   "agent_runtime_arn": "arn:aws:bedrock-agentcore:us-west-2:262976740991:runtime/use_context-CcRixg9QS5",
   "agent_runtime_name": "use_context",
@@ -39,5 +39,8 @@
     "acl_user": "kyopark2014@gmail.com",
     "tip_enabled": false,
     "notes": "Managed KB ACL disabled for AWS Context demo (aclEnabled=false on per-user DS). Re-enable with installer --enable-kb-acl (recreates DS)."
-  }
+  },
+  "ob_docs_url": "https://vault.my-agentic-ai.click",
+  "ob_note_s3_bucket": "storage-for-ob-note-262976740991-us-west-2",
+  "ob_note_s3_prefix": "kyopark2014/vault/"
 }

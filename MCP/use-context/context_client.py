@@ -221,22 +221,117 @@ def search(
     }
 
 
-def _s3_uri_to_http(uri: str | None, sharing_url: str | None) -> str | None:
-    """Map ``s3://bucket/key`` → CloudFront/sharing URL when available."""
+_DEFAULT_VAULT_URL = "https://vault.my-agentic-ai.click"
+# ``{user-segment}/vault/{note/path.md}`` (Obsidian vault mirror on ob-note S3).
+_VAULT_KEY_RE = re.compile(
+    r"^[^/]+/vault/(.+\.(?:md|markdown))$", re.IGNORECASE
+)
+
+
+def _vault_base_url(cfg: dict[str, Any] | None = None) -> str:
+    cfg = cfg or {}
+    env = (os.environ.get("OB_DOCS_URL") or os.environ.get("OB_NOTE_URL") or "").strip()
+    return (
+        env
+        or str(cfg.get("ob_docs_url") or cfg.get("ob_note_url") or "").strip()
+        or _DEFAULT_VAULT_URL
+    ).rstrip("/")
+
+
+def _is_ob_note_bucket(bucket: str, cfg: dict[str, Any] | None = None) -> bool:
+    b = (bucket or "").strip()
+    if not b:
+        return False
+    cfg = cfg or {}
+    configured = str(cfg.get("ob_note_s3_bucket") or "").strip()
+    if configured and b == configured:
+        return True
+    return b.startswith("storage-for-ob-note")
+
+
+def _vault_note_path_from_key(key: str, cfg: dict[str, Any] | None = None) -> str | None:
+    """Return vault-relative note path from an S3 object key, if it is a vault .md."""
+    raw = (key or "").lstrip("/")
+    if not raw:
+        return None
+    cfg = cfg or {}
+    prefix = str(cfg.get("ob_note_s3_prefix") or "").lstrip("/")
+    if prefix and not prefix.endswith("/"):
+        prefix = f"{prefix}/"
+    if prefix and raw.startswith(prefix):
+        rest = raw[len(prefix) :]
+        if rest.lower().endswith((".md", ".markdown")):
+            return rest
+    match = _VAULT_KEY_RE.match(raw)
+    return match.group(1) if match else None
+
+
+def _vault_note_viewer_url(note_path: str, cfg: dict[str, Any] | None = None) -> str:
+    from urllib.parse import quote
+
+    note = (note_path or "").lstrip("/")
+    return f"{_vault_base_url(cfg)}/?note={quote(note, safe='')}"
+
+
+def _normalize_document_http_url(
+    url: str, *, cfg: dict[str, Any] | None = None
+) -> str:
+    """Rewrite mistaken cowork ``/{user}/vault/*.md`` links to the vault note viewer."""
+    from urllib.parse import unquote, urlparse
+
+    u = (url or "").strip()
+    if not u.startswith(("http://", "https://")):
+        return u
+    parsed = urlparse(u)
+    path = unquote(parsed.path or "").lstrip("/")
+    note = _vault_note_path_from_key(path, cfg)
+    if not note:
+        return u
+    # Already a vault app deep-link.
+    if "note=" in (parsed.query or ""):
+        return u
+    host = (parsed.hostname or "").lower()
+    vault_host = urlparse(_vault_base_url(cfg)).hostname or ""
+    # Only rewrite when the URL is clearly not already on the vault host,
+    # or when the path is the raw S3-style vault key (SPA trap on cowork).
+    if host and vault_host and host == vault_host.lower():
+        return u
+    return _vault_note_viewer_url(note, cfg)
+
+
+def _s3_uri_to_http(
+    uri: str | None,
+    sharing_url: str | None,
+    *,
+    cfg: dict[str, Any] | None = None,
+) -> str | None:
+    """Map ``s3://bucket/key`` → viewer/sharing HTTPS URL when available.
+
+    Ob-note vault markdown goes to ``{ob_docs_url}/?note=…`` (vault app viewer).
+    Agentic-work docs/artifacts keep ``sharing_url`` + key (CloudFront/S3).
+    """
     if not uri or not isinstance(uri, str):
         return None
     u = uri.strip()
     if u.startswith("http://") or u.startswith("https://"):
-        return u
+        return _normalize_document_http_url(u, cfg=cfg)
     if not u.startswith("s3://"):
         return None
     rest = u[5:]
     slash = rest.find("/")
     if slash < 0:
         return None
+    bucket = rest[:slash]
     key = rest[slash + 1 :]
     if not key:
         return None
+
+    # Vault notes live on the ob-note bucket; cowork CF has no /{user}/vault/* behavior.
+    if _is_ob_note_bucket(bucket, cfg) or _vault_note_path_from_key(key, cfg):
+        note = _vault_note_path_from_key(key, cfg)
+        if note:
+            return _vault_note_viewer_url(note, cfg)
+
     base = (sharing_url or "").rstrip("/")
     if not base:
         return None
@@ -481,6 +576,7 @@ def _slim_retrieved_context(
     *,
     sharing_url: str | None = None,
     original_url_by_doc: dict[str, str] | None = None,
+    cfg: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
     """Flatten retrievedContext for tool-result UI (citations / text first)."""
     mapping = original_url_by_doc or {}
@@ -512,7 +608,11 @@ def _slim_retrieved_context(
             mapping=mapping,
         )
         # Document (markdown) URL for the main Reference link; original_url is separate.
-        url = item.get("url") or _s3_uri_to_http(uri or doc_id, sharing_url)
+        url = item.get("url") or _s3_uri_to_http(
+            uri or doc_id, sharing_url, cfg=cfg
+        )
+        if url:
+            url = _s3_uri_to_http(url, sharing_url, cfg=cfg) or url
         entry: dict[str, Any] = {
             "documentId": doc_id,
             "entityType": item.get("entityType"),
@@ -540,6 +640,7 @@ def _sources_for_groundness(
     retrieved: list[dict[str, Any]],
     *,
     sharing_url: str | None = None,
+    cfg: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
     """Deduped source list for UI ### Reference / model groundness."""
     by_id: dict[str, dict[str, Any]] = {}
@@ -557,6 +658,7 @@ def _sources_for_groundness(
         text: str = "",
         title: str | None = None,
         original_url: str | None = None,
+        url: str | None = None,
     ) -> None:
         if not doc_id:
             return
@@ -567,12 +669,14 @@ def _sources_for_groundness(
             resolved_original = original_url or _resolve_original_url(
                 key, text=text
             )
-            url = _s3_uri_to_http(uri or key, sharing_url)
+            resolved_url = _s3_uri_to_http(
+                url or uri or key, sharing_url, cfg=cfg
+            )
             entry = {
                 "documentId": key,
                 "title": title or _title_from_document_id(key),
                 "uri": uri,
-                "url": url,
+                "url": resolved_url,
                 "content": snippet[:300],
             }
             if resolved_original:
@@ -584,6 +688,8 @@ def _sources_for_groundness(
             existing["content"] = snippet[:300]
         if title and existing.get("title") in (None, "", "Document"):
             existing["title"] = title
+        if url and not existing.get("url"):
+            existing["url"] = _s3_uri_to_http(url, sharing_url, cfg=cfg)
         if original_url and not existing.get("original_url"):
             existing["original_url"] = original_url
         elif not existing.get("original_url"):
@@ -601,6 +707,7 @@ def _sources_for_groundness(
             original_url=item.get("original_url")
             if isinstance(item.get("original_url"), str)
             else None,
+            url=item.get("url") if isinstance(item.get("url"), str) else None,
         )
 
     for cite in citations:
@@ -671,7 +778,9 @@ def kb_retrieve(
             {
                 "documentId": document_id,
                 "uri": item_uri,
-                "url": _s3_uri_to_http(item_uri or document_id, sharing_url),
+                "url": _s3_uri_to_http(
+                    item_uri or document_id, sharing_url, cfg=cfg
+                ),
                 "title": _title_from_document_id(
                     str(document_id) if document_id else None
                 ),
@@ -681,7 +790,9 @@ def kb_retrieve(
             }
         )
 
-    sources = _sources_for_groundness([], items, sharing_url=sharing_url)
+    sources = _sources_for_groundness(
+        [], items, sharing_url=sharing_url, cfg=cfg
+    )
     return {
         "ok": True,
         "knowledge_base_id": kb_id,
@@ -771,9 +882,10 @@ def agentic_retrieve(
         raw_retrieved,
         sharing_url=sharing_url,
         original_url_by_doc=original_url_by_doc,
+        cfg=cfg,
     )
     sources = _sources_for_groundness(
-        citations, retrieved, sharing_url=sharing_url
+        citations, retrieved, sharing_url=sharing_url, cfg=cfg
     )
     # Supplement Managed KB docs via Retrieve when Context path lacks TIP/ACL.
     kb_items: list[dict[str, Any]] = []
