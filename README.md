@@ -1403,7 +1403,7 @@ AgentCore Runtime에서 대화 history를 유지하려면 **`/mnt/workspace` 영
 ```text
 call_model 파이프라인
   sanitize (Bedrock용)
-    → Tool Result Cap          # Codex: ~10k tok, head+tail, 요약 없음
+    → Tool Result Cap          # Codex: ~10k tok, head+tail
     → thinking sanitize
     → Codex Compaction         # 토큰 90% 임계치 + handoff 요약
     → system + messages → LLM
