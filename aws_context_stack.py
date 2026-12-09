@@ -3,8 +3,8 @@
 AWS Context stack for agentic-work.
 
 Creates:
-  1) Bedrock Managed Knowledge Base (Smart Parsing) with S3 ACL awareness
-     scoped to the main user's documents/projects/markdown prefix
+  1) Bedrock Managed Knowledge Base (Smart Parsing) with per-user S3 ACL
+     data sources (``agentic-work-{user}-s3``, e.g. ``agentic-work-kyopark2014-s3``)
   2) Glue Data Catalog connection to analytics-for-bus-schedule ``businfo``
   3) Agent Context mapping both connections + IAM ingestion/data-access roles
   4) use-context MCP AgentCore Runtime
@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import subprocess
 import sys
 import time
@@ -45,8 +46,12 @@ USE_CONTEXT_UNINSTALLER = (
 project_name = "agentic-work"
 region = "us-west-2"
 
-# Main Documents user indexed at install time (ACL ALLOW only for this email).
+# Main Documents user indexed at install time (ACL ALLOW email when ACL is on).
 CONTEXT_ACL_USER = "kyopark2014@gmail.com"
+# Default OFF for AWS Context demos (no per-user RAG restriction).
+# Override: install_aws_context_stack(acl_enabled=…), env CONTEXT_ACL_ENABLED,
+# installer --enable-kb-acl / --disable-kb-acl, or access_control.acl_enabled in config.
+CONTEXT_ACL_ENABLED_DEFAULT = False
 
 MANAGED_KB_NAME = "agentic-work-managed-kb"
 # Previous Managed KB names (renamed in place when found).
@@ -55,6 +60,11 @@ AGENT_CONTEXT_NAME = "agentic-work-context"
 GLUE_CONNECTION_NAME = "agentic-work-glue-businfo"
 KB_CONNECTION_NAME = "agentic-work-managed-kb"
 MANAGED_KB_ROLE_NAME = f"role-managed-kb-context-for-{project_name}-{region}"
+
+# Obsidian vault (ob-note) S3 data source under agentic-work-managed-kb.
+OB_NOTE_DS_NAME = "ob-note-s3"
+OB_NOTE_USER_SEGMENT = "kyopark2014"
+OB_NOTE_PREFIX = f"{OB_NOTE_USER_SEGMENT}/vault/"
 
 GLUE_DATABASE = "businfo"
 GLUE_TABLE = "businfo"
@@ -147,25 +157,86 @@ def acl_object_key_legacy_keys() -> List[str]:
     ]
 
 
+def documents_data_source_name(user_id: str = CONTEXT_ACL_USER) -> str:
+    """Per-user Managed KB DS name: ``agentic-work-kyopark2014-s3``."""
+    segment = storage_user_id(user_id)
+    return f"{project_name}-{segment}-s3"
+
+
+def _parse_bool(value: Any, default: bool = False) -> bool:
+    if value is None:
+        return default
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return bool(value)
+    text = str(value).strip().lower()
+    if text in ("1", "true", "yes", "on", "enabled"):
+        return True
+    if text in ("0", "false", "no", "off", "disabled"):
+        return False
+    return default
+
+
+def resolve_acl_enabled(explicit: Optional[bool] = None) -> bool:
+    """Whether Managed KB S3 data sources should be created with aclEnabled.
+
+    Priority: explicit arg → env ``CONTEXT_ACL_ENABLED`` →
+    ``aws_context_config.json`` / ``application/config.json``
+    ``access_control.acl_enabled`` → ``CONTEXT_ACL_ENABLED_DEFAULT``.
+    """
+    if explicit is not None:
+        return bool(explicit)
+    env = os.environ.get("CONTEXT_ACL_ENABLED")
+    if env is not None and str(env).strip() != "":
+        return _parse_bool(env, CONTEXT_ACL_ENABLED_DEFAULT)
+    for path in (CONFIG_PATH, APP_CONFIG_PATH):
+        cfg = load_json(path)
+        if "acl_enabled" in cfg:
+            return _parse_bool(cfg.get("acl_enabled"), CONTEXT_ACL_ENABLED_DEFAULT)
+        access = cfg.get("access_control")
+        if isinstance(access, dict) and "acl_enabled" in access:
+            return _parse_bool(access.get("acl_enabled"), CONTEXT_ACL_ENABLED_DEFAULT)
+    return CONTEXT_ACL_ENABLED_DEFAULT
+
+
 def ensure_global_acl_file(s3, bucket: str, user_id: str = CONTEXT_ACL_USER) -> str:
-    """Upload global ACL JSON (ALLOW only for *user_id* email on markdown prefixes)."""
+    """Merge *user_id* ALLOW entries into the global ACL JSON (multi-user safe)."""
     acl_name = (user_id or CONTEXT_ACL_USER).strip()
-    entries = []
-    for prefix in docs_prefixes(user_id):
-        entries.append(
-            {
-                "keyPrefix": f"s3://{bucket}/{prefix}",
-                "aclEntries": [
-                    {
-                        "Name": acl_name,
-                        "Type": "USER",
-                        "Access": "ALLOW",
-                    }
-                ],
-            }
-        )
-    body = json.dumps(entries, ensure_ascii=False, indent=2) + "\n"
     key = acl_object_key()
+    by_prefix: Dict[str, Dict[str, Any]] = {}
+    try:
+        obj = s3.get_object(Bucket=bucket, Key=key)
+        existing = json.loads(obj["Body"].read().decode("utf-8"))
+        if isinstance(existing, list):
+            for entry in existing:
+                if not isinstance(entry, dict):
+                    continue
+                prefix = entry.get("keyPrefix")
+                if prefix:
+                    by_prefix[str(prefix)] = entry
+    except ClientError as e:
+        code = e.response.get("Error", {}).get("Code", "")
+        if code not in ("NoSuchKey", "NotFound", "404"):
+            logger.debug("ACL read skipped: %s", e)
+    except (json.JSONDecodeError, TypeError, UnicodeDecodeError) as e:
+        logger.warning("Existing ACL JSON unreadable; rewriting: %s", e)
+
+    for prefix in docs_prefixes(user_id):
+        key_prefix = f"s3://{bucket}/{prefix}"
+        by_prefix[key_prefix] = {
+            "keyPrefix": key_prefix,
+            "aclEntries": [
+                {
+                    "Name": acl_name,
+                    "Type": "USER",
+                    "Access": "ALLOW",
+                }
+            ],
+        }
+
+    entries = list(by_prefix.values())
+    body = json.dumps(entries, ensure_ascii=False, indent=2) + "\n"
     s3.put_object(
         Bucket=bucket,
         Key=key,
@@ -182,10 +253,11 @@ def ensure_global_acl_file(s3, bucket: str, user_id: str = CONTEXT_ACL_USER) -> 
             pass
     uri = f"s3://{bucket}/{key}"
     logger.info(
-        "  ✓ Global ACL uploaded: %s (ALLOW %s on %s)",
+        "  ✓ Global ACL uploaded: %s (ALLOW %s on %s; %d prefixes total)",
         uri,
         acl_name,
         storage_user_id(user_id),
+        len(entries),
     )
     return uri
 
@@ -225,7 +297,13 @@ def put_inline_policy(
     )
 
 
-def create_managed_kb_role(iam, account_id: str, bucket: str) -> str:
+def ob_note_bucket_name(account_id: str) -> str:
+    return f"storage-for-ob-note-{account_id}-{region}"
+
+
+def create_managed_kb_role(
+    iam, account_id: str, bucket: str, extra_buckets: Optional[List[str]] = None
+) -> str:
     logger.info("[context] Creating Managed KB service role")
     trust = {
         "Version": "2012-10-17",
@@ -273,6 +351,10 @@ def create_managed_kb_role(iam, account_id: str, bucket: str) -> str:
             ],
         },
     )
+    buckets = [bucket]
+    for b in extra_buckets or []:
+        if b and b not in buckets:
+            buckets.append(b)
     put_inline_policy(
         iam,
         MANAGED_KB_ROLE_NAME,
@@ -284,19 +366,143 @@ def create_managed_kb_role(iam, account_id: str, bucket: str) -> str:
                     "Sid": "S3ListBucket",
                     "Effect": "Allow",
                     "Action": ["s3:ListBucket", "s3:GetBucketLocation"],
-                    "Resource": [f"arn:aws:s3:::{bucket}"],
+                    "Resource": [f"arn:aws:s3:::{b}" for b in buckets],
                 },
                 {
                     "Sid": "S3GetObjects",
                     "Effect": "Allow",
                     "Action": ["s3:GetObject", "s3:GetObjectVersion"],
-                    "Resource": [f"arn:aws:s3:::{bucket}/*"],
+                    "Resource": [f"arn:aws:s3:::{b}/*" for b in buckets],
                 },
             ],
         },
     )
     time.sleep(5)
     return role_arn
+
+
+def ensure_ob_note_data_source(
+    bedrock_agent,
+    *,
+    kb_id: str,
+    account_id: str,
+    acl_enabled: bool = False,
+) -> str:
+    """Ensure ``ob-note-s3`` DS for ``s3://storage-for-ob-note-…/kyopark2014/vault/``."""
+    bucket = ob_note_bucket_name(account_id)
+    prefixes = [OB_NOTE_PREFIX]
+    desired_cfg = _managed_ds_config(
+        bucket,
+        account_id,
+        prefixes,
+        acl_enabled=acl_enabled,
+        acl_uri="",
+    )
+    listed = bedrock_agent.list_data_sources(knowledgeBaseId=kb_id, maxResults=100)
+    for ds in listed.get("dataSourceSummaries", []):
+        name = ds.get("name") or ""
+        # Accept previous console name used during experiments.
+        if name not in (OB_NOTE_DS_NAME, "data-source-ob-note"):
+            continue
+        status = (ds.get("status") or "").upper()
+        if status in ("DELETING", "DELETE_UNSUCCESSFUL"):
+            logger.info("  Waiting for prior ob-note DS %s (%s)…", name, status)
+            ds_id = ds["dataSourceId"]
+            for _ in range(90):
+                ids = {
+                    x["dataSourceId"]: x
+                    for x in bedrock_agent.list_data_sources(
+                        knowledgeBaseId=kb_id, maxResults=100
+                    ).get("dataSourceSummaries", [])
+                }
+                if ds_id not in ids:
+                    break
+                cur = (ids[ds_id].get("status") or "").upper()
+                if cur not in ("DELETING", "DELETE_UNSUCCESSFUL"):
+                    break
+                time.sleep(10)
+            continue
+        ds_id = ds["dataSourceId"]
+        details = bedrock_agent.get_data_source(
+            knowledgeBaseId=kb_id, dataSourceId=ds_id
+        )["dataSource"]
+        connector = (
+            details.get("dataSourceConfiguration", {})
+            .get("managedKnowledgeBaseConnectorConfiguration", {})
+        )
+        params = connector.get("connectorParameters") or {}
+        if isinstance(params, str):
+            try:
+                params = json.loads(params)
+            except json.JSONDecodeError:
+                params = {}
+        connection = params.get("connectionConfiguration") or {}
+        filters = params.get("filterConfiguration") or {}
+        existing_prefixes = list(filters.get("inclusionPrefixes") or [])
+        bucket_ok = connection.get("bucketName") == bucket
+        prefixes_ok = sorted(existing_prefixes) == sorted(prefixes)
+        has_patterns = bool(filters.get("inclusionPatterns"))
+        existing_acl = params.get("aclEnabled") is True
+        acl_mode_ok = existing_acl == bool(acl_enabled)
+        if bucket_ok and prefixes_ok and not has_patterns and acl_mode_ok:
+            if name != OB_NOTE_DS_NAME:
+                logger.info("  Renaming data source %s → %s", name, OB_NOTE_DS_NAME)
+                try:
+                    bedrock_agent.update_data_source(
+                        knowledgeBaseId=kb_id,
+                        dataSourceId=ds_id,
+                        name=OB_NOTE_DS_NAME,
+                        description=(
+                            f"ob-note vault ({bucket}/{OB_NOTE_PREFIX})"
+                        ),
+                        dataSourceConfiguration=desired_cfg,
+                    )
+                except ClientError as e:
+                    logger.warning(
+                        "  Rename to %s failed (%s); reusing as-is",
+                        OB_NOTE_DS_NAME,
+                        e.response.get("Error", {}).get("Message", e),
+                    )
+            logger.info("  Reusing ob-note data source: %s (%s)", OB_NOTE_DS_NAME, ds_id)
+            wait_data_source_available(bedrock_agent, kb_id, ds_id)
+            return ds_id
+        logger.warning(
+            "  ob-note DS %s mismatch; deleting for recreate", ds_id
+        )
+        bedrock_agent.delete_data_source(knowledgeBaseId=kb_id, dataSourceId=ds_id)
+        for _ in range(90):
+            ids = [
+                x["dataSourceId"]
+                for x in bedrock_agent.list_data_sources(
+                    knowledgeBaseId=kb_id, maxResults=100
+                ).get("dataSourceSummaries", [])
+            ]
+            if ds_id not in ids:
+                break
+            time.sleep(10)
+        break
+
+    logger.info(
+        "  Creating ob-note DS %s (bucket=%s prefix=%s acl=%s)",
+        OB_NOTE_DS_NAME,
+        bucket,
+        OB_NOTE_PREFIX,
+        acl_enabled,
+    )
+    resp = bedrock_agent.create_data_source(
+        knowledgeBaseId=kb_id,
+        name=OB_NOTE_DS_NAME,
+        description=f"ob-note vault ({bucket}/{OB_NOTE_PREFIX})",
+        dataDeletionPolicy="RETAIN",
+        dataSourceConfiguration=desired_cfg,
+        vectorIngestionConfiguration={
+            "parsingConfiguration": {"parsingStrategy": "SMART_PARSING"},
+        },
+    )
+    ds_id = resp["dataSource"]["dataSourceId"]
+    logger.info("  ✓ Data source created: %s (%s)", OB_NOTE_DS_NAME, ds_id)
+    wait_data_source_available(bedrock_agent, kb_id, ds_id)
+    return ds_id
 
 
 def wait_kb_active(bedrock_agent, kb_id: str, timeout: int = 600) -> None:
@@ -356,13 +562,19 @@ def ensure_managed_kb_with_acl(
     account_id: str,
     acl_uri: str,
     user_id: str = CONTEXT_ACL_USER,
+    acl_enabled: bool = CONTEXT_ACL_ENABLED_DEFAULT,
 ) -> Dict[str, str]:
-    """Create/reuse Managed KB + S3 data source with aclEnabled=true.
+    """Create/reuse Managed KB + per-user S3 data source (ACL optional).
 
     Legacy names (``agentic-work-kb``, ``agentic-work-context``) are deleted
     and replaced by a new ``MANAGED_KB_NAME`` KB — not renamed in place.
     """
-    logger.info("[context] Ensuring Managed KB %s (ACL for %s)", MANAGED_KB_NAME, user_id)
+    logger.info(
+        "[context] Ensuring Managed KB %s (user=%s acl_enabled=%s)",
+        MANAGED_KB_NAME,
+        user_id,
+        acl_enabled,
+    )
     prefixes = docs_prefixes(user_id)
 
     # Drop legacy Managed KBs so we recreate under the current name.
@@ -395,6 +607,8 @@ def ensure_managed_kb_with_acl(
                 account_id=account_id,
                 acl_uri=acl_uri,
                 prefixes=prefixes,
+                user_id=user_id,
+                acl_enabled=acl_enabled,
             )
             return {
                 "knowledge_base_id": kb_id,
@@ -409,7 +623,7 @@ def ensure_managed_kb_with_acl(
         name=MANAGED_KB_NAME,
         description=(
             "Managed KB for agentic-work "
-            f"(Documents markdown ACL={user_id})"
+            f"(Documents markdown user={user_id} acl={acl_enabled})"
         ),
         roleArn=role_arn,
         tags={project_name: "true", "kb-type": "managed", "purpose": "aws-context"},
@@ -431,6 +645,8 @@ def ensure_managed_kb_with_acl(
         account_id=account_id,
         acl_uri=acl_uri,
         prefixes=prefixes,
+        user_id=user_id,
+        acl_enabled=acl_enabled,
     )
     return {
         "knowledge_base_id": kb_id,
@@ -441,8 +657,35 @@ def ensure_managed_kb_with_acl(
 
 
 def _managed_ds_config(
-    bucket: str, account_id: str, acl_uri: str, prefixes: List[str]
+    bucket: str,
+    account_id: str,
+    prefixes: List[str],
+    *,
+    acl_enabled: bool = False,
+    acl_uri: str = "",
 ) -> Dict[str, Any]:
+    connector: Dict[str, Any] = {
+        "type": "S3",
+        "version": "1",
+        "aclEnabled": bool(acl_enabled),
+        "connectionConfiguration": {
+            "bucketName": bucket,
+            "bucketOwnerAccountId": account_id,
+        },
+        # Do not set inclusionPatterns here. Managed KB S3 connector
+        # treats patterns like ``.*\.md`` as matching nothing (scanned=0)
+        # even when objects exist under inclusionPrefixes. Scope with
+        # prefixes only; markdown publish paths already end in .md.
+        "filterConfiguration": {
+            "inclusionPrefixes": prefixes,
+        },
+    }
+    if acl_enabled:
+        if not acl_uri:
+            raise ValueError("acl_uri required when acl_enabled=True")
+        connector["aclConfiguration"] = {
+            "globalAccessControlListS3Uri": acl_uri,
+        }
     return {
         "type": "MANAGED_KNOWLEDGE_BASE_CONNECTOR",
         "managedKnowledgeBaseConnectorConfiguration": {
@@ -460,25 +703,7 @@ def _managed_ds_config(
             "deletionProtectionConfiguration": {
                 "deletionProtectionStatus": "DISABLED",
             },
-            "connectorParameters": {
-                "type": "S3",
-                "version": "1",
-                "aclEnabled": True,
-                "connectionConfiguration": {
-                    "bucketName": bucket,
-                    "bucketOwnerAccountId": account_id,
-                },
-                # Do not set inclusionPatterns here. Managed KB S3 connector
-                # treats patterns like ``.*\.md`` as matching nothing (scanned=0)
-                # even when objects exist under inclusionPrefixes. Scope with
-                # prefixes only; markdown publish paths already end in .md.
-                "filterConfiguration": {
-                    "inclusionPrefixes": prefixes,
-                },
-                "aclConfiguration": {
-                    "globalAccessControlListS3Uri": acl_uri,
-                },
-            },
+            "connectorParameters": connector,
         },
     }
 
@@ -491,12 +716,28 @@ def ensure_acl_s3_data_source(
     account_id: str,
     acl_uri: str,
     prefixes: List[str],
+    user_id: str = CONTEXT_ACL_USER,
+    acl_enabled: bool = CONTEXT_ACL_ENABLED_DEFAULT,
 ) -> str:
-    ds_name = f"{MANAGED_KB_NAME}-s3-acl"
-    legacy_ds_names = {f"{name}-s3-acl" for name in MANAGED_KB_NAME_LEGACY_NAMES}
+    """Ensure per-user DS ``agentic-work-{user}-s3`` (ACL optional at create time)."""
+    ds_name = documents_data_source_name(user_id)
+    # Previous shared DS name + legacy KB name variants.
+    legacy_ds_names = {
+        f"{MANAGED_KB_NAME}-s3-acl",
+        *(f"{name}-s3-acl" for name in MANAGED_KB_NAME_LEGACY_NAMES),
+    }
+    primary_prefix = docs_prefixes(user_id)[0] if prefixes else ""
+    desired_cfg = _managed_ds_config(
+        bucket,
+        account_id,
+        prefixes,
+        acl_enabled=acl_enabled,
+        acl_uri=acl_uri,
+    )
     listed = bedrock_agent.list_data_sources(knowledgeBaseId=kb_id, maxResults=100)
     for ds in listed.get("dataSourceSummaries", []):
-        if ds.get("name") not in (ds_name, *legacy_ds_names):
+        name = ds.get("name") or ""
+        if name not in (ds_name, *legacy_ds_names):
             continue
         ds_id = ds["dataSourceId"]
         details = bedrock_agent.get_data_source(
@@ -515,34 +756,67 @@ def ensure_acl_s3_data_source(
         filters = params.get("filterConfiguration") or {}
         existing_prefixes = list(filters.get("inclusionPrefixes") or [])
         prefixes_ok = sorted(existing_prefixes) == sorted(prefixes)
+        prefix_covered = bool(primary_prefix) and primary_prefix in existing_prefixes
         has_patterns = bool(filters.get("inclusionPatterns"))
-        acl_cfg = params.get("aclConfiguration") or {}
-        acl_uri_ok = acl_cfg.get("globalAccessControlListS3Uri") == acl_uri
+        existing_acl = params.get("aclEnabled") is True
+        acl_mode_ok = existing_acl == bool(acl_enabled)
+        acl_uri_ok = True
+        if acl_enabled:
+            acl_cfg = params.get("aclConfiguration") or {}
+            acl_uri_ok = acl_cfg.get("globalAccessControlListS3Uri") == acl_uri
         if (
-            params.get("aclEnabled") is True
-            and prefixes_ok
+            acl_mode_ok
+            and (prefixes_ok or prefix_covered)
             and not has_patterns
             and acl_uri_ok
         ):
             if details.get("name") != ds_name:
                 logger.info("  Renaming data source %s → %s", details.get("name"), ds_name)
-                bedrock_agent.update_data_source(
-                    knowledgeBaseId=kb_id,
-                    dataSourceId=ds_id,
-                    name=ds_name,
-                    description=(
-                        f"ACL-aware S3 source for {CONTEXT_ACL_USER} "
-                        "documents/projects/markdown"
-                    ),
-                    dataSourceConfiguration=details.get("dataSourceConfiguration"),
-                )
-            logger.info("  Reusing ACL data source: %s", ds_id)
+                # Do not echo GetDataSource's dataSourceConfiguration back:
+                # connectorParameters often arrives as a JSON string and
+                # UpdateDataSource rejects it ("Invalid connector parameters format").
+                # Also: aclEnabled cannot be flipped via update — recreate instead.
+                try:
+                    bedrock_agent.update_data_source(
+                        knowledgeBaseId=kb_id,
+                        dataSourceId=ds_id,
+                        name=ds_name,
+                        description=(
+                            f"S3 source for {user_id} "
+                            f"({storage_user_id(user_id)}/documents/markdown, "
+                            f"acl={acl_enabled})"
+                        ),
+                        dataSourceConfiguration=desired_cfg,
+                    )
+                except ClientError as e:
+                    # Name is cosmetic; reuse the matching DS if rename fails.
+                    logger.warning(
+                        "  Rename to %s failed (%s); reusing %s as-is",
+                        ds_name,
+                        e.response.get("Error", {}).get("Message", e),
+                        details.get("name"),
+                    )
+            logger.info(
+                "  Reusing data source: %s (%s) acl_enabled=%s",
+                ds_name if details.get("name") == ds_name else details.get("name"),
+                ds_id,
+                existing_acl,
+            )
             wait_data_source_available(bedrock_agent, kb_id, ds_id)
             return ds_id
+
+        # Recreate target DS, or migrate legacy shared DS for this user's prefixes.
+        owns_prefixes = prefixes_ok or prefix_covered
+        if name != ds_name and not (name in legacy_ds_names and owns_prefixes):
+            continue
         reason = (
-            "prefixes/ACL URI changed or has inclusionPatterns"
-            if (not prefixes_ok or has_patterns or not acl_uri_ok)
-            else "lacks aclEnabled"
+            f"acl_enabled {existing_acl}→{acl_enabled}"
+            if not acl_mode_ok
+            else (
+                "prefixes/ACL URI/patterns mismatch"
+                if (not owns_prefixes) or has_patterns or not acl_uri_ok
+                else "config mismatch"
+            )
         )
         logger.warning(
             "  Data source %s needs recreate (%s); deleting", ds_id, reason
@@ -561,25 +835,26 @@ def ensure_acl_s3_data_source(
         break
 
     logger.info(
-        "  Creating Managed S3 data source (aclEnabled=true, prefixes=%s)", prefixes
+        "  Creating Managed S3 data source %s (aclEnabled=%s, prefixes=%s)",
+        ds_name,
+        acl_enabled,
+        prefixes,
     )
     resp = bedrock_agent.create_data_source(
         knowledgeBaseId=kb_id,
         name=ds_name,
         description=(
-            f"ACL-aware S3 source for {CONTEXT_ACL_USER} "
-            "documents/projects/markdown"
+            f"S3 source for {user_id} "
+            f"({storage_user_id(user_id)}/documents/markdown, acl={acl_enabled})"
         ),
         dataDeletionPolicy="RETAIN",
-        dataSourceConfiguration=_managed_ds_config(
-            bucket, account_id, acl_uri, prefixes
-        ),
+        dataSourceConfiguration=desired_cfg,
         vectorIngestionConfiguration={
             "parsingConfiguration": {"parsingStrategy": "SMART_PARSING"},
         },
     )
     ds_id = resp["dataSource"]["dataSourceId"]
-    logger.info("  ✓ Data source created: %s", ds_id)
+    logger.info("  ✓ Data source created: %s (%s)", ds_name, ds_id)
     wait_data_source_available(bedrock_agent, kb_id, ds_id)
     return ds_id
 
@@ -1123,9 +1398,15 @@ def persist_config(cfg: Dict[str, Any]) -> None:
             "context_knowledge_base_id",
             "context_knowledge_base_arn",
             "context_data_source_id",
+            "ob_note_data_source_id",
+            "ob_note_data_source_name",
+            "ob_note_s3_bucket",
+            "ob_note_s3_prefix",
             "context_acl_user",
             "context_docs_prefixes",
             "context_acl_s3_uri",
+            "acl_enabled",
+            "access_control",
             "glue_database",
             "glue_table",
             "glue_table_arn",
@@ -1176,15 +1457,17 @@ def install_aws_context_stack(
     *,
     skip_use_context: bool = False,
     s3_bucket_name: Optional[str] = None,
+    acl_enabled: Optional[bool] = None,
 ) -> Dict[str, Any]:
-    """Install Managed KB (ACL) + Glue + Agent Context (+ optional MCP)."""
+    """Install Managed KB (+ optional ACL) + Glue + Agent Context (+ optional MCP)."""
     c = _clients()
     account_id = c["account_id"]
     bucket = s3_bucket_name or c["s3_bucket"]
+    acl_on = resolve_acl_enabled(acl_enabled)
     logger.info("=" * 60)
     logger.info("agentic-work AWS Context stack")
     logger.info("Account=%s Region=%s Bucket=%s", account_id, region, bucket)
-    logger.info("ACL user=%s", CONTEXT_ACL_USER)
+    logger.info("ACL enabled=%s user=%s", acl_on, CONTEXT_ACL_USER)
     logger.info("=" * 60)
 
     # Ensure bucket exists (full installer creates it; --aws-context-only may not).
@@ -1196,8 +1479,13 @@ def install_aws_context_stack(
             "(or create the storage bucket)."
         ) from e
 
-    acl_uri = ensure_global_acl_file(c["s3"], bucket, CONTEXT_ACL_USER)
-    kb_role_arn = create_managed_kb_role(c["iam"], account_id, bucket)
+    acl_uri = ""
+    if acl_on:
+        acl_uri = ensure_global_acl_file(c["s3"], bucket, CONTEXT_ACL_USER)
+    ob_bucket = ob_note_bucket_name(account_id)
+    kb_role_arn = create_managed_kb_role(
+        c["iam"], account_id, bucket, extra_buckets=[ob_bucket]
+    )
     kb = ensure_managed_kb_with_acl(
         c["bedrock_agent"],
         role_arn=kb_role_arn,
@@ -1205,6 +1493,13 @@ def install_aws_context_stack(
         account_id=account_id,
         acl_uri=acl_uri,
         user_id=CONTEXT_ACL_USER,
+        acl_enabled=acl_on,
+    )
+    ob_note_ds_id = ensure_ob_note_data_source(
+        c["bedrock_agent"],
+        kb_id=kb["knowledge_base_id"],
+        account_id=account_id,
+        acl_enabled=False,  # vault DS stays open for Context demos
     )
 
     bus = resolve_businfo(c["glue"], account_id)
@@ -1241,9 +1536,14 @@ def install_aws_context_stack(
         "context_knowledge_base_arn": kb["knowledge_base_arn"],
         "context_data_source_id": kb["data_source_id"],
         "data_source_id": kb["data_source_id"],
+        "ob_note_data_source_id": ob_note_ds_id,
+        "ob_note_data_source_name": OB_NOTE_DS_NAME,
+        "ob_note_s3_bucket": ob_bucket,
+        "ob_note_s3_prefix": OB_NOTE_PREFIX,
         "context_acl_user": CONTEXT_ACL_USER,
         "context_docs_prefixes": docs_prefixes(CONTEXT_ACL_USER),
         "context_acl_s3_uri": acl_uri,
+        "acl_enabled": acl_on,
         "s3_bucket": bucket,
         "managed_kb_role_arn": kb_role_arn,
         "glue_database": bus["glue_database"],
@@ -1261,14 +1561,22 @@ def install_aws_context_stack(
             "kb": [ENTERPRISE_ONTOLOGY_ARN, BUSINESS_PROCESS_ONTOLOGY_ARN],
         },
         "access_control": {
-            "mode": "managed_kb_s3_acl",
-            "acl_enabled": True,
+            "mode": "managed_kb_s3_acl" if acl_on else "open",
+            "acl_enabled": acl_on,
             "acl_user": CONTEXT_ACL_USER,
             "tip_enabled": False,
             "notes": (
-                "S3 global ACL ALLOW only for context_acl_user. "
-                "use-context MCP uses service credentials (no end-user TIP). "
-                "User-scoped Context retrieval requires Trusted Identity Propagation."
+                (
+                    "S3 global ACL ALLOW only for context_acl_user. "
+                    "use-context MCP uses service credentials (no end-user TIP). "
+                    "User-scoped Context retrieval requires Trusted Identity Propagation."
+                )
+                if acl_on
+                else (
+                    "Managed KB ACL disabled for AWS Context demo "
+                    "(aclEnabled=false on per-user DS). "
+                    "Re-enable with installer --enable-kb-acl (recreates DS)."
+                )
             ),
         },
     }

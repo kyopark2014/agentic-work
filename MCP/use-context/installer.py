@@ -75,6 +75,8 @@ _CONTEXT_KEYS = (
     "knowledge_base_arn",
     "knowledge_base_name",
     "context_acl_user",
+    "acl_enabled",
+    "access_control",
     "glue_database",
     "glue_table",
     "glue_table_arn",

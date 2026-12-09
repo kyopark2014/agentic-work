@@ -10197,7 +10197,7 @@ def main():
         "--aws-context-only",
         action="store_true",
         help=(
-            "Install only the AWS Context stack (Managed KB+ACL, Glue businfo, "
+            "Install only the AWS Context stack (Managed KB, Glue businfo, "
             "Agent Context, use-context MCP). Requires the storage S3 bucket."
         ),
     )
@@ -10211,8 +10211,31 @@ def main():
         action="store_true",
         help="When installing AWS Context, skip use-context MCP Runtime deploy.",
     )
+    acl_group = parser.add_mutually_exclusive_group()
+    acl_group.add_argument(
+        "--enable-kb-acl",
+        action="store_true",
+        help=(
+            "Create Managed KB data sources with aclEnabled=true "
+            "(per-user RAG restriction). Recreates DS if mode changed."
+        ),
+    )
+    acl_group.add_argument(
+        "--disable-kb-acl",
+        action="store_true",
+        help=(
+            "Create Managed KB data sources with aclEnabled=false "
+            "(default; AWS Context demo). Recreates DS if mode changed."
+        ),
+    )
     
     args = parser.parse_args()
+
+    acl_enabled_arg = None
+    if args.enable_kb_acl:
+        acl_enabled_arg = True
+    elif args.disable_kb_acl:
+        acl_enabled_arg = False
 
     if args.aws_context_only:
         from aws_context_stack import install_aws_context_stack
@@ -10220,15 +10243,17 @@ def main():
         cfg = install_aws_context_stack(
             skip_use_context=args.skip_aws_context_mcp,
             s3_bucket_name=bucket_name,
+            acl_enabled=acl_enabled_arg,
         )
         for key in (
             "agent_context_id",
             "context_knowledge_base_id",
             "context_acl_user",
+            "acl_enabled",
             "use_context_mcp_url",
         ):
-            if cfg.get(key):
-                logger.info("  %s: %s", key, cfg[key])
+            if key == "acl_enabled" or cfg.get(key):
+                logger.info("  %s: %s", key, cfg.get(key))
         return
     
     # If --run-setup flag is provided, run setup script via SSM
@@ -10363,6 +10388,7 @@ def main():
             aws_context_cfg = install_aws_context_stack(
                 skip_use_context=args.skip_aws_context_mcp,
                 s3_bucket_name=s3_bucket_name or bucket_name,
+                acl_enabled=acl_enabled_arg,
             )
             knowledge_base_id = aws_context_cfg.get("knowledge_base_id")
             data_source_id = aws_context_cfg.get("data_source_id") or aws_context_cfg.get(
@@ -10572,6 +10598,9 @@ def main():
         if aws_context_cfg:
             logger.info(
                 f"  AWS Context Agent Context: {aws_context_cfg.get('agent_context_id')}"
+            )
+            logger.info(
+                f"  AWS Context ACL enabled: {aws_context_cfg.get('acl_enabled')}"
             )
             logger.info(
                 f"  AWS Context ACL user: {aws_context_cfg.get('context_acl_user')}"

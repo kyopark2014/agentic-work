@@ -1830,8 +1830,17 @@ def _knowledge_base_lookup_names() -> list[str]:
     return names
 
 
+def _kb_acl_enabled() -> bool:
+    access = config.get("access_control") if isinstance(config, dict) else None
+    if isinstance(access, dict) and "acl_enabled" in access:
+        return bool(access.get("acl_enabled"))
+    if isinstance(config, dict) and "acl_enabled" in config:
+        return bool(config.get("acl_enabled"))
+    return False
+
+
 def _retrieve_kwargs(query: str) -> dict:
-    """Managed KB uses managedSearchConfiguration (+ optional ACL userContext)."""
+    """Managed KB uses managedSearchConfiguration (+ ACL userContext when enabled)."""
     kwargs = {
         "retrievalQuery": {"text": query},
         "knowledgeBaseId": knowledge_base_id,
@@ -1840,9 +1849,10 @@ def _retrieve_kwargs(query: str) -> dict:
         },
     }
     # ACL-aware Managed KB returns 0 hits without a matching user email.
-    uid = (user_id or "").strip()
-    if uid and "@" in uid:
-        kwargs["userContext"] = {"userId": uid}
+    if _kb_acl_enabled():
+        uid = (user_id or "").strip()
+        if uid and "@" in uid:
+            kwargs["userContext"] = {"userId": uid}
     return kwargs
 
 

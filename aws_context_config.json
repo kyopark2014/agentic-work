@@ -18,14 +18,16 @@
   "knowledge_base_name": "agentic-work-managed-kb",
   "context_knowledge_base_id": "UYZLWHH831",
   "context_knowledge_base_arn": "arn:aws:bedrock:us-west-2:262976740991:knowledge-base/UYZLWHH831",
-  "context_data_source_id": "IVLX6R4FSC",
-  "data_source_id": "IVLX6R4FSC",
+  "context_data_source_id": "RCWRAOJWLJ",
+  "data_source_id": "RCWRAOJWLJ",
   "context_acl_user": "kyopark2014@gmail.com",
   "context_docs_prefixes": [
+    "kyopark2014/documents/markdown/",
     "kyopark2014/documents/projects/markdown/",
     "session-uploads/kyopark2014/documents/projects/markdown/"
   ],
-  "context_acl_s3_uri": "s3://storage-for-agentic-work-262976740991-us-west-2/acl/agentic-work-managed-kb-global-acl.json",
+  "context_acl_s3_uri": "",
+  "acl_enabled": false,
   "s3_bucket": "storage-for-agentic-work-262976740991-us-west-2",
   "managed_kb_role_arn": "arn:aws:iam::262976740991:role/role-managed-kb-context-for-agentic-work-us-west-2",
   "glue_database": "businfo",
@@ -53,16 +55,20 @@
     ]
   },
   "access_control": {
-    "mode": "managed_kb_s3_acl",
-    "acl_enabled": true,
+    "mode": "open",
+    "acl_enabled": false,
     "acl_user": "kyopark2014@gmail.com",
     "tip_enabled": false,
-    "notes": "S3 global ACL ALLOW only for context_acl_user. use-context MCP uses service credentials (no end-user TIP). User-scoped Context retrieval requires Trusted Identity Propagation."
+    "notes": "Managed KB ACL disabled for AWS Context demo (aclEnabled=false on per-user DS). Re-enable with installer --enable-kb-acl (recreates DS)."
   },
   "use_context_mcp_runtime_arn": "arn:aws:bedrock-agentcore:us-west-2:262976740991:runtime/use_context-CcRixg9QS5",
   "use_context_mcp_url": "https://bedrock-agentcore.us-west-2.amazonaws.com/runtimes/arn%3Aaws%3Abedrock-agentcore%3Aus-west-2%3A262976740991%3Aruntime%2Fuse_context-CcRixg9QS5/invocations?qualifier=DEFAULT",
   "use_context_mcp_role": "arn:aws:iam::262976740991:role/role-use-context-mcp-for-agentic-work-us-west-2",
   "use_context_mcp_ecr_repository": "use_context",
-  "use_context_mcp_image_tag": "20261209191946",
-  "use_context_mcp_region": "us-west-2"
+  "use_context_mcp_image_tag": "20261209211157",
+  "use_context_mcp_region": "us-west-2",
+  "ob_note_data_source_id": "PHSXZSJDT7",
+  "ob_note_data_source_name": "ob-note-s3",
+  "ob_note_s3_bucket": "storage-for-ob-note-262976740991-us-west-2",
+  "ob_note_s3_prefix": "kyopark2014/vault/"
 }

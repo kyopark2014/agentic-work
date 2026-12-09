@@ -15,7 +15,7 @@ Documents 목록 → 등록(Configure)
   → Sync (in-process thread)
   → PDF/문서 → markdown + .metadata.json (original_url=s3://…)
   → {user}/documents/markdown/ 에 publish
-  → documents_kb → ACL 갱신 + Managed KB ingestion
+  → documents_kb → per-user DS(agentic-work-{user}-s3) ensure + ACL 갱신 + ingestion
 ```
 
 레이아웃 (로컬 + S3):
@@ -50,10 +50,11 @@ Documents 목록 → 등록(Configure)
 | 역할 | 경로 |
 |------|------|
 | 서비스 | `application/services/documents_service.py` |
-| KB sync | `application/services/documents_kb.py` |
+| KB sync | `application/services/documents_kb.py` (`agentic-work-{user}-s3`) |
 | API | `application/api/routes_documents.py` |
 | OCR | `application/documents/pdf2text.py` |
 | UI | `DocumentsListModal` / `DocumentsConfigureModal` / `SyncProgressModal` |
 | ACL prefix | `aws_context_stack.docs_prefixes` → `{user}/documents/markdown/` |
+| Data source | Documents Sync가 사용자별 DS 생성 (`agentic-work-kyopark2014-s3`) |
 
 레거시 `documents/projects|drawings` + `documents/sync_documents.py` subprocess 경로는 더 이상 UI에서 사용하지 않습니다.

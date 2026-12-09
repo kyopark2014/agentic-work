@@ -9,7 +9,7 @@ AWS Context **Agent Context**에 연결된 두 소스를 조회합니다.
 
 | 소스 | 내용 |
 |------|------|
-| Bedrock Managed KB (`agentic-work-managed-kb`, S3 ACL) | Documents markdown (`{user}/documents/markdown/`) |
+| Bedrock Managed KB (`agentic-work-managed-kb`, per-user DS `agentic-work-{user}-s3`; ACL optional) | Documents markdown (`{user}/documents/markdown/`) |
 | Glue `businfo` / `businfo_parquet` | 버스 도착 수집 데이터(정형) |
 
 도구 JSON만 근거로 답하세요. 추측으로 행·인용을 만들지 마세요.
@@ -37,8 +37,8 @@ AWS Context **Agent Context**에 연결된 두 소스를 조회합니다.
 1. **상태 확인** — 처음이거나 ARN이 불명확하면 `context_status`.
 2. **스키마/엔티티** — `context_search`. 필요 시 `nodeId`로 `context_traverse`.
 3. **숫자·집계** — `context_execute_sql` (아래 SQL 규칙).
-4. **ACL 문서 검색** — `context_kb_retrieve`에 로그인 이메일(`user_id`) 전달.  
-   Managed KB는 `aclEnabled`라서 이메일이 없으면 문서가 0건입니다.
+4. **KB 문서 검색** — `context_kb_retrieve`.  
+   `access_control.acl_enabled=true`이면 로그인 이메일(`user_id`) 필수(없으면 0건). 기본(데모)은 ACL OFF라 이메일 없이 조회됩니다.
 5. **문서+데이터 혼합 질문** — `context_agentic_retrieve` (가능하면 `user_id` 함께).
 6. 사용자에게는 한국어로 요약하고, **근거(sources / documentId / url)** 를 밝히세요.
 
