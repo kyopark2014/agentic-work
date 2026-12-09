@@ -17,7 +17,7 @@ import sys
 import subprocess
 
 from langgraph.prebuilt import ToolNode
-from typing import Literal
+from typing import Literal, NotRequired
 from langgraph.graph import START, END, StateGraph
 from typing_extensions import Annotated, TypedDict
 from langgraph.graph.message import add_messages
@@ -25,10 +25,6 @@ from langchain_core.messages import HumanMessage, AIMessage, ToolMessage, System
 from langchain_core.messages.ai import AIMessage, AIMessageChunk
 from langchain_core.messages.base import BaseMessage, BaseMessageChunk
 from langgraph.prebuilt import ToolNode
-from typing import Literal
-from langgraph.graph import START, END, StateGraph
-from typing_extensions import Annotated, TypedDict
-from langgraph.graph.message import add_messages
 
 logging.basicConfig(
     level=logging.INFO,  
@@ -1517,6 +1513,9 @@ def message_chunk_to_message(chunk: BaseMessage) -> BaseMessage:
 class State(TypedDict):
     messages: Annotated[list, add_messages]
     artifacts: list
+    # Model-input compaction only; checkpointer keeps full messages.
+    conversation_summary: NotRequired[str]
+    conversation_summary_through: NotRequired[int]
 
 BASE_SYSTEM_PROMPT = (
     "당신의 이름은 서연이고, 질문에 친근한 방식으로 대답하도록 설계된 대화형 AI입니다.\n"
@@ -1524,8 +1523,6 @@ BASE_SYSTEM_PROMPT = (
     "모르는 질문을 받으면 솔직히 모른다고 말합니다.\n"
     "한국어로 답변하세요.\n"
 )
-
-MAX_CONTEXT_TURNS = 5
 
 # Cap ToolMessage payloads before they enter LLM context / checkpointer.
 # Char-based (deterministic, no tokenizer on the hot path). Prevents web_fetch
@@ -1538,6 +1535,17 @@ TOOL_RESULT_SUMMARY_CHUNK_CHARS = 60_000
 # Prefer a compact summary; still hard-capped by per_result_max / budget.
 TOOL_RESULT_SUMMARY_TARGET_CHARS = 8_000
 _TOOL_RESULT_SUMMARY_MARKER = "[summarized tool result:"
+
+# Conversation compaction (OpenAI Codex local-style):
+# trigger at 90% of model context window (hard 95%); keep recent user messages
+# (≤20k tokens) + always preserve last Human→end tail for Bedrock tool pairs.
+COMPACTION_TRIGGER_FRACTION = 0.90
+COMPACTION_HARD_FRACTION = 0.95
+COMPACTION_RETAIN_USER_TOKENS = 20_000
+COMPACTION_SUMMARY_TARGET_CHARS = 8_000
+COMPACTION_DEFAULT_CONTEXT_WINDOW = 200_000
+_APPROX_BYTES_PER_TOKEN = 4  # Codex APPROX_BYTES_PER_TOKEN
+_CONVERSATION_SUMMARY_MARKER = "[conversation summary]"
 
 
 def _tool_content_to_text(content) -> str:
@@ -1778,14 +1786,19 @@ def cap_tool_messages(
 ) -> list:
     """Cap ToolMessage contents: summarize oversized results, else hard-truncate.
 
-    Enforces a per-turn aggregate budget. ``summarize=False`` forces truncate-only
-    (useful in unit tests).
+    Enforces a per-Human-turn aggregate budget (reset on each HumanMessage).
+    ``summarize=False`` forces truncate-only (useful in unit tests).
     """
     if not messages:
         return messages
     budget = turn_max
     out: list = []
     for msg in messages:
+        if isinstance(msg, HumanMessage):
+            # Fresh turn budget so earlier turns cannot starve later tool results.
+            budget = turn_max
+            out.append(msg)
+            continue
         if not isinstance(msg, ToolMessage):
             out.append(msg)
             continue
@@ -1953,16 +1966,383 @@ def _log_prompt_cache_usage(response: AIMessage) -> None:
         )
 
 
-def trim_messages_by_human_turns(messages: list, max_turns: int) -> list:
-    """Keep messages from the last N HumanMessage turns (inclusive)."""
-    if max_turns <= 0 or not messages:
-        return messages
+def approx_tokens_from_text(text: str) -> int:
+    """Codex-style token estimate: ceil(utf8_bytes / 4)."""
+    if not text:
+        return 0
+    raw = text if isinstance(text, str) else str(text)
+    return (len(raw.encode("utf-8")) + _APPROX_BYTES_PER_TOKEN - 1) // _APPROX_BYTES_PER_TOKEN
 
-    human_indices = [i for i, msg in enumerate(messages) if isinstance(msg, HumanMessage)]
-    if len(human_indices) <= max_turns:
-        return messages
 
-    return messages[human_indices[-max_turns]:]
+def approx_tokens_for_message(msg) -> int:
+    tokens = approx_tokens_from_text(_tool_content_to_text(getattr(msg, "content", "")))
+    if isinstance(msg, AIMessage) and getattr(msg, "tool_calls", None):
+        # Cheap stand-in for tool-call JSON overhead.
+        tokens += approx_tokens_from_text(str(msg.tool_calls))
+    return tokens
+
+
+def approx_tokens_for_messages(messages: list) -> int:
+    return sum(approx_tokens_for_message(m) for m in messages)
+
+
+def get_model_context_window(
+    model_id: str | None = None,
+    model_type: str | None = None,
+) -> int:
+    """Best-effort context window for compaction trigger math."""
+    mid = (model_id or "").lower()
+    # Extended / 1M-class Claude IDs (and explicit 1m markers).
+    if any(
+        key in mid
+        for key in (
+            "fable",
+            "mythos",
+            "claude-sonnet-5",
+            "claude-opus-5",
+            "claude-opus-4-6",
+            "claude-opus-4-7",
+            "claude-opus-4-8",
+            "claude-sonnet-4-6",
+            "claude-haiku-5",
+            ":1m",
+            "-1m",
+            "1m-context",
+        )
+    ):
+        return 1_000_000
+    if "openai" in mid or "gpt-" in mid or (model_type or "") == "openai":
+        # Codex bundled catalog default-ish window.
+        return 272_000
+    if (model_type or "") in ("nova", "ergo"):
+        return 300_000
+    return COMPACTION_DEFAULT_CONTEXT_WINDOW
+
+
+def _usage_total_tokens(msg) -> int | None:
+    usage = getattr(msg, "usage_metadata", None) or {}
+    if not isinstance(usage, dict):
+        return None
+    total = usage.get("total_tokens")
+    if total:
+        return int(total)
+    inp = int(usage.get("input_tokens") or 0)
+    out = int(usage.get("output_tokens") or 0)
+    if inp or out:
+        return inp + out
+    return None
+
+
+def estimate_model_input_tokens(
+    messages: list,
+    *,
+    prior_summary: str = "",
+    prior_through: int = 0,
+) -> int:
+    """Estimate tokens for the current model-input view (summary + uncovered tail)."""
+    through = max(0, min(int(prior_through or 0), len(messages)))
+    summary = (prior_summary or "").strip()
+    summary_tokens = (
+        approx_tokens_from_text(
+            summary
+            if summary.startswith(_CONVERSATION_SUMMARY_MARKER)
+            else f"{_CONVERSATION_SUMMARY_MARKER}\n\n{summary}"
+        )
+        if through > 0 and summary
+        else 0
+    )
+
+    # Prefer last API usage as anchor; estimate only messages after that AIMessage.
+    anchor_idx = None
+    anchor_tokens = None
+    for i in range(len(messages) - 1, -1, -1):
+        if i < through:
+            break
+        total = _usage_total_tokens(messages[i])
+        if total is not None:
+            anchor_idx = i
+            anchor_tokens = total
+            break
+
+    if anchor_tokens is not None and anchor_idx is not None:
+        tail_after = approx_tokens_for_messages(messages[anchor_idx + 1 :])
+        # usage total includes prior prompt+completion; treat as upper bound for
+        # the prefix through this AIMessage, then add newer tool/user tokens.
+        covered = max(anchor_tokens, summary_tokens)
+        return covered + tail_after
+
+    tail = messages[through:] if through > 0 else messages
+    return summary_tokens + approx_tokens_for_messages(tail)
+
+
+def _human_turn_indices(messages: list) -> list[int]:
+    return [i for i, msg in enumerate(messages) if isinstance(msg, HumanMessage)]
+
+
+def _is_conversation_summary_message(msg) -> bool:
+    if not isinstance(msg, HumanMessage):
+        return False
+    text = _tool_content_to_text(getattr(msg, "content", "")).lstrip()
+    return text.startswith(_CONVERSATION_SUMMARY_MARKER)
+
+
+def _format_messages_for_conversation_summary(messages: list) -> str:
+    """Compact text rendering for the conversation summarizer."""
+    parts: list[str] = []
+    for msg in messages:
+        if isinstance(msg, HumanMessage):
+            role = "User"
+        elif isinstance(msg, AIMessage):
+            role = "Assistant"
+        elif isinstance(msg, ToolMessage):
+            name = getattr(msg, "name", None) or "tool"
+            role = f"Tool:{name}"
+        else:
+            role = type(msg).__name__
+        text = _tool_content_to_text(getattr(msg, "content", ""))
+        if isinstance(msg, AIMessage) and getattr(msg, "tool_calls", None):
+            names = []
+            for tc in msg.tool_calls:
+                if isinstance(tc, dict):
+                    names.append(str(tc.get("name") or "tool"))
+                else:
+                    names.append(str(getattr(tc, "name", None) or "tool"))
+            if names:
+                text = (text + "\n" if text else "") + f"[tool_calls: {', '.join(names)}]"
+        if len(text) > 4_000:
+            text = text[:4_000] + f"\n…[truncated for summary prep: {len(text)} chars]"
+        parts.append(f"{role}:\n{text}")
+    return "\n\n".join(parts)
+
+
+def _conversation_summary_message(summary: str) -> HumanMessage:
+    body = summary.strip()
+    if not body.startswith(_CONVERSATION_SUMMARY_MARKER):
+        body = f"{_CONVERSATION_SUMMARY_MARKER}\n\n{body}"
+    return HumanMessage(content=body)
+
+
+def _retain_recent_user_messages(
+    messages: list,
+    *,
+    before_index: int,
+    max_tokens: int,
+) -> list:
+    """Codex-style: keep recent real user messages newest-first within a token budget."""
+    if max_tokens <= 0 or before_index <= 0:
+        return []
+    selected: list = []
+    used = 0
+    for i in range(before_index - 1, -1, -1):
+        msg = messages[i]
+        if not isinstance(msg, HumanMessage):
+            continue
+        if _is_conversation_summary_message(msg):
+            continue
+        cost = approx_tokens_for_message(msg)
+        if selected and used + cost > max_tokens:
+            break
+        if not selected and cost > max_tokens:
+            # Truncate the single oversized user message to fit the budget.
+            text = _tool_content_to_text(msg.content)
+            # Approximate char budget from token budget (bytes/4); keep UTF-8 safe cut.
+            byte_budget = max_tokens * _APPROX_BYTES_PER_TOKEN
+            encoded = text.encode("utf-8")[:byte_budget]
+            truncated = encoded.decode("utf-8", errors="ignore")
+            selected.append(HumanMessage(content=truncated))
+            used = max_tokens
+            break
+        selected.append(msg)
+        used += cost
+        if used >= max_tokens:
+            break
+    selected.reverse()
+    return selected
+
+
+def summarize_conversation_segment(
+    messages: list,
+    *,
+    prior_summary: str = "",
+    target_chars: int = COMPACTION_SUMMARY_TARGET_CHARS,
+) -> str | None:
+    """Codex-style handoff summary for a conversation segment."""
+    if not messages and not prior_summary:
+        return None
+    try:
+        from langchain_core.prompts import ChatPromptTemplate
+
+        transcript = _format_messages_for_conversation_summary(messages)
+        system = (
+            "You are performing a CONTEXT CHECKPOINT COMPACTION.\n"
+            "Create a handoff summary for another LLM that will resume the task.\n"
+            "Include sections:\n"
+            "- Progress and decisions\n"
+            "- Constraints and user preferences\n"
+            "- Next steps / remaining work\n"
+            "- Critical data (URLs, file paths, errors, numbers, identifiers)\n"
+            "Drop boilerplate and raw tool dumps.\n"
+            "Write in the same language as the conversation when clear; otherwise Korean.\n"
+            f"Hard limit: under {target_chars} characters. Reply with the summary only."
+        )
+        if prior_summary.strip():
+            human = (
+                "Existing checkpoint summary:\n"
+                f"<prior_summary>\n{prior_summary.strip()}\n</prior_summary>\n\n"
+                "New messages to fold in:\n"
+                f"<messages>\n{transcript}\n</messages>\n\n"
+                "Extend the checkpoint summary to include the new messages."
+            )
+        else:
+            human = (
+                "Create the checkpoint handoff summary for this conversation:\n"
+                f"<messages>\n{transcript}\n</messages>"
+            )
+        prompt = ChatPromptTemplate.from_messages(
+            [("system", system), ("human", "{payload}")]
+        )
+        llm = chat.get_chat()
+        result = (prompt | llm).invoke({"payload": human})
+        summary = chat._content_to_text(getattr(result, "content", result)).strip()
+        if not summary:
+            raise RuntimeError("empty conversation summary from LLM")
+        if len(summary) > target_chars:
+            summary = summary[:target_chars]
+        return summary
+    except Exception:
+        logger.warning(
+            "conversation summarization failed (msgs=%s, prior=%s); "
+            "will fall back to retain-users + current-turn tail",
+            len(messages),
+            bool(prior_summary),
+            exc_info=True,
+        )
+        return None
+
+
+def compact_messages_for_model(
+    messages: list,
+    *,
+    prior_summary: str = "",
+    prior_through: int = 0,
+    context_window: int = COMPACTION_DEFAULT_CONTEXT_WINDOW,
+    trigger_fraction: float = COMPACTION_TRIGGER_FRACTION,
+    hard_fraction: float = COMPACTION_HARD_FRACTION,
+    retain_user_tokens: int = COMPACTION_RETAIN_USER_TOKENS,
+    summarize: bool = True,
+) -> tuple[list, str, int]:
+    """Codex-local compaction for model input only (checkpointer unchanged).
+
+    Layout after compaction:
+    ``[summary] + retained_recent_users + current_turn_tail``
+    where ``current_turn_tail`` is messages from the last HumanMessage to the end
+    (preserves Bedrock tool_use/tool_result pairs).
+    """
+    if not messages:
+        return messages, prior_summary or "", 0
+
+    window = max(1, int(context_window or COMPACTION_DEFAULT_CONTEXT_WINDOW))
+    trigger = int(window * trigger_fraction)
+    hard_cap = int(window * hard_fraction)
+    through = max(0, min(int(prior_through or 0), len(messages)))
+    summary = (prior_summary or "").strip()
+
+    def _build_view(
+        sum_text: str,
+        start: int,
+        *,
+        user_token_budget: int,
+    ) -> list:
+        if start <= 0 and not sum_text:
+            return list(messages)
+        out: list = []
+        if sum_text:
+            out.append(_conversation_summary_message(sum_text))
+        if user_token_budget > 0 and start > 0:
+            out.extend(
+                _retain_recent_user_messages(
+                    messages, before_index=start, max_tokens=user_token_budget
+                )
+            )
+        out.extend(messages[start:])
+        return out
+
+    estimate = estimate_model_input_tokens(
+        messages, prior_summary=summary, prior_through=through
+    )
+    if estimate <= trigger:
+        return (
+            _build_view(summary, through, user_token_budget=retain_user_tokens),
+            summary,
+            through,
+        )
+
+    human_indices = _human_turn_indices(messages)
+    if not human_indices:
+        return (
+            _build_view(summary, through, user_token_budget=retain_user_tokens),
+            summary,
+            through,
+        )
+
+    last_human = human_indices[-1]
+    # Nothing older than the current turn to fold.
+    if last_human <= through:
+        logger.info(
+            "compaction at current-turn boundary but still over trigger "
+            f"(through={through} last_human={last_human} tokens≈{estimate} "
+            f"trigger={trigger})"
+        )
+        budget = retain_user_tokens
+        view = _build_view(summary, last_human, user_token_budget=budget)
+        # Hard cap: shrink retained users if still too large.
+        if approx_tokens_for_messages(view) > hard_cap and budget > 0:
+            budget = max(0, budget // 4)
+            view = _build_view(summary, last_human, user_token_budget=budget)
+        return view, summary, through if through > last_human else last_human
+
+    to_fold = messages[through:last_human]
+    new_summary = None
+    if summarize and to_fold:
+        new_summary = summarize_conversation_segment(
+            to_fold,
+            prior_summary=summary,
+            target_chars=COMPACTION_SUMMARY_TARGET_CHARS,
+        )
+
+    effective_summary = new_summary or summary
+    budget = retain_user_tokens
+    view = _build_view(
+        effective_summary, last_human, user_token_budget=budget
+    )
+    view_tokens = approx_tokens_for_messages(view)
+    if view_tokens > hard_cap and budget > 0:
+        budget = max(0, budget // 4)
+        view = _build_view(
+            effective_summary, last_human, user_token_budget=budget
+        )
+        view_tokens = approx_tokens_for_messages(view)
+
+    if new_summary:
+        logger.info(
+            "compacted conversation (codex-local): folded %s messages "
+            "(≈%s→≈%s tokens), through=%s retain_user_tokens=%s",
+            len(to_fold),
+            estimate,
+            view_tokens,
+            last_human,
+            budget,
+        )
+        return view, new_summary, last_human
+
+    logger.info(
+        "compaction fallback without new summary (codex-local): "
+        "through=%s folded=%s prior_summary=%s",
+        last_human,
+        len(to_fold),
+        bool(summary),
+    )
+    return view, summary, last_human
 
 
 def _is_retryable_llm_502(exc: BaseException) -> bool:
@@ -1989,18 +2369,20 @@ async def call_model(state: State, config):
     logger.info(f"###### call_model ######")
 
     cancel_id = _cancel_id_from_config(config)
+    artifacts = state["artifacts"] if "artifacts" in state else []
+    conversation_summary = state.get("conversation_summary") or ""
+    conversation_summary_through = int(state.get("conversation_summary_through") or 0)
     if run_cancel.is_cancelled(cancel_id):
         logger.info(f"call_model skipped: cancelled ({cancel_id})")
-        artifacts = state["artifacts"] if "artifacts" in state else []
         return {
             "messages": [AIMessage(content="")],
             "artifacts": artifacts,
+            "conversation_summary": conversation_summary,
+            "conversation_summary_through": conversation_summary_through,
         }
 
     last_message = state['messages'][-1]
     logger.info(f"last message: {last_message}")
-    
-    artifacts = state['artifacts'] if 'artifacts' in state else []
 
     cfg = config.get("configurable") or {}
     tools = cfg.get("tools") 
@@ -2062,20 +2444,8 @@ async def call_model(state: State, config):
                 messages.append(msg)
 
         # Cap again so older checkpointer payloads cannot blow the window.
+        # Budget resets on each HumanMessage so earlier turns cannot starve later ones.
         messages = cap_tool_messages(messages)
-
-        max_turns = (
-            config.get("configurable", {}).get("max_turns")
-            or config.get("max_turns")
-            or MAX_CONTEXT_TURNS
-        )
-        trimmed = trim_messages_by_human_turns(messages, max_turns)
-        if len(trimmed) < len(messages):
-            logger.info(
-                f"trimmed messages from {len(messages)} to {len(trimmed)} "
-                f"(max_turns={max_turns})"
-            )
-            messages = trimmed
 
         # Strip thinking/reasoning blocks before Bedrock Claude/Nova (GPT history
         # leaves type='reasoning'; which Bedrock rejects with ValidationException).
@@ -2088,6 +2458,19 @@ async def call_model(state: State, config):
             or chat.uses_bedrock_converse_openai()
         ):
             messages = chat.sanitize_adaptive_thinking_messages(messages)
+
+        # Codex-local compaction: token-threshold summary + recent users +
+        # current-turn tail (checkpointer/UI history unchanged).
+        messages, conversation_summary, conversation_summary_through = (
+            compact_messages_for_model(
+                messages,
+                prior_summary=conversation_summary,
+                prior_through=conversation_summary_through,
+                context_window=get_model_context_window(
+                    active_model_id, active_model_type
+                ),
+            )
+        )
 
         if use_bedrock_cache:
             system_msg = _system_message_with_bedrock_cache(system)
@@ -2173,7 +2556,12 @@ async def call_model(state: State, config):
         err_msg = traceback.format_exc()
         logger.info(f"error message: {err_msg}")
 
-    return {"messages": [response], "artifacts": artifacts}
+    return {
+        "messages": [response],
+        "artifacts": artifacts,
+        "conversation_summary": conversation_summary,
+        "conversation_summary_through": conversation_summary_through,
+    }
 
 async def should_continue(state: State, config) -> Literal["continue", "end"]:
     logger.info(f"###### should_continue ######")

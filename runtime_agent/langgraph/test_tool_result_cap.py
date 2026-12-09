@@ -51,6 +51,40 @@ def test_cap_tool_messages_per_result_and_turn_budget():
     assert any("budget exhausted" in m.content for m in tool_msgs)
 
 
+def test_cap_tool_messages_resets_budget_on_new_human_turn():
+    """Earlier Human turns must not starve later tool results (call_model path)."""
+    turn1_tools = [
+        ToolMessage(content="a" * 40_000, tool_call_id="t1", name="get_raw_text"),
+        ToolMessage(content="b" * 40_000, tool_call_id="t2", name="get_raw_text"),
+        ToolMessage(content="c" * 40_000, tool_call_id="t3", name="get_raw_text"),
+        ToolMessage(content="d" * 40_000, tool_call_id="t4", name="get_raw_text"),
+    ]
+    turn2_body = "important later-turn facts " * 100
+    msgs = [
+        HumanMessage(content="q1"),
+        *turn1_tools,
+        AIMessage(content="a1"),
+        HumanMessage(content="q2"),
+        ToolMessage(
+            content=turn2_body, tool_call_id="t5", name="context_kb_retrieve"
+        ),
+        AIMessage(content="a2"),
+    ]
+    capped = lg.cap_tool_messages(
+        msgs, per_result_max=32_000, turn_max=80_000, summarize=False
+    )
+    turn1_capped = [
+        m for m in capped if isinstance(m, ToolMessage) and m.tool_call_id in {"t1", "t2", "t3", "t4"}
+    ]
+    assert any("budget exhausted" in m.content for m in turn1_capped)
+
+    turn2_tool = next(
+        m for m in capped if isinstance(m, ToolMessage) and m.tool_call_id == "t5"
+    )
+    assert turn2_tool.content == turn2_body
+    assert "budget exhausted" not in turn2_tool.content
+
+
 def test_cap_tool_node_result_dict():
     result = {
         "messages": [
