@@ -1,4 +1,10 @@
-import type { LoadedFile } from "./hooks/useFileUpload";
+export interface LoadedFile {
+  path: string;
+  name: string;
+  size: number;
+  /** Optional URL to open the file in a new tab (e.g. markdown viewer). */
+  viewUrl?: string;
+}
 
 const STORAGE_KEY = "documents:pending-load-file";
 export const DOCUMENTS_ATTACH_FILE_EVENT = "documents:attach-file";
@@ -10,10 +16,12 @@ function normalize(raw: unknown): LoadedFile | null {
   const name = String(item.name || "").trim();
   if (!path || !name) return null;
   const size = Number(item.size);
+  const viewUrl = String(item.viewUrl || "").trim();
   return {
     path,
     name,
     size: Number.isFinite(size) && size > 0 ? size : 0,
+    ...(viewUrl ? { viewUrl } : {}),
   };
 }
 
@@ -26,19 +34,19 @@ export function dispatchAttachFile(file: LoadedFile): void {
   );
 }
 
-/** Stage a Documents markdown path so Load files can attach it without a file picker. */
+/** Stage a Documents markdown path so it survives brief navigation. */
 export function stagePendingLoadFile(file: LoadedFile): void {
   const normalized = normalize(file);
   if (!normalized) return;
   try {
     sessionStorage.setItem(STORAGE_KEY, JSON.stringify(normalized));
   } catch {
-    // Ignore quota / private-mode failures; clipboard copy still works.
+    // Ignore quota / private-mode failures; event attach still works.
   }
 }
 
 /**
- * Documents 「복사」: stage for Load files, attach chip immediately.
+ * Documents 「복사」: stage for chat + attach chip immediately.
  */
 export function copyDocumentForChat(file: LoadedFile): void {
   const normalized = normalize(file);
@@ -47,18 +55,7 @@ export function copyDocumentForChat(file: LoadedFile): void {
   dispatchAttachFile(normalized);
 }
 
-/** Read a staged path without clearing it (for menu hints). */
-export function peekPendingLoadFile(): LoadedFile | null {
-  try {
-    const raw = sessionStorage.getItem(STORAGE_KEY);
-    if (!raw) return null;
-    return normalize(JSON.parse(raw));
-  } catch {
-    return null;
-  }
-}
-
-/** Consume a staged Documents markdown path for Load files attachment. */
+/** Consume a staged Documents markdown path (optional follow-up attach). */
 export function consumePendingLoadFile(): LoadedFile | null {
   try {
     const raw = sessionStorage.getItem(STORAGE_KEY);

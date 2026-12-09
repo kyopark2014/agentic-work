@@ -152,8 +152,8 @@ export function SyncProgressModal({
           <p className="sync-progress-message">{display}</p>
           {busy && (
             <p className="sync-progress-hint">
-              완료될 때까지 이 창을 유지하거나, 사이드바의 Syncing 표시로
-              진행 상태를 확인할 수 있습니다.
+              완료될 때까지 이 창을 유지하거나, 「백그라운드로 계속」으로 닫아도
+              동기화는 이어집니다.
             </p>
           )}
         </div>

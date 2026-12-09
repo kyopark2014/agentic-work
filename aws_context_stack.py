@@ -48,9 +48,9 @@ region = "us-west-2"
 # Main Documents user indexed at install time (ACL ALLOW only for this email).
 CONTEXT_ACL_USER = "kyopark2014@gmail.com"
 
-MANAGED_KB_NAME = "agentic-work-kb"
-# Previous Managed KB name (renamed in place when found).
-MANAGED_KB_NAME_LEGACY = "agentic-work-context"
+MANAGED_KB_NAME = "agentic-work-managed-kb"
+# Previous Managed KB names (renamed in place when found).
+MANAGED_KB_NAME_LEGACY_NAMES = ("agentic-work-kb", "agentic-work-context")
 AGENT_CONTEXT_NAME = "agentic-work-context"
 GLUE_CONNECTION_NAME = "agentic-work-glue-businfo"
 KB_CONNECTION_NAME = "agentic-work-managed-kb"
@@ -123,24 +123,28 @@ def storage_user_id(user_id: str = CONTEXT_ACL_USER) -> str:
 
 
 def docs_prefixes(user_id: str = CONTEXT_ACL_USER) -> List[str]:
-    """S3 prefixes that hold Documents project markdown for *user_id*.
+    """S3 prefixes that hold Documents markdown for *user_id*.
 
-    Paths use the email local-part (stable with app storage). Sync scanned=0
-    was caused by ``inclusionPatterns``, not by ``@`` in prefixes.
+    Flat layout ``{user}/documents/markdown/`` matches aws-context Documents.
+    Legacy projects / session-uploads prefixes are kept for existing objects.
     """
     user = storage_user_id(user_id)
     return [
+        f"{user}/documents/markdown/",
         f"{user}/documents/projects/markdown/",
         f"session-uploads/{user}/documents/projects/markdown/",
     ]
 
 
 def acl_object_key() -> str:
-    return "acl/agentic-work-kb-global-acl.json"
+    return "acl/agentic-work-managed-kb-global-acl.json"
 
 
-def acl_object_key_legacy() -> str:
-    return "acl/agentic-work-context-global-acl.json"
+def acl_object_key_legacy_keys() -> List[str]:
+    return [
+        "acl/agentic-work-kb-global-acl.json",
+        "acl/agentic-work-context-global-acl.json",
+    ]
 
 
 def ensure_global_acl_file(s3, bucket: str, user_id: str = CONTEXT_ACL_USER) -> str:
@@ -168,9 +172,10 @@ def ensure_global_acl_file(s3, bucket: str, user_id: str = CONTEXT_ACL_USER) -> 
         Body=body.encode("utf-8"),
         ContentType="application/json; charset=utf-8",
     )
-    # Best-effort cleanup of the previous ACL object key.
-    legacy_key = acl_object_key_legacy()
-    if legacy_key != key:
+    # Best-effort cleanup of previous ACL object keys.
+    for legacy_key in acl_object_key_legacy_keys():
+        if legacy_key == key:
+            continue
         try:
             s3.delete_object(Bucket=bucket, Key=legacy_key)
         except ClientError:
@@ -352,42 +357,29 @@ def ensure_managed_kb_with_acl(
     acl_uri: str,
     user_id: str = CONTEXT_ACL_USER,
 ) -> Dict[str, str]:
-    """Create/reuse Managed KB + S3 data source with aclEnabled=true."""
+    """Create/reuse Managed KB + S3 data source with aclEnabled=true.
+
+    Legacy names (``agentic-work-kb``, ``agentic-work-context``) are deleted
+    and replaced by a new ``MANAGED_KB_NAME`` KB — not renamed in place.
+    """
     logger.info("[context] Ensuring Managed KB %s (ACL for %s)", MANAGED_KB_NAME, user_id)
     prefixes = docs_prefixes(user_id)
-    def _rename_managed_kb(kb_id: str, details: Dict[str, Any]) -> Dict[str, Any]:
+
+    # Drop legacy Managed KBs so we recreate under the current name.
+    for legacy_name in MANAGED_KB_NAME_LEGACY_NAMES:
+        legacy = find_kb_by_name(bedrock_agent, legacy_name)
+        if not legacy:
+            continue
+        legacy_id = legacy["knowledgeBaseId"]
         logger.info(
-            "  Renaming Managed KB %s (%s) → %s",
-            details.get("name"),
-            kb_id,
+            "  Deleting legacy Managed KB %s (%s) before creating %s",
+            legacy_name,
+            legacy_id,
             MANAGED_KB_NAME,
         )
-        update_kwargs: Dict[str, Any] = {
-            "knowledgeBaseId": kb_id,
-            "name": MANAGED_KB_NAME,
-            "description": (
-                "Managed KB for agentic-work "
-                f"(Documents markdown ACL={user_id})"
-            ),
-            "roleArn": details.get("roleArn") or role_arn,
-            "knowledgeBaseConfiguration": details["knowledgeBaseConfiguration"],
-        }
-        if details.get("storageConfiguration"):
-            update_kwargs["storageConfiguration"] = details["storageConfiguration"]
-        bedrock_agent.update_knowledge_base(**update_kwargs)
-        wait_kb_active(bedrock_agent, kb_id)
-        return bedrock_agent.get_knowledge_base(knowledgeBaseId=kb_id)["knowledgeBase"]
+        _delete_knowledge_base(bedrock_agent, legacy_id)
 
     existing = find_kb_by_name(bedrock_agent, MANAGED_KB_NAME)
-    if not existing:
-        legacy = find_kb_by_name(bedrock_agent, MANAGED_KB_NAME_LEGACY)
-        if legacy:
-            kb_id = legacy["knowledgeBaseId"]
-            details = bedrock_agent.get_knowledge_base(knowledgeBaseId=kb_id)[
-                "knowledgeBase"
-            ]
-            details = _rename_managed_kb(kb_id, details)
-            existing = {"knowledgeBaseId": kb_id, "name": MANAGED_KB_NAME}
     if existing:
         kb_id = existing["knowledgeBaseId"]
         details = bedrock_agent.get_knowledge_base(knowledgeBaseId=kb_id)[
@@ -395,8 +387,6 @@ def ensure_managed_kb_with_acl(
         ]
         kb_type = details.get("knowledgeBaseConfiguration", {}).get("type")
         if kb_type == "MANAGED":
-            if details.get("name") != MANAGED_KB_NAME:
-                details = _rename_managed_kb(kb_id, details)
             wait_kb_active(bedrock_agent, kb_id)
             ds_id = ensure_acl_s3_data_source(
                 bedrock_agent,
@@ -503,10 +493,10 @@ def ensure_acl_s3_data_source(
     prefixes: List[str],
 ) -> str:
     ds_name = f"{MANAGED_KB_NAME}-s3-acl"
-    legacy_ds_name = f"{MANAGED_KB_NAME_LEGACY}-s3-acl"
+    legacy_ds_names = {f"{name}-s3-acl" for name in MANAGED_KB_NAME_LEGACY_NAMES}
     listed = bedrock_agent.list_data_sources(knowledgeBaseId=kb_id, maxResults=100)
     for ds in listed.get("dataSourceSummaries", []):
-        if ds.get("name") not in (ds_name, legacy_ds_name):
+        if ds.get("name") not in (ds_name, *legacy_ds_names):
             continue
         ds_id = ds["dataSourceId"]
         details = bedrock_agent.get_data_source(
@@ -1045,7 +1035,28 @@ def create_glue_connection(context_client, roles: Dict[str, str], bus: Dict[str,
 def create_kb_connection(context_client, roles: Dict[str, str], kb: Dict[str, str]):
     existing = find_connection_by_name(context_client, KB_CONNECTION_NAME)
     if existing:
-        return wait_connection_active(context_client, existing["id"])
+        conn = context_client.get_connection(connectionId=existing["id"])
+        location_arn = (
+            (conn.get("dataSource") or {}).get("location") or {}
+        ).get("arn")
+        if location_arn == kb["knowledge_base_arn"]:
+            return wait_connection_active(context_client, existing["id"])
+        logger.info(
+            "  KB connection points to %s; recreating for %s",
+            location_arn,
+            kb["knowledge_base_arn"],
+        )
+        # Agent Context holds the connection — remove it before deleting.
+        ac = find_agent_context_by_name(context_client, AGENT_CONTEXT_NAME)
+        if ac:
+            context_client.delete_agent_context(agentContextId=ac["id"])
+            wait_gone_agent_context(context_client, ac["id"])
+            logger.info("  ✓ Deleted Agent Context (KB ARN change): %s", ac["id"])
+        context_client.delete_connection(
+            connectionId=existing["id"], deletionMode="DELETE"
+        )
+        wait_gone_connection(context_client, existing["id"])
+        logger.info("  ✓ Deleted stale KB connection: %s", existing["id"])
     resp = context_client.create_connection(
         name=KB_CONNECTION_NAME,
         dataSource={

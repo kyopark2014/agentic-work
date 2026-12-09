@@ -61,18 +61,63 @@ def _simple_markdown_to_html(text: str) -> str:
     return "\n".join(out)
 
 
+
+_FRONTMATTER_RE = re.compile(r"\A---\s*\n.*?\n---\s*\n?", re.DOTALL)
+
+
+def strip_yaml_frontmatter(text: str) -> str:
+    """Drop leading YAML frontmatter for cleaner Documents / artifact preview."""
+    return _FRONTMATTER_RE.sub("", text or "", count=1)
+
+
+def _unique_slugger():
+    seen: dict[str, int] = {}
+
+    def slugify(value: str) -> str:
+        base = re.sub(r"[^\w\- ]+", "", (value or "").strip().lower(), flags=re.UNICODE)
+        base = re.sub(r"\s+", "-", base).strip("-") or "section"
+        n = seen.get(base, 0)
+        seen[base] = n + 1
+        return base if n == 0 else f"{base}-{n}"
+
+    return slugify
+
+
+def add_heading_ids(html_body: str) -> str:
+    slugger = _unique_slugger()
+
+    def repl(match: re.Match[str]) -> str:
+        level, inner = match.group(1), match.group(2)
+        plain = html.unescape(re.sub(r"<[^>]+>", "", inner)).strip()
+        sid = html.escape(slugger(plain), quote=True)
+        return f'<h{level} id="{sid}">{inner}</h{level}>'
+
+    return re.sub(
+        r"<h([1-6])>(.*?)</h\1>",
+        repl,
+        html_body or "",
+        flags=re.IGNORECASE | re.DOTALL,
+    )
+
+
 def markdown_to_safe_html(text: str) -> str:
-    """Best-effort Markdown → HTML without client JS (CSP-safe)."""
+    """Best-effort Markdown → HTML without client JS (CSP-safe).
+
+    Same pipeline as aws-context / ob-note Documents viewer: strip YAML
+    frontmatter, render with python-markdown (tables/fenced code), add heading ids.
+    """
+    prepared = strip_yaml_frontmatter(text or "")
     try:
         import markdown as md_lib  # type: ignore
 
-        return md_lib.markdown(
-            text,
+        body = md_lib.markdown(
+            prepared,
             extensions=["fenced_code", "tables", "nl2br", "sane_lists"],
             output_format="html5",
         )
     except Exception:
-        return _simple_markdown_to_html(text)
+        body = _simple_markdown_to_html(prepared)
+    return add_heading_ids(body)
 
 
 _MARKDOWN_BODY_CSS = """
@@ -82,11 +127,13 @@ _MARKDOWN_BODY_CSS = """
       line-height: 1.6;
       font-size: 15px;
     }
-    .markdown-body h1, .markdown-body h2, .markdown-body h3 {
+    .markdown-body h1, .markdown-body h2, .markdown-body h3,
+    .markdown-body h4, .markdown-body h5, .markdown-body h6 {
       margin: 1.2em 0 0.5em;
       font-weight: 650;
       border-bottom: 1px solid #30363d;
       padding-bottom: 0.3em;
+      scroll-margin-top: 64px;
     }
     .markdown-body p { margin: 0.75em 0; }
     .markdown-body ul, .markdown-body ol { padding-left: 1.5em; }

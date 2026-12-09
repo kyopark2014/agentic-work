@@ -37,7 +37,7 @@ import {
 } from "./sidebarSettings";
 import { dismissMcpAppFullscreen } from "./mcpAppDisplay";
 
-type DrawerKind = "skill" | "mcp" | "model" | "appearance" | "wiki" | "knowledge" | "documents" | null;
+type DrawerKind = "skill" | "mcp" | "model" | "appearance" | "wiki" | "knowledge" | null;
 
 type QueuedMessage = {
   id: string;

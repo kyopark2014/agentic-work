@@ -43,15 +43,19 @@ def _format_references_markdown(references: list) -> str:
         url = (reference.get("url") or "").strip()
         page = reference.get("page")
         page_suffix = f" , {page} page" if page is not None else ""
+        original = (reference.get("original_url") or "").strip()
+        original_suffix = f" [원본 문서]({original})" if original else ""
         if url:
             lines.append(
-                f"{i}. [{title}]({url}){page_suffix} — {content}" if content
-                else f"{i}. [{title}]({url}){page_suffix}"
+                f"{i}. [{title}]({url}){page_suffix} — {content}{original_suffix}"
+                if content
+                else f"{i}. [{title}]({url}){page_suffix}{original_suffix}"
             )
         else:
             lines.append(
-                f"{i}. {title}{page_suffix} — {content}" if content
-                else f"{i}. {title}{page_suffix}"
+                f"{i}. {title}{page_suffix} — {content}{original_suffix}"
+                if content
+                else f"{i}. {title}{page_suffix}{original_suffix}"
             )
     return "\n".join(lines) + "\n"
 

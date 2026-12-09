@@ -22,7 +22,7 @@ logger = logging.getLogger("use-context-mcp")
 
 INSTRUCTIONS = """\
 You query an AWS Context Agent Context that combines:
-- Amazon Bedrock Managed Knowledge Base (agentic-work-kb documents, ACL)
+- Amazon Bedrock Managed Knowledge Base (agentic-work-managed-kb documents, ACL)
 - AWS Glue Data Catalog businfo analytics (prefer businfo_parquet for SQL)
 
 Follow skill://aws-context/SKILL.md. Prefer tools over inventing data.
@@ -117,13 +117,13 @@ def context_kb_retrieve(
     """
     Retrieve Managed KB documents with ACL userContext.
 
-    Required for agentic-work-kb (aclEnabled): pass the login email as user_id
+    Required for agentic-work-managed-kb (aclEnabled): pass the login email as user_id
     (or rely on config context_acl_user). Without it, ACL sources return 0 hits.
 
     query: natural language or keywords (e.g. Entra ID)
     user_id: ACL email (e.g. kyopark2014@gmail.com)
     max_results: 1–50 (default 10)
-    return: JSON {items: [{documentId, uri, text, score}], acl_user}
+    return: JSON {sources[{documentId,title,uri,url,content}], items[{documentId,uri,url,title,text,score}], acl_user}
     """
     try:
         if not (query or "").strip():
@@ -209,8 +209,8 @@ def context_agentic_retrieve(
     """
     High-level natural-language retrieval (AgenticRetrieve).
 
-    Searches the graph and Managed KB, returns an answer plus retrievedContext
-    citations. Use for open questions that need documents and/or structured facts.
+    Searches the graph and Managed KB. Tool result JSON leads with sources
+    (for groundness / UI Reference) + citations + retrievedContext, then answer.
 
     Without TIP, Context AgenticRetrieve omits ACL KB docs; when user_id (or
     config context_acl_user) is set, results are supplemented via Bedrock
@@ -219,7 +219,8 @@ def context_agentic_retrieve(
     message: user question in Korean or English
     session_id: optional session continuity id
     user_id: ACL email for Managed KB supplement (e.g. kyopark2014@gmail.com)
-    return: JSON {answer, citations, retrievedContext, acl_user, kbRetrieveCount}
+    return: JSON {sources[{documentId,title,uri,url,original_url,content}], sourceCount,
+      citations, retrievedContext, answer, acl_user, kbRetrieveCount}
     """
     try:
         if not (message or "").strip():

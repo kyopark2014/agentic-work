@@ -73,12 +73,15 @@ _CONTEXT_KEYS = (
     "kb_connection_arn",
     "knowledge_base_id",
     "knowledge_base_arn",
+    "knowledge_base_name",
     "context_acl_user",
     "glue_database",
     "glue_table",
     "glue_table_arn",
     "glue_query_table",
     "glue_query_table_arn",
+    "sharing_url",
+    "cloudfront_distribution_id",
 )
 
 

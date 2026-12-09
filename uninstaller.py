@@ -1230,6 +1230,7 @@ def delete_knowledge_bases():
             # Delete project KB names: legacy OpenSearch (project_name) and Managed KB.
             kb_names = {
                 project_name,
+                "agentic-work-managed-kb",
                 "agentic-work-kb",
                 "agentic-work-context",
             }
@@ -2719,7 +2720,7 @@ def main():
         "--aws-context-only",
         action="store_true",
         help=(
-            "Delete only the AWS Context stack (Managed KB agentic-work-kb, "
+            "Delete only the AWS Context stack (Managed KB agentic-work-managed-kb, "
             "Agent Context, Glue/KB connections, Context IAM, use-context MCP)."
         ),
     )

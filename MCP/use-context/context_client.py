@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 from datetime import date, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -187,6 +188,399 @@ def search(
     }
 
 
+def _s3_uri_to_http(uri: str | None, sharing_url: str | None) -> str | None:
+    """Map ``s3://bucket/key`` → CloudFront/sharing URL when available."""
+    if not uri or not isinstance(uri, str):
+        return None
+    u = uri.strip()
+    if u.startswith("http://") or u.startswith("https://"):
+        return u
+    if not u.startswith("s3://"):
+        return None
+    rest = u[5:]
+    slash = rest.find("/")
+    if slash < 0:
+        return None
+    key = rest[slash + 1 :]
+    if not key:
+        return None
+    base = (sharing_url or "").rstrip("/")
+    if not base:
+        return None
+    from urllib.parse import quote
+
+    parts = [quote(p, safe="") for p in key.split("/")]
+    return f"{base}/{'/'.join(parts)}"
+
+
+def _title_from_document_id(document_id: str | None) -> str:
+    if not document_id:
+        return "Document"
+    name = str(document_id).rstrip("/").split("/")[-1] or "Document"
+    for suffix in (".md.metadata.json", ".metadata.json"):
+        if name.endswith(suffix):
+            name = name[: -len(suffix)]
+            break
+    return name
+
+
+def _prop_string(props: dict[str, Any], key: str) -> str | None:
+    raw = props.get(key)
+    if isinstance(raw, dict):
+        value = raw.get("stringValue")
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+        return None
+    if isinstance(raw, str) and raw.strip():
+        return raw.strip()
+    return None
+
+
+def _extract_s3_uri(value: str | None) -> str | None:
+    """Return an ``s3://…`` URI embedded in a Context document id / property."""
+    if not value or not isinstance(value, str):
+        return None
+    text = value.strip()
+    if text.startswith("s3://"):
+        return text
+    idx = text.find("s3://")
+    if idx >= 0:
+        return text[idx:]
+    return None
+
+
+def _normalize_original_url(
+    raw: str | None, *, doc_s3_uri: str | None = None
+) -> str | None:
+    """Ensure original_url is a full ``s3://bucket/key`` when possible."""
+    if not raw or not isinstance(raw, str):
+        return None
+    text = raw.strip()
+    if not text:
+        return None
+    if text.startswith("s3://") or text.startswith("http://") or text.startswith(
+        "https://"
+    ):
+        return text
+    # Legacy relative key (e.g. ksdyb/documents/docs/foo.pdf) → s3://bucket/key
+    if doc_s3_uri and doc_s3_uri.startswith("s3://"):
+        rest = doc_s3_uri[5:]
+        slash = rest.find("/")
+        if slash > 0:
+            bucket = rest[:slash]
+            return f"s3://{bucket}/{text.lstrip('/')}"
+    return text
+
+
+def _original_url_by_document(
+    items: list[Any],
+) -> dict[str, str]:
+    """Map markdown/document ``s3://`` URI → ``original_url`` from NODE attributes."""
+    out: dict[str, str] = {}
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        if str(item.get("entityType") or "").upper() != "NODE":
+            continue
+        props = item.get("properties") or {}
+        if not isinstance(props, dict):
+            continue
+        doc_s3 = _extract_s3_uri(
+            _prop_string(props, "documentId")
+            or _prop_string(props, "sourceUri")
+            or _prop_string(props, "url")
+        )
+        attrs_raw = _prop_string(props, "attributes")
+        if not attrs_raw:
+            continue
+        try:
+            attrs = json.loads(attrs_raw)
+        except (json.JSONDecodeError, TypeError):
+            continue
+        if not isinstance(attrs, dict):
+            continue
+        original = _normalize_original_url(
+            attrs.get("original_url")
+            if isinstance(attrs.get("original_url"), str)
+            else None,
+            doc_s3_uri=doc_s3,
+        )
+        if not original:
+            continue
+        keys: list[str] = []
+        if doc_s3:
+            keys.append(doc_s3)
+        # Also index by basename stem so DOCUMENT chunks can match.
+        for key in keys:
+            out[key] = original
+            # match without query / trailing slash variants
+            out[key.rstrip("/")] = original
+    return out
+
+
+def _lookup_original_url(
+    doc_id: str | None, mapping: dict[str, str]
+) -> str | None:
+    if not doc_id:
+        return None
+    key = str(doc_id).strip()
+    if key in mapping:
+        return mapping[key]
+    embedded = _extract_s3_uri(key)
+    if embedded and embedded in mapping:
+        return mapping[embedded]
+    return None
+
+
+def _is_junk_chunk_text(text: str | None) -> bool:
+    """True for Bedrock extracted-text URL blobs / URL-only chunks."""
+    t = (text or "").strip()
+    if not t:
+        return True
+    lower = t.lower()
+    if "fmkb-ing-extracted-text" in lower:
+        return True
+    # Presigned / raw S3 object URLs with little prose.
+    first_line = t.split("\n", 1)[0].strip()
+    if first_line.startswith(("http://", "https://")):
+        remainder = t[len(first_line) :].strip()
+        if not remainder or len(remainder) < 40:
+            return True
+        if "amazonaws.com" in first_line and (
+            "X-Amz-" in first_line or "response-content" in first_line
+        ):
+            return True
+    return False
+
+
+_SOURCE_FILE_RE = re.compile(
+    r'(?m)^source_file:\s*"([^"]+)"\s*$'
+)
+
+
+def _s3_key_parts(s3_uri: str | None) -> tuple[str, list[str]] | None:
+    s3 = _extract_s3_uri(s3_uri)
+    if not s3 or not s3.startswith("s3://"):
+        return None
+    rest = s3[5:]
+    slash = rest.find("/")
+    if slash < 0:
+        return None
+    bucket = rest[:slash]
+    key = rest[slash + 1 :]
+    if not key:
+        return None
+    return bucket, key.split("/")
+
+
+def _looks_like_mistaken_docs_markdown(
+    original: str | None, doc_id: str | None
+) -> bool:
+    """True when original is ``…/docs/<same-stem>.md`` as the markdown docId.
+
+    That pattern usually means a markdown→docs path swap kept the ``.md``
+    extension (or stale ASCII-sanitized KB metadata), not a real upload.
+    """
+    orig_parts = _s3_key_parts(original)
+    doc_parts = _s3_key_parts(doc_id)
+    if not orig_parts or not doc_parts:
+        return False
+    _, o_parts = orig_parts
+    _, d_parts = doc_parts
+    if len(o_parts) < 3 or len(d_parts) < 3:
+        return False
+    if o_parts[-2] != "docs" or d_parts[-2] != "markdown":
+        return False
+    o_name = o_parts[-1]
+    d_name = d_parts[-1]
+    if not o_name.lower().endswith(".md"):
+        return False
+    return o_name == d_name
+
+
+def _infer_original_url_from_markdown(
+    doc_id: str | None, text: str | None = None
+) -> str | None:
+    """Infer ``s3://…/documents/docs/<file>`` from markdown documentId + frontmatter."""
+    parsed = _s3_key_parts(doc_id)
+    if not parsed:
+        return None
+    bucket, parts = parsed
+    # Expect ``{user}/documents/markdown/{stem}.md``
+    if len(parts) < 3 or parts[-2] != "markdown":
+        return None
+    docs_prefix = "/".join(parts[:-2] + ["docs"])
+    source_file = None
+    if text:
+        match = _SOURCE_FILE_RE.search(text)
+        if match:
+            source_file = match.group(1).strip()
+    if not source_file:
+        stem = parts[-1]
+        if stem.endswith(".md"):
+            stem = stem[: -len(".md")]
+        if not stem:
+            return None
+        # Default: PDF extraction pipeline; native .md uploads set source_file.
+        source_file = f"{stem}.pdf"
+    # source_file may already be a relative key; keep basename only.
+    source_file = source_file.replace("\\", "/").split("/")[-1]
+    return f"s3://{bucket}/{docs_prefix}/{source_file}"
+
+
+def _resolve_original_url(
+    doc_id: str | None,
+    *,
+    text: str | None = None,
+    mapping: dict[str, str] | None = None,
+) -> str | None:
+    found = _lookup_original_url(doc_id, mapping or {})
+    if found and not _looks_like_mistaken_docs_markdown(found, doc_id):
+        return found
+    inferred = _infer_original_url_from_markdown(doc_id, text)
+    if inferred:
+        return inferred
+    return found
+
+
+def _slim_retrieved_context(
+    items: list[Any],
+    *,
+    sharing_url: str | None = None,
+    original_url_by_doc: dict[str, str] | None = None,
+) -> list[dict[str, Any]]:
+    """Flatten retrievedContext for tool-result UI (citations / text first)."""
+    mapping = original_url_by_doc or {}
+    out: list[dict[str, Any]] = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        # Skip graph NODE rows — metadata is applied onto DOCUMENT chunks.
+        if str(item.get("entityType") or "").upper() == "NODE":
+            continue
+        content = item.get("content") or {}
+        text = ""
+        mime = None
+        if isinstance(content, dict):
+            text = content.get("text") or ""
+            mime = content.get("mimeType")
+        elif isinstance(content, str):
+            text = content
+        # Drop Bedrock extracted-text URL blobs — they pollute Reference snippets.
+        if _is_junk_chunk_text(text):
+            continue
+        doc_id = item.get("documentId")
+        uri = item.get("uri") or (
+            doc_id if isinstance(doc_id, str) and doc_id.startswith("s3://") else None
+        )
+        original_url = _resolve_original_url(
+            str(uri or doc_id) if (uri or doc_id) else None,
+            text=text,
+            mapping=mapping,
+        )
+        # Document (markdown) URL for the main Reference link; original_url is separate.
+        url = item.get("url") or _s3_uri_to_http(uri or doc_id, sharing_url)
+        entry: dict[str, Any] = {
+            "documentId": doc_id,
+            "entityType": item.get("entityType"),
+            "text": text,
+            "title": item.get("title")
+            or _title_from_document_id(str(doc_id) if doc_id else None),
+        }
+        if uri:
+            entry["uri"] = uri
+        if url:
+            entry["url"] = url
+        if original_url:
+            entry["original_url"] = original_url
+        if mime:
+            entry["mimeType"] = mime
+        for key in ("score", "source", "location"):
+            if item.get(key) is not None:
+                entry[key] = item[key]
+        out.append(entry)
+    return out
+
+
+def _sources_for_groundness(
+    citations: list[Any],
+    retrieved: list[dict[str, Any]],
+    *,
+    sharing_url: str | None = None,
+) -> list[dict[str, Any]]:
+    """Deduped source list for UI ### Reference / model groundness."""
+    by_id: dict[str, dict[str, Any]] = {}
+
+    def _better_snippet(candidate: str, current: str) -> bool:
+        if _is_junk_chunk_text(candidate):
+            return False
+        if _is_junk_chunk_text(current):
+            return True
+        return len(candidate) > len(current)
+
+    def _upsert(
+        doc_id: str | None,
+        *,
+        text: str = "",
+        title: str | None = None,
+        original_url: str | None = None,
+    ) -> None:
+        if not doc_id:
+            return
+        key = str(doc_id)
+        snippet = "" if _is_junk_chunk_text(text) else (text or "")
+        if key not in by_id:
+            uri = key if key.startswith("s3://") else None
+            resolved_original = original_url or _resolve_original_url(
+                key, text=text
+            )
+            url = _s3_uri_to_http(uri or key, sharing_url)
+            entry = {
+                "documentId": key,
+                "title": title or _title_from_document_id(key),
+                "uri": uri,
+                "url": url,
+                "content": snippet[:300],
+            }
+            if resolved_original:
+                entry["original_url"] = resolved_original
+            by_id[key] = entry
+            return
+        existing = by_id[key]
+        if snippet and _better_snippet(snippet, existing.get("content") or ""):
+            existing["content"] = snippet[:300]
+        if title and existing.get("title") in (None, "", "Document"):
+            existing["title"] = title
+        if original_url and not existing.get("original_url"):
+            existing["original_url"] = original_url
+        elif not existing.get("original_url"):
+            inferred = _resolve_original_url(key, text=text)
+            if inferred:
+                existing["original_url"] = inferred
+
+    for item in retrieved:
+        if not isinstance(item, dict):
+            continue
+        _upsert(
+            item.get("documentId") or item.get("uri"),
+            text=str(item.get("text") or ""),
+            title=item.get("title"),
+            original_url=item.get("original_url")
+            if isinstance(item.get("original_url"), str)
+            else None,
+        )
+
+    for cite in citations:
+        if not isinstance(cite, dict):
+            continue
+        for ref in cite.get("references") or []:
+            if not isinstance(ref, dict):
+                continue
+            _upsert(ref.get("documentId") or ref.get("uri"))
+
+    return list(by_id.values())
+
+
 def kb_retrieve(
     query: str,
     *,
@@ -218,6 +612,7 @@ def kb_retrieve(
         userContext={"userId": acl_user},
     )
 
+    sharing_url = (cfg.get("sharing_url") or "").strip() or None
     items: list[dict[str, Any]] = []
     for result in resp.get("retrievalResults") or []:
         content = result.get("content") or {}
@@ -233,20 +628,29 @@ def kb_retrieve(
             doc_id = metadata.get("x-amz-bedrock-kb-source-uri") or metadata.get(
                 "sourceUri"
             )
+        document_id = doc_id or uri or None
+        item_uri = uri or doc_id
         items.append(
             {
-                "documentId": doc_id or uri or None,
-                "uri": uri or doc_id,
+                "documentId": document_id,
+                "uri": item_uri,
+                "url": _s3_uri_to_http(item_uri or document_id, sharing_url),
+                "title": _title_from_document_id(
+                    str(document_id) if document_id else None
+                ),
                 "text": text or "",
                 "score": result.get("score"),
                 "metadata": _jsonable(metadata) if metadata else {},
             }
         )
 
+    sources = _sources_for_groundness([], items, sharing_url=sharing_url)
     return {
         "ok": True,
         "knowledge_base_id": kb_id,
         "acl_user": acl_user,
+        "sourceCount": len(sources),
+        "sources": sources,
         "items": items,
         "retrievedCount": len(items),
     }
@@ -315,6 +719,7 @@ def agentic_retrieve(
 ) -> dict[str, Any]:
     cfg = load_config()
     client = context_client(cfg.get("region"))
+    sharing_url = (cfg.get("sharing_url") or "").strip() or None
     kwargs: dict[str, Any] = {
         "agentContextId": cfg["agent_context_id"],
         "messages": [{"role": "USER", "content": message}],
@@ -322,38 +727,26 @@ def agentic_retrieve(
     if session_id:
         kwargs["sessionId"] = session_id
     resp = client.agentic_retrieve(**kwargs)
-    retrieved = _jsonable(resp.get("retrievedContext") or [])
-    for item in retrieved:
-        content = item.get("content") or {}
-        if isinstance(content, dict) and "text" in content:
-            item["text"] = content.get("text")
-
-    # AgenticRetrieve cannot take userContext; without TIP, ACL KB docs are empty.
-    # Supplement with Bedrock Retrieve + ACL email (same pattern as chat.retrieve).
-    acl_user = resolve_acl_user(user_id)
-    kb_items: list[dict[str, Any]] = []
-    if acl_user and knowledge_base_id(cfg):
-        try:
-            kb = kb_retrieve(message, user_id=acl_user)
-            kb_items = kb.get("items") or []
-            for doc in kb_items:
-                retrieved.append(
-                    {
-                        "documentId": doc.get("documentId") or doc.get("uri"),
-                        "text": doc.get("text") or "",
-                        "score": doc.get("score"),
-                        "source": "bedrock_retrieve_acl",
-                        "uri": doc.get("uri"),
-                    }
-                )
-        except Exception as exc:
-            logger.warning("ACL kb_retrieve supplement failed: %s", exc)
-
+    citations = _jsonable(resp.get("citations") or [])
+    raw_retrieved = _jsonable(resp.get("retrievedContext") or [])
+    original_url_by_doc = _original_url_by_document(raw_retrieved)
+    retrieved = _slim_retrieved_context(
+        raw_retrieved,
+        sharing_url=sharing_url,
+        original_url_by_doc=original_url_by_doc,
+    )
+    sources = _sources_for_groundness(
+        citations, retrieved, sharing_url=sharing_url
+    )
     return {
         "ok": True,
-        "answer": resp.get("answer") or "",
-        "citations": _jsonable(resp.get("citations") or []),
+        "sourceCount": len(sources),
+        "citationCount": len(citations),
+        "retrievedCount": len(retrieved),
+        "sources": sources,
+        "citations": citations,
         "retrievedContext": retrieved,
+        "answer": resp.get("answer") or "",
         "acl_user": acl_user,
         "kbRetrieveCount": len(kb_items),
     }

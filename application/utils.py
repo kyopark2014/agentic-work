@@ -2043,6 +2043,71 @@ def get_contents_type(file_name: str) -> str:
     return content_type
 
 
+def sanitize_data_source_name(name: str) -> str:
+    """Sanitize a name for AWS Bedrock data source: ``([0-9a-zA-Z][_-]?){1,100}``."""
+    import re
+
+    sanitized = re.sub(r"[^0-9a-zA-Z_-]", "", name or "")
+    sanitized = re.sub(r"[_-]{2,}", "-", sanitized)
+    if sanitized and not sanitized[0].isalnum():
+        sanitized = "ds" + sanitized
+    sanitized = sanitized.rstrip("_-")
+    if not sanitized:
+        sanitized = "datasource"
+    pattern = re.compile(r"^([0-9a-zA-Z][_-]?){1,100}$")
+    if not pattern.match(sanitized):
+        safe_name = re.sub(r"[^0-9a-zA-Z]", "", (name or "").lower()) or "datasource"
+        sanitized = safe_name[:100]
+    return sanitized[:100]
+
+
+def ensure_s3_bucket(bucket_name: str | None = None) -> str:
+    """Return configured storage bucket, creating it when missing."""
+    from botocore.exceptions import ClientError
+
+    global s3_bucket
+    name = (bucket_name or s3_bucket or "").strip()
+    if not name:
+        name = f"storage-for-agentic-work-{accountId}-{bedrock_region}"
+    region_name = bedrock_region or "us-west-2"
+    s3_client = boto3.client("s3", region_name=region_name)
+
+    def _create() -> None:
+        logger.info("Creating S3 bucket: %s", name)
+        if region_name == "us-east-1":
+            s3_client.create_bucket(Bucket=name)
+        else:
+            s3_client.create_bucket(
+                Bucket=name,
+                CreateBucketConfiguration={"LocationConstraint": region_name},
+            )
+        s3_client.put_public_access_block(
+            Bucket=name,
+            PublicAccessBlockConfiguration={
+                "BlockPublicAcls": True,
+                "IgnorePublicAcls": True,
+                "BlockPublicPolicy": True,
+                "RestrictPublicBuckets": True,
+            },
+        )
+
+    try:
+        s3_client.head_bucket(Bucket=name)
+        logger.debug("Using existing S3 bucket: %s", name)
+    except ClientError as exc:
+        code = (exc.response.get("Error") or {}).get("Code") or ""
+        if code in ("404", "NoSuchBucket", "NotFound"):
+            _create()
+        elif code in ("403", "AccessDenied"):
+            logger.warning("head_bucket denied for %s; assuming it exists", name)
+        else:
+            raise
+    s3_bucket = name
+    if config.get("s3_bucket") != name:
+        config["s3_bucket"] = name
+    return name
+
+
 def _sanitize_s3_user_segment(user_id: str | None) -> str | None:
     """Return a safe single path segment for per-user S3 folders, or None."""
     return sanitize_user_path_segment(user_id)

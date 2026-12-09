@@ -10323,7 +10323,7 @@ def main():
         
         # 2. Create IAM roles
         # Customer-managed OpenSearch KB is retired; Managed KB role comes from
-        # aws_context_stack (agentic-work-kb). Keep a placeholder for legacy logs.
+        # aws_context_stack (agentic-work-managed-kb). Keep a placeholder for legacy logs.
         knowledge_base_role_arn = ""
         ecs_roles = create_ecs_roles()
         agentcore_memory_role_arn = create_agentcore_memory_role()
@@ -10353,7 +10353,7 @@ def main():
             )
         logger.info(f"IAM roles created...")
 
-        # 3-4. Managed Knowledge Base (agentic-work-kb) via AWS Context stack.
+        # 3-4. Managed Knowledge Base (agentic-work-managed-kb) via AWS Context stack.
         # Replaces OpenSearch Serverless + customer-managed KB named agentic-work.
         opensearch_info = {"name": "", "endpoint": "", "arn": ""}
         aws_context_cfg = None
@@ -10564,7 +10564,7 @@ def main():
                 f"    https://{region}.console.aws.amazon.com/cloudwatch/home"
                 f"?region={region}#dashboards/dashboard/{user_dash}"
             )
-        logger.info(f"  Managed Knowledge Base: agentic-work-kb ({knowledge_base_id})")
+        logger.info(f"  Managed Knowledge Base: agentic-work-managed-kb ({knowledge_base_id})")
         logger.info(f"  Managed KB data source: {data_source_id}")
         logger.info(f"  Managed KB Role: {knowledge_base_role_arn}")
         logger.info(f"  AgentCore Memory Role: {agentcore_memory_role_arn}")

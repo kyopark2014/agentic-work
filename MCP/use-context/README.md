@@ -1,7 +1,7 @@
 # use-context MCP (Skills over MCP)
 
 agentic-work 전용 AWS Context MCP입니다.  
-Managed KB(`agentic-work-kb`, S3 ACL) + Glue `businfo`/`businfo_parquet`를 도구로 노출합니다.
+Managed KB(`agentic-work-managed-kb`, S3 ACL) + Glue `businfo`/`businfo_parquet`를 도구로 노출합니다.
 
 형제 프로젝트 `aws-context/MCP/search-context`와 **이름·Runtime·ECR을 분리**해 충돌을 피합니다.
 

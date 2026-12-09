@@ -359,7 +359,7 @@ def _repo_root() -> str:
 
 
 def get_knowledge_base_name() -> str:
-    """Return Managed KB name (agentic-work-kb), falling back to config / legacy names."""
+    """Return Managed KB name (agentic-work-managed-kb), falling back to config / legacy names."""
     for rel in (
         os.path.join("aws_context_config.json"),
         os.path.join("application", "config.json"),
@@ -376,7 +376,7 @@ def get_knowledge_base_name() -> str:
             pass
 
     # Preferred Managed KB name after OpenSearch customer KB retirement.
-    return "agentic-work-kb"
+    return "agentic-work-managed-kb"
 
     return "langgraph-runtime"
 
