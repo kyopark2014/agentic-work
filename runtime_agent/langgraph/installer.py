@@ -120,6 +120,11 @@ def _discover_llm_wiki_runtime(region: str) -> tuple[str, str] | tuple[None, Non
     return _discover_ob_note_mcp_runtime(region, ("llm_wiki",))
 
 
+def _discover_knowledge_wiki_runtime(region: str) -> tuple[str, str] | tuple[None, None]:
+    """Return ``(arn, streamable-http url)`` for agentic-work knowledge-wiki MCP."""
+    return _discover_ob_note_mcp_runtime(region, ("knowledge_wiki",))
+
+
 def _persist_app_mcp_keys(keys: dict[str, str]) -> None:
     try:
         app_path = os.path.join(_repo_root(), "application", "config.json")
@@ -164,6 +169,9 @@ def _merge_application_config(config: dict) -> dict:
         "llm_wiki_mcp_url",
         "llm_wiki_mcp_runtime_arn",
         "llm_wiki_mcp_region",
+        "knowledge_wiki_mcp_url",
+        "knowledge_wiki_mcp_runtime_arn",
+        "knowledge_wiki_mcp_region",
         "agentcore_websearch_gateway_url",
     ):
         app_value = app_config.get(key)
@@ -364,6 +372,31 @@ def _merge_application_config(config: dict) -> dict:
                     "llm_wiki_mcp_runtime_arn": arn,
                     "llm_wiki_mcp_url": url,
                     "llm_wiki_mcp_region": llm_wiki_region,
+                }
+            )
+
+    knowledge_wiki_region = (
+        updated.get("knowledge_wiki_mcp_region")
+        or updated.get("region")
+        or vault_region
+        or "us-west-2"
+    )
+    if not (
+        updated.get("knowledge_wiki_mcp_url")
+        or updated.get("knowledge_wiki_mcp_runtime_arn")
+    ):
+        arn, url = _discover_knowledge_wiki_runtime(knowledge_wiki_region)
+        if arn and url:
+            updated["knowledge_wiki_mcp_runtime_arn"] = arn
+            updated["knowledge_wiki_mcp_url"] = url
+            updated["knowledge_wiki_mcp_region"] = knowledge_wiki_region
+            changed = True
+            print(f"✓ Discovered knowledge-wiki MCP runtime: {arn}")
+            _persist_app_mcp_keys(
+                {
+                    "knowledge_wiki_mcp_runtime_arn": arn,
+                    "knowledge_wiki_mcp_url": url,
+                    "knowledge_wiki_mcp_region": knowledge_wiki_region,
                 }
             )
 
@@ -707,6 +740,15 @@ def _project_agent_runtime_resource_arns(config) -> list:
     if llm_wiki_arn and llm_wiki_arn not in arns:
         arns.append(llm_wiki_arn)
         endpoint = f"{llm_wiki_arn}/runtime-endpoint/*"
+        if endpoint not in arns:
+            arns.append(endpoint)
+
+    # Remote knowledge-wiki MCP (wiki_search / wiki_read …)
+    knowledge_wiki_arn = (config.get("knowledge_wiki_mcp_runtime_arn") or "").strip()
+    arns.extend(_runtime_arns("knowledge_wiki"))
+    if knowledge_wiki_arn and knowledge_wiki_arn not in arns:
+        arns.append(knowledge_wiki_arn)
+        endpoint = f"{knowledge_wiki_arn}/runtime-endpoint/*"
         if endpoint not in arns:
             arns.append(endpoint)
     return arns
@@ -2591,32 +2633,30 @@ def _agent_runtime_environment_variables(config: dict) -> dict[str, str]:
 
     Always emit the full remote-MCP set. ``update_agent_runtime`` replaces the
     entire ``environmentVariables`` map, so a partial list would wipe the rest.
+
+    AgentCore caps env at 4000 bytes, so we emit each value once (UPPERCASE only)
+    and skip runtime ARNs (URL + region are enough; ARNs live in image config.json).
     """
     env: dict[str, str] = {}
     pairs = (
         ("use_vault_mcp_url", "USE_VAULT_MCP_URL"),
-        ("use_vault_mcp_runtime_arn", "USE_VAULT_MCP_RUNTIME_ARN"),
         ("use_vault_mcp_region", "USE_VAULT_MCP_REGION"),
         ("search_note_mcp_url", "SEARCH_NOTE_MCP_URL"),
-        ("search_note_mcp_runtime_arn", "SEARCH_NOTE_MCP_RUNTIME_ARN"),
         ("search_note_mcp_region", "SEARCH_NOTE_MCP_REGION"),
         ("korea_weather_mcp_url", "KOREA_WEATHER_MCP_URL"),
-        ("korea_weather_mcp_runtime_arn", "KOREA_WEATHER_MCP_RUNTIME_ARN"),
         ("korea_weather_mcp_region", "KOREA_WEATHER_MCP_REGION"),
         ("last30days_mcp_url", "LAST30DAYS_MCP_URL"),
-        ("last30days_mcp_runtime_arn", "LAST30DAYS_MCP_RUNTIME_ARN"),
         ("last30days_mcp_region", "LAST30DAYS_MCP_REGION"),
         ("aws_context_mcp_url", "AWS_CONTEXT_MCP_URL"),
-        ("aws_context_mcp_runtime_arn", "AWS_CONTEXT_MCP_RUNTIME_ARN"),
         ("aws_context_mcp_region", "AWS_CONTEXT_MCP_REGION"),
         ("llm_wiki_mcp_url", "LLM_WIKI_MCP_URL"),
-        ("llm_wiki_mcp_runtime_arn", "LLM_WIKI_MCP_RUNTIME_ARN"),
         ("llm_wiki_mcp_region", "LLM_WIKI_MCP_REGION"),
+        ("knowledge_wiki_mcp_url", "KNOWLEDGE_WIKI_MCP_URL"),
+        ("knowledge_wiki_mcp_region", "KNOWLEDGE_WIKI_MCP_REGION"),
     )
     for cfg_key, env_key in pairs:
         value = (config.get(cfg_key) or "").strip()
         if value:
-            env[cfg_key] = value
             env[env_key] = value
     return env
 

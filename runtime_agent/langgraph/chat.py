@@ -2744,6 +2744,8 @@ def append_tool_guidance_to_prompt(system_prompt: str, mcp_servers: list) -> str
     parallel_tools: list[str] = []
     if "wiki" in selected or "llm-wiki" in selected:
         parallel_tools.append("recall_wiki")
+    if "knowledge-wiki" in selected or "knowledge_wiki" in selected:
+        parallel_tools.append("wiki_search")
     if "tavily" in selected:
         parallel_tools.append("tavily_web_search")
     if "websearch" in selected:
@@ -2803,6 +2805,20 @@ def append_tool_guidance_to_prompt(system_prompt: str, mcp_servers: list) -> str
             f'호출 시 actor_id="{wiki_uid}" 와 question을 반드시 전달하세요. '
             "결과의 excerpt는 source(파일명)와 함께 인용하세요. 결과가 비거나 "
             "그래프가 없다는 오류가 나오면 Settings → Wiki → LLM Wiki → Sync가 필요할 수 있습니다."
+        )
+
+    if "knowledge-wiki" in selected or "knowledge_wiki" in selected:
+        kw_uid = (user_id or "").strip() or "default"
+        extras.append(
+            "Knowledge Wiki(Settings → Wiki → Knowledge Wiki → Distill로 만든 마크다운 위키) 조회는 "
+            "knowledge-wiki MCP의 wiki_* 도구를 사용하세요. "
+            "상세 규칙은 skill://my-knowledge-wiki 또는 Skills over MCP로 로드한 "
+            "my-knowledge-wiki 스킬을 따르세요. "
+            f'모든 wiki_* 호출에 actor_id="{kw_uid}" 를 전달하세요. '
+            "먼저 wiki_search/wiki_grep으로 찾고, 필요 시 wiki_read로 페이지를 읽으세요. "
+            "웹 검색(tavily/websearch)보다 Knowledge Wiki를 우선하고, "
+            "위키에 없으면 'Not in the wiki'라고 말한 뒤 부족한 문서를 밝히세요. "
+            "추측으로 설치 절차를 만들지 마세요."
         )
 
     if "aws-context" in selected or "search-context" in selected:
@@ -2880,6 +2896,25 @@ async def create_agent(
     # mcp
     mcp_json = mcp_config.load_selected_config(mcp_servers)
     # logger.info(f"mcp_json: {mcp_json}")
+    loaded_names = {
+        str(name).strip().lower()
+        for name in ((mcp_json or {}).get("mcpServers") or {})
+    }
+    requested = {str(s).strip().lower() for s in (mcp_servers or []) if str(s).strip()}
+    for alias, canonical in (
+        ("knowledge-wiki", "knowledge-wiki"),
+        ("knowledge_wiki", "knowledge-wiki"),
+        ("llm-wiki", "llm-wiki"),
+        ("wiki", "llm-wiki"),
+        ("aws-context", "aws-context"),
+        ("search-context", "aws-context"),
+    ):
+        if alias in requested and canonical not in loaded_names:
+            logger.warning(
+                "%s was selected in UI but MCP config was empty "
+                "(runtime URL missing / not deployed) — tools will not be available",
+                alias,
+            )
 
     server_params = langgraph_agent.load_multiple_mcp_server_parameters(mcp_json)
 

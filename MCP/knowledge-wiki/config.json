@@ -6,5 +6,12 @@
   "sharing_url": "https://cowork.my-agentic-ai.click",
   "knowledge_wiki_api_url": "https://cowork.my-agentic-ai.click",
   "s3_bucket": "storage-for-agentic-work-262976740991-us-west-2",
-  "knowledge_wiki_default_actor_id": "kyopark2014@gmail.com"
+  "knowledge_wiki_default_actor_id": "kyopark2014@gmail.com",
+  "agent_runtime_role": "arn:aws:iam::262976740991:role/role-knowledge-wiki-mcp-for-agentic-work-us-west-2",
+  "latest_image_tag": "20261212225554",
+  "ecr_repository": "knowledge_wiki",
+  "agent_runtime_arn": "arn:aws:bedrock-agentcore:us-west-2:262976740991:runtime/knowledge_wiki-42Jy89Bytz",
+  "agent_runtime_name": "knowledge_wiki",
+  "knowledge_wiki_mcp_url": "https://bedrock-agentcore.us-west-2.amazonaws.com/runtimes/arn%3Aaws%3Abedrock-agentcore%3Aus-west-2%3A262976740991%3Aruntime%2Fknowledge_wiki-42Jy89Bytz/invocations?qualifier=DEFAULT",
+  "mcp_url": "https://bedrock-agentcore.us-west-2.amazonaws.com/runtimes/arn%3Aaws%3Abedrock-agentcore%3Aus-west-2%3A262976740991%3Aruntime%2Fknowledge_wiki-42Jy89Bytz/invocations?qualifier=DEFAULT"
 }

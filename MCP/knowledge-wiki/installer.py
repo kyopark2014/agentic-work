@@ -42,7 +42,9 @@ logger = logging.getLogger("knowledge-wiki-installer")
 
 script_dir = os.path.dirname(os.path.abspath(__file__))
 config_path = os.path.join(script_dir, "config.json")
-parent_config_path = str(Path(script_dir).resolve().parents[1] / "application" / "config.json")
+_repo_root = Path(script_dir).resolve().parents[1]
+parent_config_path = str(_repo_root / "application" / "config.json")
+langgraph_config_path = str(_repo_root / "runtime_agent" / "langgraph" / "config.json")
 
 MCP_DESCRIPTION = "knowledge-wiki knowledge-wiki Streamable HTTP MCP"
 RUNTIME_PREFIX = "knowledge_wiki"
@@ -144,34 +146,39 @@ def update_config(key: str, value: Any) -> bool:
         return False
 
 
-def sync_parent_config(config: dict[str, Any]) -> None:
-    """Mirror knowledge-wiki MCP keys into application/config.json."""
-    if not os.path.isfile(parent_config_path):
-        print(f"Parent config not found (skip sync): {parent_config_path}")
+def _mirror_mcp_keys(path: str, config: dict[str, Any]) -> None:
+    if not os.path.isfile(path):
+        print(f"Config not found (skip sync): {path}")
         return
-    try:
-        with open(parent_config_path, "r", encoding="utf-8") as f:
-            parent = json.load(f)
-        if not isinstance(parent, dict):
-            return
-        parent[f"{CONFIG_PREFIX}_runtime_arn"] = config.get("agent_runtime_arn")
-        parent[f"{CONFIG_PREFIX}_url"] = config.get("knowledge_wiki_mcp_url") or config.get(
-            "mcp_url"
-        )
-        parent[f"{CONFIG_PREFIX}_role"] = config.get("agent_runtime_role")
-        parent[f"{CONFIG_PREFIX}_ecr_repository"] = config.get("ecr_repository")
-        parent[f"{CONFIG_PREFIX}_image_tag"] = config.get("latest_image_tag")
-        parent[f"{CONFIG_PREFIX}_region"] = config.get("region")
-        # Prefer AgentCore Runtime URL over local :8011 after deploy.
-        parent["knowledge_wiki_local"] = False
-        if config.get("knowledge_wiki_api_url"):
-            parent["knowledge_wiki_api_url"] = config["knowledge_wiki_api_url"]
-        with open(parent_config_path, "w", encoding="utf-8") as f:
-            json.dump(parent, f, indent=2, ensure_ascii=False)
-            f.write("\n")
-        print(f"✓ Synced MCP keys to {parent_config_path}")
-    except Exception as e:
-        print(f"Warning: failed to sync parent config: {e}")
+    with open(path, "r", encoding="utf-8") as f:
+        parent = json.load(f)
+    if not isinstance(parent, dict):
+        return
+    parent[f"{CONFIG_PREFIX}_runtime_arn"] = config.get("agent_runtime_arn")
+    parent[f"{CONFIG_PREFIX}_url"] = config.get("knowledge_wiki_mcp_url") or config.get(
+        "mcp_url"
+    )
+    parent[f"{CONFIG_PREFIX}_role"] = config.get("agent_runtime_role")
+    parent[f"{CONFIG_PREFIX}_ecr_repository"] = config.get("ecr_repository")
+    parent[f"{CONFIG_PREFIX}_image_tag"] = config.get("latest_image_tag")
+    parent[f"{CONFIG_PREFIX}_region"] = config.get("region")
+    # Prefer AgentCore Runtime URL over local :8011 after deploy.
+    parent["knowledge_wiki_local"] = False
+    if config.get("knowledge_wiki_api_url"):
+        parent["knowledge_wiki_api_url"] = config["knowledge_wiki_api_url"]
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(parent, f, indent=2, ensure_ascii=False)
+        f.write("\n")
+    print(f"✓ Synced MCP keys to {path}")
+
+
+def sync_parent_config(config: dict[str, Any]) -> None:
+    """Mirror knowledge-wiki MCP keys into application + langgraph configs."""
+    for path in (parent_config_path, langgraph_config_path):
+        try:
+            _mirror_mcp_keys(path, config)
+        except Exception as e:
+            print(f"Warning: failed to sync {path}: {e}")
 
 
 def mcp_runtime_url(agent_runtime_arn: str, region: str) -> str:

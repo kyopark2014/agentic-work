@@ -722,9 +722,10 @@ def load_config(mcp_type):
     elif mcp_type in ("knowledge-wiki", "knowledge_wiki"):
         mcp_url = get_knowledge_wiki_mcp_url()
         if not mcp_url:
-            logger.info(
+            logger.warning(
                 "knowledge-wiki MCP skipped: deploy MCP/knowledge-wiki/installer.py "
-                "or set knowledge_wiki_mcp_url / KNOWLEDGE_WIKI_LOCAL."
+                "or set knowledge_wiki_mcp_url / KNOWLEDGE_WIKI_LOCAL. "
+                "UI selection alone does not attach tools."
             )
             return {}
         auth_region = (
