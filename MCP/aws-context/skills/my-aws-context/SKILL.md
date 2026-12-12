@@ -1,9 +1,9 @@
 ---
-name: aws-context
+name: my-aws-context
 description: AWS Context Agent Context를 조회합니다. Managed Knowledge Base 문서와 Glue businfo 버스 도착 데이터를 Search·Traverse·ExecuteSql·AgenticRetrieve로 검색할 때 사용합니다. "버스 데이터", "businfo", "지식그래프", "Agent Context", "문서에서 찾아줘", "SQL로 조회" 요청에 사용합니다.
 ---
 
-# aws-context (aws-context MCP skill)
+# my-aws-context (aws-context MCP skill)
 
 AWS Context **Agent Context**에 연결된 두 소스를 조회합니다.
 

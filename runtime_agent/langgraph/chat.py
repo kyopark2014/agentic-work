@@ -2808,8 +2808,8 @@ def append_tool_guidance_to_prompt(system_prompt: str, mcp_servers: list) -> str
     if "aws-context" in selected or "search-context" in selected:
         extras.append(
             "AWS Context(Managed KB + Glue businfo) 조회는 aws-context MCP의 "
-            "context_* 도구를 사용하세요. 상세 규칙은 skill://aws-context 또는 "
-            "Skills over MCP로 로드한 aws-context 스킬을 따르세요. "
+            "context_* 도구를 사용하세요. 상세 규칙은 skill://my-aws-context 또는 "
+            "Skills over MCP로 로드한 my-aws-context 스킬을 따르세요. "
             "스키마는 context_search, 수치는 context_execute_sql(businfo_parquet), "
             "문서 근거는 context_agentic_retrieve를 우선하고 추측으로 값을 만들지 마세요."
         )

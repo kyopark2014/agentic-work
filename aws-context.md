@@ -230,7 +230,7 @@ sequenceDiagram
 1. [policy.md](https://…/markdown/policy.md), …요약… [원본 문서](https://…/docs/policy.pdf)
 ```
 
-스킬 지침(`MCP/aws-context/skills/aws-context/SKILL.md`)도 모델이 `sources`의 title/url만 인용하도록 강제합니다.
+스킬 지침(`MCP/aws-context/skills/my-aws-context/SKILL.md`)도 모델이 `sources`의 title/url만 인용하도록 강제합니다.
 
 ### 코드
 
@@ -241,7 +241,7 @@ sequenceDiagram
 | `application/services/documents_kb.py` | ACL DS sync (`markdown/` prefix) |
 | `MCP/aws-context/context_client.py` | `_sources_for_groundness`, `original_url` 복원, `_s3_uri_to_http` |
 | `MCP/aws-context/mcp_server_aws_context.py` | 도구 docstring (`sources` + `original_url`) |
-| `MCP/aws-context/skills/aws-context/SKILL.md` | Groundness 규칙 |
+| `MCP/aws-context/skills/my-aws-context/SKILL.md` | Groundness 규칙 |
 | `application/tool_result_parsers.py` | `[원본 문서]` Reference 렌더 |
 | `runtime_agent/langgraph/chat.py` | Reference 섹션 생성 |
 

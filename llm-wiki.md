@@ -97,6 +97,8 @@ flowchart TB
 ```
 
 - **증분 Sync이 기본입니다.** 바뀐 파일이 없으면 `No files changed since last run`으로 끝나 상태가 `unchanged`가 됩니다. `full`을 주면 전체를 다시 추출합니다.
+- **변경 판정은 내용 hash(sha256)입니다.** 같은 문서를 다시 올리거나 OCR을 다시 해도 내용이 같으면 `unchanged`입니다. 내용이 바뀐 파일은 이전 노드를 지우고 새로 추출한 결과로 교체합니다(`content_hashes.json`).
+- **추출에 실패한 파일은 다음 Sync에서 다시 시도합니다.** 노드를 하나도 못 만든 파일은 manifest·hash에 기록하지 않습니다. 모든 파일이 실패하면 Sync가 `error`로 끝납니다. LLM이 빈 응답이나 끊긴 JSON을 돌려주면 자동으로 재시도합니다(`GRAPHIFY_LLM_JSON_RETRIES`, 기본 3회).
 - **Documents에서 문서를 지워도** 증분 Sync로는 그래프에서 사라지지 않을 수 있습니다. 그때는 **Rebuild**를 쓰세요.
 - **모델**은 UI에서 고른 이름이 vision(PDF→이미지→LLM)과 시맨틱 추출에 모두 쓰입니다.
 - OCR·Foundation Model Parser 설정은 Documents 쪽 설정을 따릅니다. LLM Wiki에는 별도 설정이 없습니다.
@@ -320,3 +322,12 @@ LLM Wiki와 Knowledge Graph는 시각화(패턴 3종)와 검색 코드(`query_us
 - **그래프 품질은 LLM 추출에 달려 있습니다.** 모델 선택이 결과에 영향을 주고, 같은 문서도 모델에 따라 노드가 달라질 수 있습니다.
 - **Runtime 검색은 미러 사본을 읽습니다.** (`llm-wiki` MCP는 배포돼 있어야 합니다. 미배포면 `wiki`를 켜도 연결되지 않고 건너뜁니다.) Sync 직후 미러가 끝나기 전에는 Runtime이 이전 그래프를 볼 수 있습니다.
 - **S3 Files 마운트 위에서는 미러를 건너뜁니다.** 같은 버킷을 이미 공유하고 있기 때문입니다.
+
+## 질문 답변을 wiki에 저장 (`save_to_wiki`)
+
+`llm-wiki` MCP에는 `recall_wiki` 외에 `save_to_wiki(question, answer, sources, actor_id)`가 있습니다. 에이전트가 `recall_wiki` 근거로 의미 있는 답을 만들었을 때 **사용자 확인 없이 자동으로** 저장합니다.
+
+- 저장 위치: `{user}/documents/llm-wiki/notes/{질문 hash}.md` (같은 질문은 덮어씁니다).
+- 저장 조건(자동 승인 기준): 답변 200자 이상, 근거 `sources`가 있고, "찾지 못했다"류의 답이 아닐 것. 맞지 않으면 `skipped`와 이유를 돌려줍니다.
+- 반영: 다음 Sync(증분)가 `notes/`를 추가 입력으로 읽고, 해당 노드에 `origin: synthesized`를 붙입니다. 답을 합성한 내용이므로 인용은 원문 `source`로 해야 합니다.
+- Runtime 역할에 `notes/*` 경로 `s3:PutObject` 권한이 필요해 `MCP/llm-wiki/installer.py`를 다시 실행(재배포)해야 합니다.

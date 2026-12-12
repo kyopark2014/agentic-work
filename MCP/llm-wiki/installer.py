@@ -284,6 +284,16 @@ def inline_policy_document(config: dict[str, Any]) -> dict[str, Any]:
                 ],
             }
         )
+        statements.append(
+            {
+                "Sid": "WikiNotesWrite",
+                "Effect": "Allow",
+                "Action": ["s3:PutObject"],
+                "Resource": [
+                    f"arn:aws:s3:::{s3_bucket}/*/documents/llm-wiki/notes/*"
+                ],
+            }
+        )
     return {"Version": "2012-10-17", "Statement": statements}
 
 

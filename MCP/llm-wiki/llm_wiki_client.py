@@ -41,6 +41,7 @@ MAX_EXCERPTS = 12
 # the graph was extracted from (used for source excerpts).
 LLM_WIKI_PARTS = ("documents", "llm-wiki")
 MARKDOWN_PARTS = ("documents", "markdown")
+NOTES_DIR = "notes"  # answers saved by save_to_wiki (documents/llm-wiki/notes)
 _MD_EXTS = {".md", ".markdown"}
 _MAX_RAW_BYTES = int(os.environ.get("LLM_WIKI_MAX_RAW_BYTES") or 5 * 1024 * 1024)
 _PULL_TTL_SEC = float(os.environ.get("LLM_WIKI_S3_PULL_TTL_SEC") or "30")
@@ -139,6 +140,8 @@ def _want(rel: str, size: int) -> bool:
     parts = rel.split("/")
     if parts[:2] == list(LLM_WIKI_PARTS):
         sub = parts[2:]
+        if sub and sub[0] == NOTES_DIR:
+            return len(sub) > 1 and Path(rel).suffix.lower() in _MD_EXTS
         if not sub or sub[0] != "graphify-out":
             return False
         if len(sub) > 1 and sub[1] == "cache":
@@ -430,3 +433,92 @@ def recall(
             "Runtime 저장소로 미러링된 뒤 재시도하세요."
         )
     return {"text": []}
+
+
+# ---------------------------------------------------------------------------
+# save_to_wiki: file good answers back into the wiki (auto-approved)
+# ---------------------------------------------------------------------------
+
+_MIN_NOTE_CHARS = int(os.environ.get("LLM_WIKI_NOTE_MIN_CHARS") or "200")
+_MAX_NOTE_CHARS = 20000
+_NEGATIVE_MARKERS = (
+    "찾지 못", "찾을 수 없", "정보가 없", "알 수 없", "그래프가 아직 없",
+    "no relevant", "not found", "could not find", "no information",
+)
+
+
+def _note_rejection(question: str, answer: str, sources: List[str]) -> str | None:
+    """Auto-approval gate. Returns a reason when the answer must not be saved."""
+    if not question:
+        return "question is required"
+    if len(answer) < _MIN_NOTE_CHARS:
+        return f"답변이 너무 짧아 저장하지 않았습니다 (최소 {_MIN_NOTE_CHARS}자)"
+    if not sources:
+        return "근거 source가 없어 저장하지 않았습니다 (recall_wiki 발췌의 source를 넘겨 주세요)"
+    head = answer[:300].lower()
+    if any(m in head for m in _NEGATIVE_MARKERS):
+        return "근거를 찾지 못한 답변은 저장하지 않았습니다"
+    return None
+
+
+def save_note(
+    question: str,
+    answer: str,
+    *,
+    sources: List[str] | None = None,
+    actor_id: str = "",
+) -> Dict[str, Any]:
+    """Save a synthesized answer as ``documents/llm-wiki/notes/<hash>.md``.
+
+    Auto-approved: no user confirmation, but gated by ``_note_rejection``. The
+    same question overwrites its previous note. The next LLM Wiki Sync reads the
+    notes folder as extra corpus and tags the resulting nodes ``origin=synthesized``.
+    """
+    import hashlib
+
+    try:
+        uid = resolve_actor_id(actor_id)
+    except ValueError as exc:
+        return error_result(str(exc))
+
+    question = " ".join((question or "").split())
+    answer = (answer or "").strip()[:_MAX_NOTE_CHARS]
+    srcs = [str(x).strip() for x in (sources or []) if str(x).strip()]
+    reason = _note_rejection(question, answer, srcs)
+    if reason:
+        return {"status": "skipped", "saved": False, "reason": reason}
+
+    digest = hashlib.sha256(question.lower().encode("utf-8")).hexdigest()[:12]
+    rel = f"{NOTES_DIR}/{digest}.md"
+    body = (
+        f"# {question}\n\n"
+        "> origin: synthesized — 질문 답변에서 자동 저장된 노트입니다. 원문이 아닙니다.\n"
+        f"> saved: {datetime.utcnow().strftime('%Y-%m-%dT%H:%M:%SZ')}\n\n"
+        f"{answer}\n\n## 근거 (Sources)\n\n"
+        + "\n".join(f"- {x}" for x in srcs)
+        + "\n"
+    )
+    dest = wiki_root(uid) / rel
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_text(body, encoding="utf-8")
+
+    bucket = s3_bucket_name()
+    if bucket:
+        try:
+            key = f"{user_segment(uid)}/{'/'.join(LLM_WIKI_PARTS)}/{rel}"
+            _s3_client().put_object(
+                Bucket=bucket,
+                Key=key,
+                Body=body.encode("utf-8"),
+                ContentType="text/markdown; charset=utf-8",
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.exception("save_to_wiki upload failed")
+            return error_result(f"노트를 저장하지 못했습니다: {exc}")
+    logger.info("save_to_wiki user=%s note=%s", user_segment(uid), rel)
+    return {
+        "status": "saved",
+        "saved": True,
+        "note": f"documents/llm-wiki/{rel}",
+        "message": "저장했습니다. 다음 Settings → Wiki → LLM Wiki → Sync에서 그래프에 반영됩니다.",
+    }

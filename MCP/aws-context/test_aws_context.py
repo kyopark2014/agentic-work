@@ -348,10 +348,10 @@ def run_local(query: str, message: str, user_id: str = "") -> int:
         entries = getattr(skills, "_entries", [])
         names = [e.name for e in entries]
         print(f"  skills={names}")
-        if "aws-context" in names:
+        if "my-aws-context" in names:
             print("  PASS")
         else:
-            print("  FAIL: aws-context skill not loaded")
+            print("  FAIL: my-aws-context skill not loaded")
             failures += 1
     except Exception as e:
         print(f"  FAIL: {e}")
@@ -604,10 +604,10 @@ async def run_mcp_session(
                     print(f"\nResources ({len(uris)}):")
                     for uri in uris[:20]:
                         print(f"  - {uri}")
-                    if any("skill://aws-context/" in u for u in uris):
+                    if any("skill://my-aws-context/" in u for u in uris):
                         print("  PASS: skill resource listed")
                     else:
-                        print("  WARN: skill://aws-context/… not in list_resources")
+                        print("  WARN: skill://my-aws-context/… not in list_resources")
                 except Exception as e:
                     print(f"\nlist_resources skipped/failed: {e}")
 

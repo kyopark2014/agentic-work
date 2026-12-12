@@ -10,7 +10,7 @@ Managed KB(`agentic-work-managed-kb`, S3 ACL) + Glue `businfo`/`businfo_parquet`
 | MCP name | `aws-context` |
 | Runtime / ECR | `aws_context` |
 | Config keys | `aws_context_mcp_*` |
-| Skill | `skills/aws-context/SKILL.md` (`name: aws-context`) |
+| Skill | `skills/my-aws-context/SKILL.md` (`name: my-aws-context`) |
 
 상세: [`../../aws-context.md`](../../aws-context.md)
 
@@ -96,4 +96,4 @@ python test_aws_context.py --local --query "Entra ID" --message "Entra ID?"
 
 Managed KB는 `aclEnabled`입니다. `user_id`(로그인 이메일) 또는 config `context_acl_user`가 없으면 KB 문서가 0건입니다.
 
-검증 도구는 위 **Tools ↔ API** 표와 동일합니다 (+ skill 카탈로그 `aws-context`).
+검증 도구는 위 **Tools ↔ API** 표와 동일합니다 (+ skill 카탈로그 `my-aws-context`).

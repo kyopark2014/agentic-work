@@ -211,15 +211,25 @@ def extract_chunk(
     # Normalize source_file to absolute paths so graphify cache keys match
     abs_by_name = {p.name: str(p.resolve()) for p in files}
     abs_by_rel = {_rel_path(p, corpus_root): str(p.resolve()) for p in files}
-    for n in data["nodes"]:
-        src = n.get("source_file") or ""
-        n["source_file"] = abs_by_rel.get(src) or abs_by_name.get(Path(src).name) or src
-    for e in data["edges"]:
-        src = e.get("source_file") or ""
-        e["source_file"] = abs_by_rel.get(src) or abs_by_name.get(Path(src).name) or src
-    for h in data["hyperedges"]:
-        src = h.get("source_file") or ""
-        h["source_file"] = abs_by_rel.get(src) or abs_by_name.get(Path(src).name) or src
+
+    def _fix_src(src: str) -> str:
+        hit = abs_by_rel.get(src) or abs_by_name.get(Path(src).name)
+        if hit:
+            return hit
+        # The model sometimes rewrites non-ASCII filenames (e.g. Korean → hanja
+        # lookalikes). One file in the chunk → unambiguous; otherwise closest name.
+        if len(files) == 1:
+            return str(files[0].resolve())
+        import difflib
+
+        close = difflib.get_close_matches(
+            Path(src).name, list(abs_by_name), n=1, cutoff=0.6
+        )
+        return abs_by_name[close[0]] if close else src
+
+    for coll in ("nodes", "edges", "hyperedges"):
+        for item in data[coll]:
+            item["source_file"] = _fix_src(item.get("source_file") or "")
     return data
 
 

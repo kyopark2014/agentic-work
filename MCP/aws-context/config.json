@@ -23,7 +23,7 @@
   "glue_table_arn": "arn:aws:glue:us-west-2:262976740991:table/businfo/businfo",
   "glue_query_table": "businfo_parquet",
   "glue_query_table_arn": "arn:aws:glue:us-west-2:262976740991:table/businfo/businfo_parquet",
-  "latest_image_tag": "20261212203811",
+  "latest_image_tag": "20261212222035",
   "sharing_url": "https://cowork.my-agentic-ai.click",
   "cloudfront_distribution_id": null,
   "acl_enabled": false,
