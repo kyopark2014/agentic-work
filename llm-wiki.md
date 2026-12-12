@@ -1,7 +1,7 @@
 # agentic-work — LLM Wiki
 
 사용자가 **Documents에 올린 문서**(OCR로 변환된 markdown)를 **LLM으로 읽어 지식 그래프**로 만들고, 그래프 화면과 검색, Agent 도구(`recall_wiki`)로 쓰는 기능입니다.
-소스는 [`llm-wiki/`](llm-wiki/) 폴더에 있고, [`agent-wiki`](../agent-wiki)에서 가져온 기능입니다.
+소스는 [`llm-wiki/`](llm-wiki/) 폴더에 있고, 독립 저장소 [`llm-wiki`](https://github.com/kyopark2014/llm-wiki)와 같은 Wiki 그래프 기능을 agentic-work에 맞게 옮긴 것입니다.
 
 > **knowledge-wiki와 다른 기능입니다.** `knowledge_wiki/`(증류형 markdown wiki)와 `MCP/knowledge-wiki/`는 문서를 사람이 읽는 markdown 페이지로 정리하고, LLM Wiki는 문서를 노드·엣지 **그래프**로 만듭니다. 두 기능은 저장 위치도 코드도 따로입니다. 비교는 [knowledge-wiki와의 차이](#knowledge-wiki와의-차이)를 보세요.
 
@@ -12,7 +12,7 @@
 - [Sync 파이프라인](#sync-파이프라인) · [Sync 동작](#sync-동작-settings--wiki--llm-wiki--sync)
 - [저장 구조](#저장-구조)
 - [화면과 검색](#화면과-검색)
-- [Agent 연동 (MCP `wiki`)](#agent-연동-mcp-wiki)
+- [Agent 연동 (MCP `llm-wiki`)](#agent-연동-mcp-llm-wiki)
 - [API](#api)
 - [현재 구현](#현재-구현)
 - [Knowledge Graph · knowledge-wiki와의 차이](#knowledge-graph--knowledge-wiki와의-차이)
@@ -27,7 +27,7 @@
 1. Settings → **Documents**에 문서를 올리면 OCR로 markdown(`documents/markdown/`)이 만들어집니다. LLM Wiki는 **이 markdown을 그대로 입력**으로 씁니다. 별도로 문서를 모으는 화면은 없습니다.
 2. **Sync**를 누르면 LLM이 문서에서 개념(엔티티)과 관계를 뽑고, 코드는 AST로 구조를 뽑아 하나의 **그래프**로 합칩니다.
 3. 그래프를 클러스터링해 **시각화 HTML**을 만들고, 질문하면 **그래프를 따라가며 관련 원문 발췌**를 돌려줍니다.
-4. 채팅에서 MCP `wiki`를 켜면 Agent가 같은 검색(`recall_wiki`)을 Runtime MCP 도구로 호출합니다.
+4. 채팅에서 MCP `llm-wiki`를 켜면 Agent가 같은 검색(`recall_wiki`)을 Runtime MCP 도구로 호출합니다.
 
 핵심은 **문서 → 그래프 → 질문 시 순회**입니다. 답을 미리 써 두지 않고, 질문이 올 때마다 그래프로 시작 노드를 찾고 원문을 읽어 옵니다. 사용자마다 그래프를 따로 만들고, 채팅 기록으로 만드는 Knowledge Graph와도 분리됩니다.
 
@@ -77,7 +77,7 @@ flowchart TB
 | 2. Sync | **Sync** 클릭 (**Rebuild**면 전체 재추출) | `ensure_wiki_sync`가 job을 만들고 `sync_wiki.py`를 **분리된 서브프로세스**로 실행합니다. 모달을 닫거나 탭을 닫아도 계속 돌고, 진행 상태는 디스크에 저장됩니다. |
 | 3. 후처리 | 없음 | 임베딩 생성(켠 경우) → `{user}/documents/llm-wiki/` 전체를 S3로 미러. |
 | 4. 보기·검색 | **Graph** 열기, 검색어 입력 | `app-graph.html`을 보여 주고, 검색은 `graph.json`을 순회해 발췌를 돌려줍니다. |
-| 5. Agent | MCP에서 `wiki` 켜기 | Agent가 `recall_wiki(question, actor_id)`를 호출하면 llm-wiki Runtime MCP가 S3 미러를 pull해 같은 검색을 실행합니다. |
+| 5. Agent | MCP에서 `llm-wiki` 켜기 | Agent가 `recall_wiki(question, actor_id)`를 호출하면 llm-wiki Runtime MCP가 S3 미러를 pull해 같은 검색을 실행합니다. |
 
 ---
 
@@ -194,7 +194,7 @@ Documents의 OCR markdown을 읽어 지식 그래프를 만들고 S3로 미러�
 
 ## Agent 연동 (MCP `llm-wiki`)
 
-채팅에서 Wiki를 쓰려면 Settings → **MCP**에서 **`wiki`** 를 켭니다. 선택하면 AgentCore Runtime에 배포된 **`llm-wiki` MCP**(`MCP/llm-wiki/`)가 연결됩니다. 예전처럼 Agent 컨테이너 안에서 stdio 프로세스로 띄우지 않고, [`knowledge-wiki`](knowledge-wiki.md)·`aws-context`와 같은 **정식 Runtime MCP**(Streamable HTTP + SigV4)입니다.
+채팅에서 Wiki를 쓰려면 Settings → **MCP**에서 **`llm-wiki`** 를 켭니다. 선택하면 AgentCore Runtime에 배포된 **`llm-wiki` MCP**(`MCP/llm-wiki/`)가 연결됩니다. 예전처럼 Agent 컨테이너 안에서 stdio 프로세스로 띄우지 않고, [`knowledge-wiki`](knowledge-wiki.md)·`aws-context`와 같은 **정식 Runtime MCP**(Streamable HTTP + SigV4)입니다.
 
 | 항목 | 내용 |
 |------|------|
@@ -282,7 +282,7 @@ cd MCP/llm-wiki && python3 uninstaller.py --yes
 | 메뉴 | Settings → Wiki → Sync · Rebuild · Graph · Configure | Settings → Wiki → **LLM Wiki** → **Sync** · Rebuild · Graph |
 | 제거 | | Configure 모달, `/api/wiki/{sources,browse,urls,raw*}`, 채팅의 "Upload to Wiki", `wiki_sources.json` |
 
-유지된 것: API 경로 `/api/wiki/{status,sync,graph,query,pattern}`, UI에서 고르는 MCP 이름 `wiki`. 기존 `{user}/wiki/` 데이터는 이전하지 않으므로 Sync을 다시 실행해야 합니다.
+유지된 것: API 경로 `/api/wiki/{status,sync,graph,query,pattern}`, UI에서 고르는 MCP 이름 `llm-wiki`(구 alias `wiki`도 인식). 기존 `{user}/wiki/` 데이터는 이전하지 않으므로 Sync을 다시 실행해야 합니다.
 
 ### 검증한 것
 
@@ -307,7 +307,7 @@ agentic-work에는 "그래프/위키" 계열 기능이 세 개 있습니다.
 | 저장 위치 | `{user}/documents/llm-wiki/` | `{user}/graph/` | `{user}/documents/knowledge-wiki/{docs,wiki,json}/` |
 | 갱신 | Settings → **Wiki → LLM Wiki** → Sync | Settings → **Knowledge** → Sync | Settings → **Wiki → Knowledge Wiki** → Distill |
 | API | `/api/wiki/*` | `/api/graph/*` | `/api/knowledge-wiki/*` |
-| Agent MCP | `wiki` → `llm-wiki` Runtime MCP → `recall_wiki` | `graph memory` → `recall_graph_memory` | `knowledge-wiki` → `wiki_read`/`wiki_search`/`wiki_grep`/`wiki_distill` |
+| Agent MCP | `llm-wiki` Runtime MCP → `recall_wiki` | `graph memory` → `recall_graph_memory` | `knowledge-wiki` → `wiki_read`/`wiki_search`/`wiki_grep`/`wiki_distill` |
 | 소스 폴더 | `llm-wiki/`, `MCP/llm-wiki/` | `graph/` | `knowledge_wiki/`, `MCP/knowledge-wiki/` |
 
 LLM Wiki와 Knowledge Graph는 시각화(패턴 3종)와 검색 코드(`query_user_graph`)를 공유하지만, 데이터와 저장 위치가 완전히 분리돼 있습니다.
@@ -320,7 +320,7 @@ LLM Wiki와 Knowledge Graph는 시각화(패턴 3종)와 검색 코드(`query_us
 - **Documents OCR이 먼저 끝나 있어야 합니다.** `documents/markdown/`에 `.md`가 없으면 Sync은 "문서 없음"으로 끝납니다. OCR을 자동으로 이어서 돌리지는 않습니다.
 - **코드 폴더·URL은 입력으로 쓸 수 없습니다.** 필요하면 문서로 변환해 Documents에 올려야 합니다.
 - **그래프 품질은 LLM 추출에 달려 있습니다.** 모델 선택이 결과에 영향을 주고, 같은 문서도 모델에 따라 노드가 달라질 수 있습니다.
-- **Runtime 검색은 미러 사본을 읽습니다.** (`llm-wiki` MCP는 배포돼 있어야 합니다. 미배포면 `wiki`를 켜도 연결되지 않고 건너뜁니다.) Sync 직후 미러가 끝나기 전에는 Runtime이 이전 그래프를 볼 수 있습니다.
+- **Runtime 검색은 미러 사본을 읽습니다.** (`llm-wiki` MCP는 배포돼 있어야 합니다. 미배포면 `llm-wiki`를 켜도 연결되지 않고 건너뜁니다.) Sync 직후 미러가 끝나기 전에는 Runtime이 이전 그래프를 볼 수 있습니다.
 - **S3 Files 마운트 위에서는 미러를 건너뜁니다.** 같은 버킷을 이미 공유하고 있기 때문입니다.
 
 ## 질문 답변을 wiki에 저장 (`save_to_wiki`)
