@@ -977,6 +977,19 @@ def get_user_settings_path(user_id: str | None) -> str:
     return os.path.join(SESSION_STORAGE_DIR, segment, "settings.json")
 
 
+# MCP names that were renamed; saved selections are migrated on load.
+_MCP_RENAMES = {"wiki": "llm-wiki"}
+
+
+def _normalize_mcp_list(value: object) -> list[str]:
+    """Normalize a saved MCP selection, mapping renamed MCPs to their new names."""
+    renamed = [
+        _MCP_RENAMES.get(item.strip(), item) if isinstance(item, str) else item
+        for item in (value if isinstance(value, list) else [])
+    ]
+    return _normalize_string_list(renamed)
+
+
 def _normalize_string_list(value: object) -> list[str]:
     """Return a cleaned list of non-empty strings (stable order, no duplicates)."""
     if not isinstance(value, list):
@@ -1031,7 +1044,7 @@ def load_user_settings(user_id: str | None) -> dict[str, object]:
             if "skills" in raw:
                 settings["skills"] = _normalize_string_list(raw.get("skills"))
             if "mcp_servers" in raw:
-                settings["mcp_servers"] = _normalize_string_list(raw.get("mcp_servers"))
+                settings["mcp_servers"] = _normalize_mcp_list(raw.get("mcp_servers"))
             for flag in (
                 "guardrail_enabled",
                 "memory_enabled",
@@ -1085,7 +1098,7 @@ def save_user_settings(user_id: str | None, **updates: object) -> dict[str, obje
         elif key == "skills":
             settings[key] = _normalize_string_list(value)
         elif key == "mcp_servers":
-            settings[key] = _normalize_string_list(value)
+            settings[key] = _normalize_mcp_list(value)
     path = get_user_settings_path(user_id)
     with open(path, "w", encoding="utf-8") as f:
         json.dump(settings, f, indent=2, ensure_ascii=False)

@@ -139,6 +139,30 @@ def resolve_bedrock_model_id(model: str) -> str:
     )
 
 
+def get_max_output_tokens(model_id: str = "") -> int:
+    """Match agent chat caps (``runtime_agent/langgraph/chat.get_max_output_tokens``)."""
+    mid = (model_id or "").lower()
+    if "fable" in mid:
+        return 128000
+    if "ergo" in mid:
+        return 128000
+    if "claude-sonnet-5" in mid or "claude-5-sonnet" in mid:
+        return 128000
+    if "claude-opus-5" in mid or "claude-5-opus" in mid:
+        return 128000
+    if "claude-opus-4-6" in mid or "claude-opus-4-7" in mid or "claude-opus-4-8" in mid:
+        return 128000
+    if "claude-opus-4-5" in mid:
+        return 64000
+    if "claude-opus-4" in mid or "claude-4-opus" in mid:
+        return 32000
+    if "claude-sonnet-4" in mid or "claude-4-sonnet" in mid or "claude-haiku-4" in mid:
+        return 64000
+    if "kimi" in mid or "moonshot" in mid:
+        return 16384
+    return 8192
+
+
 def _model_family(model: str) -> str:
     """Heuristic provider family for request-option adaptation."""
     m = model.lower()
@@ -199,12 +223,14 @@ def _completion_kwargs(
     *,
     temperature: float | None,
     use_json_object: bool,
+    max_tokens: int | None = None,
 ) -> dict[str, Any]:
     """Build chat.completions kwargs safe for the target model family."""
     family = _model_family(model)
     kwargs: dict[str, Any] = {
         "model": model,
         "messages": messages,
+        "max_tokens": max_tokens if max_tokens is not None else get_max_output_tokens(model),
     }
 
     # Newer Claude (Opus 4.8+) and some reasoning models reject temperature.
@@ -273,9 +299,12 @@ def _chat_json_bedrock(
         config=Config(retries={"max_attempts": 10}, read_timeout=300),
     )
 
+    max_tokens = get_max_output_tokens(model_id)
     kwargs: dict[str, Any] = {
         "modelId": model_id,
         "messages": converse_messages,
+        # Same output cap as agent chat (Claude 5 → 128k); avoids truncated JSON.
+        "inferenceConfig": {"maxTokens": max_tokens},
     }
     if system:
         kwargs["system"] = system
@@ -330,7 +359,8 @@ def _chat_json_gateway_anthropic(
     )
     kwargs: dict[str, Any] = {
         "model": model,
-        "max_tokens": 8192,
+        # Same output cap as agent chat (Claude 5 → 128k).
+        "max_tokens": get_max_output_tokens(model),
         "messages": anth_messages,
     }
     if system_parts:
