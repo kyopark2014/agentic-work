@@ -27,24 +27,24 @@ workingDir = os.path.dirname(os.path.abspath(__file__))
 # 상위 디렉토리의 contents 폴더 경로 추가
 parent_dir = os.path.dirname(workingDir)
 contents_dir = os.path.join(parent_dir, "contents")
-# agentic-work/MCP/use-context (Skills over MCP for AWS Context)
+# agentic-work/MCP/aws-context (Skills over MCP for AWS Context)
 _agentic_work_root = os.path.dirname(parent_dir)
-use_context_dir = os.path.join(_agentic_work_root, "MCP", "use-context")
-use_context_server = os.path.join(use_context_dir, "mcp_server_use_context.py")
-use_context_local_config = os.path.join(use_context_dir, "config.json")
+aws_context_dir = os.path.join(_agentic_work_root, "MCP", "aws-context")
+aws_context_server = os.path.join(aws_context_dir, "mcp_server_aws_context.py")
+aws_context_local_config = os.path.join(aws_context_dir, "config.json")
 _aws_context_config = os.path.join(_agentic_work_root, "aws_context_config.json")
 logger.info(f"workingDir: {workingDir}")
 logger.info(f"contents_dir: {contents_dir}")
-logger.info(f"use_context_dir: {use_context_dir}")
+logger.info(f"aws_context_dir: {aws_context_dir}")
 
 
 def _resolve_aws_context_config_path() -> str | None:
-    """Prefer a real Agent Context config.json for local stdio use-context."""
+    """Prefer a real Agent Context config.json for local stdio aws-context."""
     env = (os.environ.get("AWS_CONTEXT_CONFIG") or "").strip()
     if env and os.path.isfile(env):
         return env
     for candidate in (
-        use_context_local_config,
+        aws_context_local_config,
         _aws_context_config,
         os.path.join(_agentic_work_root, "application", "config.json"),
         os.path.join(workingDir, "config.json"),
@@ -89,7 +89,7 @@ def get_agentcore_gateway_mcp_url(gateway_name: str, gateway_region: str) -> str
 
 _VAULT_RUNTIME_NAMES = ("use_vault",)
 _SEARCH_NOTE_RUNTIME_NAMES = ("search_note",)
-_USE_CONTEXT_RUNTIME_NAMES = ("use_context",)
+_AWS_CONTEXT_RUNTIME_NAMES = ("aws_context",)
 _KOREA_WEATHER_RUNTIME_NAMES = ("korea_weather",)
 _LAST30DAYS_RUNTIME_NAMES = ("last30days",)
 
@@ -128,9 +128,9 @@ def _find_search_note_runtime_arn(vault_region: str) -> str | None:
     return _find_agent_runtime_arn(vault_region, _SEARCH_NOTE_RUNTIME_NAMES)
 
 
-def _find_use_context_runtime_arn(vault_region: str) -> str | None:
-    """Discover the agentic-work use-context AgentCore Runtime ARN by name prefix."""
-    return _find_agent_runtime_arn(vault_region, _USE_CONTEXT_RUNTIME_NAMES)
+def _find_aws_context_runtime_arn(vault_region: str) -> str | None:
+    """Discover the agentic-work aws-context AgentCore Runtime ARN by name prefix."""
+    return _find_agent_runtime_arn(vault_region, _AWS_CONTEXT_RUNTIME_NAMES)
 
 
 def _runtime_mcp_url_from_arn(arn: str, vault_region: str) -> str:
@@ -215,12 +215,89 @@ def get_search_note_mcp_url() -> str | None:
     return _runtime_mcp_url_from_arn(arn, r)
 
 
-def get_use_context_mcp_url() -> str | None:
-    """Streamable-HTTP URL for agentic-work use-context AgentCore Runtime MCP."""
+def get_llm_wiki_mcp_url() -> str | None:
+    """Streamable-HTTP URL for llm-wiki AgentCore Runtime MCP (IAM SigV4)."""
     configured = (
-        config.get("use_context_mcp_url")
-        or os.environ.get("use_context_mcp_url")
-        or os.environ.get("USE_CONTEXT_MCP_URL")
+        config.get("llm_wiki_mcp_url")
+        or os.environ.get("llm_wiki_mcp_url")
+        or os.environ.get("LLM_WIKI_MCP_URL")
+        or ""
+    ).strip()
+    if configured:
+        return configured
+
+    r = (
+        config.get("llm_wiki_mcp_region")
+        or config.get("region")
+        or region
+        or "us-west-2"
+    )
+    arn = (
+        config.get("llm_wiki_mcp_runtime_arn")
+        or os.environ.get("llm_wiki_mcp_runtime_arn")
+        or os.environ.get("LLM_WIKI_MCP_RUNTIME_ARN")
+        or ""
+    ).strip()
+    if not arn:
+        arn = _find_agent_runtime_arn(r, ("llm_wiki",)) or ""
+        if arn:
+            logger.info(f"Discovered llm-wiki runtime: {arn}")
+            config["llm_wiki_mcp_runtime_arn"] = arn
+            config["llm_wiki_mcp_region"] = r
+    if arn:
+        return _runtime_mcp_url_from_arn(arn, r)
+
+    # Local development: start MCP/llm-wiki on :8012.
+    if (os.environ.get("LLM_WIKI_LOCAL") or "").strip().lower() in {
+        "1", "true", "yes", "on",
+    } or bool(config.get("llm_wiki_local")):
+        return "http://127.0.0.1:8012/mcp"
+    return None
+
+
+def get_knowledge_wiki_mcp_url() -> str | None:
+    """Streamable-HTTP URL for knowledge-wiki MCP (AgentCore Runtime or local)."""
+    configured = (
+        config.get("knowledge_wiki_mcp_url")
+        or os.environ.get("knowledge_wiki_mcp_url")
+        or os.environ.get("KNOWLEDGE_WIKI_MCP_URL")
+        or ""
+    ).strip()
+    if configured:
+        return configured
+
+    arn = (
+        config.get("knowledge_wiki_mcp_runtime_arn")
+        or os.environ.get("knowledge_wiki_mcp_runtime_arn")
+        or ""
+    ).strip()
+    r = (
+        config.get("knowledge_wiki_mcp_region")
+        or config.get("region")
+        or region
+        or "us-west-2"
+    )
+    if not arn:
+        arn = _find_agent_runtime_arn(r, ("knowledge_wiki",)) or ""
+        if arn:
+            config["knowledge_wiki_mcp_runtime_arn"] = arn
+    if arn:
+        return _runtime_mcp_url_from_arn(arn, r)
+
+    # Local development: start MCP/knowledge-wiki on :8011.
+    if (os.environ.get("KNOWLEDGE_WIKI_LOCAL") or "").strip().lower() in {
+        "1", "true", "yes", "on",
+    } or bool(config.get("knowledge_wiki_local")):
+        return "http://127.0.0.1:8011/mcp"
+    return None
+
+
+def get_aws_context_mcp_url() -> str | None:
+    """Streamable-HTTP URL for agentic-work aws-context AgentCore Runtime MCP."""
+    configured = (
+        config.get("aws_context_mcp_url")
+        or os.environ.get("aws_context_mcp_url")
+        or os.environ.get("AWS_CONTEXT_MCP_URL")
         or ""
     ).strip()
     if configured:
@@ -237,36 +314,36 @@ def get_use_context_mcp_url() -> str | None:
             with open(aws_ctx_cfg, encoding="utf-8") as f:
                 data = json.load(f)
             url = (
-                (data.get("use_context_mcp_url") or data.get("mcp_url") or "")
+                (data.get("aws_context_mcp_url") or data.get("mcp_url") or "")
                 .strip()
             )
             if url:
                 return url
-            arn = (data.get("use_context_mcp_runtime_arn") or "").strip()
-            r = data.get("use_context_mcp_region") or data.get("region") or region
+            arn = (data.get("aws_context_mcp_runtime_arn") or "").strip()
+            r = data.get("aws_context_mcp_region") or data.get("region") or region
             if arn:
                 return _runtime_mcp_url_from_arn(arn, r or "us-west-2")
         except Exception as e:
-            logger.warning("Failed reading aws_context_config for use-context: %s", e)
+            logger.warning("Failed reading aws_context_config for aws-context: %s", e)
 
     r = (
-        config.get("use_context_mcp_region")
+        config.get("aws_context_mcp_region")
         or config.get("region")
         or region
         or "us-west-2"
     )
     arn = (
-        config.get("use_context_mcp_runtime_arn")
-        or os.environ.get("use_context_mcp_runtime_arn")
-        or os.environ.get("USE_CONTEXT_MCP_RUNTIME_ARN")
+        config.get("aws_context_mcp_runtime_arn")
+        or os.environ.get("aws_context_mcp_runtime_arn")
+        or os.environ.get("AWS_CONTEXT_MCP_RUNTIME_ARN")
         or ""
     ).strip()
     if not arn:
-        arn = _find_use_context_runtime_arn(r) or ""
+        arn = _find_aws_context_runtime_arn(r) or ""
         if arn:
-            logger.info(f"Discovered use-context runtime: {arn}")
-            config["use_context_mcp_runtime_arn"] = arn
-            config["use_context_mcp_region"] = r
+            logger.info(f"Discovered aws-context runtime: {arn}")
+            config["aws_context_mcp_runtime_arn"] = arn
+            config["aws_context_mcp_region"] = r
     if not arn:
         return None
     return _runtime_mcp_url_from_arn(arn, r)
@@ -578,26 +655,26 @@ def load_config(mcp_type):
         }
 
     elif mcp_type in (
-        "use-context",
-        "use_context",
+        "aws-context",
+        "aws_context",
         "search-context",
         "search_context",
         "aws-context",
         "context",
     ):
-        # Prefer use-context; keep search-context aliases for old UI selections.
-        mcp_url = get_use_context_mcp_url()
+        # Prefer aws-context; keep search-context aliases for old UI selections.
+        mcp_url = get_aws_context_mcp_url()
         if mcp_url:
             auth_region = (
-                config.get("use_context_mcp_region")
+                config.get("aws_context_mcp_region")
                 or config.get("region")
                 or region
                 or "us-west-2"
             )
-            logger.info("Using use-context AgentCore Runtime: %s", mcp_url)
+            logger.info("Using aws-context AgentCore Runtime: %s", mcp_url)
             return {
                 "mcpServers": {
-                    "use-context": {
+                    "aws-context": {
                         "type": "streamable_http",
                         "url": mcp_url,
                         "auth_type": "aws_sigv4",
@@ -606,41 +683,63 @@ def load_config(mcp_type):
                     }
                 }
             }
-        if not os.path.isfile(use_context_server):
+        if not os.path.isfile(aws_context_server):
             logger.error(
-                "use-context MCP skipped: AgentCore URL missing and local "
+                "aws-context MCP skipped: AgentCore URL missing and local "
                 "server not found at %s",
-                use_context_server,
+                aws_context_server,
             )
             return {}
         cfg_path = _resolve_aws_context_config_path()
         if not cfg_path:
             logger.error(
-                "use-context MCP skipped: Agent Context config.json not found. "
+                "aws-context MCP skipped: Agent Context config.json not found. "
                 "Run installer.py --aws-context-only or set AWS_CONTEXT_CONFIG."
             )
             return {}
         env = {
             "AWS_CONTEXT_CONFIG": cfg_path,
-            "PYTHONPATH": use_context_dir,
+            "PYTHONPATH": aws_context_dir,
             "MCP_TRANSPORT": "stdio",
         }
         existing = os.environ.get("PYTHONPATH")
         if existing:
-            env["PYTHONPATH"] = f"{use_context_dir}{os.pathsep}{existing}"
+            env["PYTHONPATH"] = f"{aws_context_dir}{os.pathsep}{existing}"
         logger.info(
-            "Using local use-context stdio MCP (AgentCore not installed) cfg=%s",
+            "Using local aws-context stdio MCP (AgentCore not installed) cfg=%s",
             cfg_path,
         )
         return {
             "mcpServers": {
-                "use-context": {
+                "aws-context": {
                     "command": sys.executable or "python3",
-                    "args": [use_context_server],
+                    "args": [aws_context_server],
                     "env": env,
                 }
             }
         }
+
+    elif mcp_type in ("knowledge-wiki", "knowledge_wiki"):
+        mcp_url = get_knowledge_wiki_mcp_url()
+        if not mcp_url:
+            logger.info(
+                "knowledge-wiki MCP skipped: deploy MCP/knowledge-wiki/installer.py "
+                "or set knowledge_wiki_mcp_url / KNOWLEDGE_WIKI_LOCAL."
+            )
+            return {}
+        auth_region = (
+            config.get("knowledge_wiki_mcp_region")
+            or config.get("region")
+            or region
+            or "us-west-2"
+        )
+        entry: dict = {"type": "streamable_http", "url": mcp_url}
+        # AgentCore Runtime needs SigV4; local http://127.0.0.1 does not.
+        if "127.0.0.1" not in mcp_url and "localhost" not in mcp_url:
+            entry["auth_type"] = "aws_sigv4"
+            entry["auth_region"] = auth_region
+            entry["auth_service"] = "bedrock-agentcore"
+        return {"mcpServers": {"knowledge-wiki": entry}}
 
     elif mcp_type == "noaa":
         return {
@@ -681,19 +780,27 @@ def load_config(mcp_type):
         }
 
 
-    elif mcp_type == "wiki":
-        return {
-            "mcpServers": {
-                "wiki": {
-                    "command": "python",
-                    "args": [f"{workingDir}/mcp_server_wiki.py"],
-                    "env": {
-                        "PYTHONPATH": workingDir,
-                        # AGENTCORE_USER_ID is injected at runtime in chat.create_agent()
-                    },
-                }
-            }
-        }
+    elif mcp_type in ("wiki", "llm-wiki", "llm_wiki"):
+        # LLM Wiki graph search (recall_wiki) runs as an AgentCore Runtime MCP.
+        mcp_url = get_llm_wiki_mcp_url()
+        if not mcp_url:
+            logger.info(
+                "llm-wiki MCP skipped: deploy MCP/llm-wiki/installer.py "
+                "or set llm_wiki_mcp_url / LLM_WIKI_LOCAL."
+            )
+            return {}
+        auth_region = (
+            config.get("llm_wiki_mcp_region")
+            or config.get("region")
+            or region
+            or "us-west-2"
+        )
+        entry: dict = {"type": "streamable_http", "url": mcp_url}
+        if "127.0.0.1" not in mcp_url and "localhost" not in mcp_url:
+            entry["auth_type"] = "aws_sigv4"
+            entry["auth_region"] = auth_region
+            entry["auth_service"] = "bedrock-agentcore"
+        return {"mcpServers": {"llm-wiki": entry}}
 
     elif mcp_type == "pubmed":
         return {

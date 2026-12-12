@@ -1,0 +1,10 @@
+{
+  "projectName": "agentic-work",
+  "project_name": "agentic-work",
+  "region": "us-west-2",
+  "accountId": "262976740991",
+  "sharing_url": "https://cowork.my-agentic-ai.click",
+  "knowledge_wiki_api_url": "https://cowork.my-agentic-ai.click",
+  "s3_bucket": "storage-for-agentic-work-262976740991-us-west-2",
+  "knowledge_wiki_default_actor_id": "kyopark2014@gmail.com"
+}

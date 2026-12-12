@@ -86,7 +86,7 @@ S3 버킷 정책의 “S3 ACL”(공개 읽기 등)과 이름이 비슷하지만
   → markdown sidecar에 accessControlList 기록
   → StartIngestionJob
 
-조회 (use-context)
+조회 (aws-context)
   → Retrieve(userContext.userId=로그인 이메일)
   → Bedrock이 ACL Name 매칭 필터
 ```
@@ -217,7 +217,7 @@ Documents가 OCR markdown 옆에 sidecar를 둡니다.
 ```mermaid
 flowchart LR
   UI["Agent UI<br/>Google 로그인 이메일"]
-  MCP["use-context MCP"]
+  MCP["aws-context MCP"]
   A["Context API<br/>Search / AgenticRetrieve"]
   B["Bedrock Retrieve<br/>userContext.userId"]
   KB["Managed KB<br/>ACL 필터"]
@@ -233,7 +233,7 @@ flowchart LR
 
 ```text
 Agent UI (로그인 이메일)
-  → LangGraph + use-context MCP (AgentCore, SigV4)
+  → LangGraph + aws-context MCP (AgentCore, SigV4)
     → (A) Context API — Search / Traverse / ExecuteSql / AgenticRetrieve
     → (B) bedrock-agent-runtime Retrieve(userContext.userId=이메일)
 ```
@@ -250,7 +250,7 @@ MCP 도구:
 | `context_kb_retrieve` | Bedrock `Retrieve` + `userContext` (ACL 문서 전용) |
 | `context_search` / `context_agentic_retrieve` | Context API + `user_id` 있으면 ACL Retrieve 보강 |
 
-구현: [`MCP/use-context/context_client.py`](MCP/use-context/context_client.py) (`resolve_acl_user`, `kb_retrieve`)
+구현: [`MCP/aws-context/context_client.py`](MCP/aws-context/context_client.py) (`resolve_acl_user`, `kb_retrieve`)
 
 ### 이메일 결정 순서
 
@@ -303,8 +303,8 @@ Bedrock이 청크의 ACL `Name`과 `userId`를 비교해 허용분만 반환합�
 | [`aws_context_stack.py`](aws_context_stack.py) | Managed KB, `aclEnabled` DS, global ACL 업로드 |
 | [`application/services/documents_kb.py`](application/services/documents_kb.py) | per-user DS ensure + ingestion |
 | [`application/utils.py`](application/utils.py) | `.md.metadata.json` + `accessControlList` |
-| [`MCP/use-context/context_client.py`](MCP/use-context/context_client.py) | `resolve_acl_user`, ACL Retrieve, sources |
-| [`MCP/use-context/mcp_server_use_context.py`](MCP/use-context/mcp_server_use_context.py) | `context_kb_retrieve` 등 |
+| [`MCP/aws-context/context_client.py`](MCP/aws-context/context_client.py) | `resolve_acl_user`, ACL Retrieve, sources |
+| [`MCP/aws-context/mcp_server_aws_context.py`](MCP/aws-context/mcp_server_aws_context.py) | `context_kb_retrieve` 등 |
 | [`test_aws_context.py`](test_aws_context.py) | ACL Retrieve 스모크 |
 
 ---
@@ -316,7 +316,7 @@ Bedrock이 청크의 ACL `Name`과 `userId`를 비교해 허용분만 반환합�
 3. DS가 `aclEnabled=true`이고 `markdown/` prefix만 보는지  
 4. 조회 시 `user_id` / `context_acl_user`가 **ACL Name과 동일한 이메일**인지  
 5. `python test_aws_context.py` 또는  
-   `cd MCP/use-context && python test_aws_context.py --local --query "…" --message "…"`  
+   `cd MCP/aws-context && python test_aws_context.py --local --query "…" --message "…"`  
 6. 다른 이메일로 Retrieve하면 해당 사용자 문서가 **0건**인지
 
 ---

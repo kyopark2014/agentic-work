@@ -1489,7 +1489,7 @@ OpenAI Codex **로컬** compaction을 LangGraph/`call_model`에 맞게 이식했
 2. 최근 **HumanMessage**들 — ≤20k tokens, newest-first. 오래된 assistant/tool 본문은 verbatim으로 두지 않고 요약에 흡수
 3. **마지막 HumanMessage → 끝까지** (`current_turn_tail`) — 해당 턴의 `AIMessage` / `ToolMessage` 쌍을 **그대로** 유지
 
-3번은 Codex 원본(최근 user만 유지)과 다른 **필수 적응**입니다. Bedrock/LangGraph는 미해결 `tool_calls`↔`ToolMessage` 쌍이 필요하므로, 방금 받은 `use-context` 등 현재 턴 도구 결과를 요약만으로 대체하면 API 오류나 “본문을 못 봤다” 응답이 납니다.
+3번은 Codex 원본(최근 user만 유지)과 다른 **필수 적응**입니다. Bedrock/LangGraph는 미해결 `tool_calls`↔`ToolMessage` 쌍이 필요하므로, 방금 받은 `aws-context` 등 현재 턴 도구 결과를 요약만으로 대체하면 API 오류나 “본문을 못 봤다” 응답이 납니다.
 
 **동작 단계**
 
@@ -1905,9 +1905,9 @@ owner 스코프와 함께 쓰려면 `andAll`로 조합합니다.
 
 구현 디스패치: [patterns.py](./graph/lib/patterns.py) (`pattern1` \| `pattern2` \| `pattern3`).
 
-## Wiki
+## Wiki (LLM Wiki)
 
-**위키 코퍼스**(`raw` / Sources)를 Sync해 만드는 그래프입니다. 채팅 Knowledge Graph(`.session_storage/{user}/graph/`)와 완전히 분리됩니다. Karpathy의 `/raw` inbox 아이디어를 사용자별 폴더로 구현했으며, 오케스트레이터는 [sync_wiki.py](./graph/sync_wiki.py), 트리거는 Settings → Wiki → **Sync** (`wiki_jobs.py`)입니다.
+**위키 코퍼스**(`raw` / Sources)를 Sync해 만드는 그래프입니다. 채팅 Knowledge Graph(`.session_storage/{user}/graph/`)와 완전히 분리됩니다. Karpathy의 `/raw` inbox 아이디어를 사용자별 폴더로 구현했으며, 오케스트레이터는 [sync_wiki.py](./llm-wiki/sync_wiki.py), 트리거는 Settings → Wiki → **Sync** ([`llm-wiki/wiki_jobs.py`](./llm-wiki/wiki_jobs.py))입니다.
 
 ### Knowledge Graph와의 차이
 
@@ -1989,20 +1989,20 @@ Sync 우선순위: Configure Sources + `raw/`에 파일이 있으면 함께 추�
 2. **순회** — BFS(깊이 3) 또는 DFS(깊이 6), `budget`으로 truncate
 3. **Excerpt** — PDF 등 binary는 `graphify-out/converted/{stem}*.md`를 우선 읽음
 
-### Agent MCP (`wiki`)
+### Agent MCP (`wiki` → `llm-wiki`)
 
-채팅에서 Wiki 코퍼스를 검색하려면 Settings → **MCP**에서 **`wiki`** 를 켭니다.
+채팅에서 Wiki 코퍼스를 검색하려면 Settings → **MCP**에서 **`wiki`** 를 켭니다. AgentCore Runtime에 배포한 **`llm-wiki` MCP**([`MCP/llm-wiki/`](./MCP/llm-wiki))에 연결되는 정식 Runtime MCP입니다(상세: [llm-wiki.md](./llm-wiki.md)).
 
 | MCP | 도구 | 대상 | 동일 HTTP API | 구현 |
 |-----|------|------|---------------|------|
-| **`wiki`** | `recall_wiki(question, mode?, budget?)` | `{user}/wiki/graphify-out/graph.json` | `POST /api/wiki/query` | `runtime_agent/langgraph/mcp_wiki.py` |
-| **`graph memory`** | `recall_graph_memory(...)` | `{user}/graph/out/graph.json` | `POST /api/graph/query` | `mcp_graph_memory.py` |
+| **`wiki`** (`llm-wiki`) | `recall_wiki(question, actor_id, mode?, budget?)` | `{user}/wiki/graphify-out/graph.json` (S3 미러) | `POST /api/wiki/query` | `MCP/llm-wiki/` (Runtime) |
+| **`graph memory`** | `recall_graph_memory(...)` | `{user}/graph/out/graph.json` | `POST /api/graph/query` | `mcp_graph_memory.py` (stdio) |
 
 - `mode`: `"bfs"`(기본) / `"dfs"`, `budget` 기본 2000, 성공 시 excerpt 최대 12개
 - **`wiki`는 MCP에서 직접 선택**합니다. Sync로 `graph.json`이 있어야 검색됩니다
-- AgentCore Runtime은 Sync 후 미러된 `/mnt/workspace/{user}/wiki/`를 읽습니다
+- Runtime MCP는 Sync 후 S3에 미러된 `{user}/wiki/`를 캐시로 pull해 읽습니다. 배포: `cd MCP/llm-wiki && python3 installer.py`
 
-등록: `application/mcp.list` · `runtime_agent/langgraph/mcp.list` + `mcp_config.py` (`"wiki"` → `mcp_server_wiki.py`).
+등록: `application/mcp.list` · `runtime_agent/langgraph/mcp.list` + `mcp_config.py` (`"wiki"`/`"llm-wiki"` → `get_llm_wiki_mcp_url`).
 
 ### API 요약
 

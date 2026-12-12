@@ -65,11 +65,5 @@
     "acl_user": "kyopark2014@gmail.com",
     "tip_enabled": false,
     "notes": "Managed KB ACL disabled for AWS Context demo (aclEnabled=false on per-user DS). Re-enable with installer --enable-kb-acl (recreates DS)."
-  },
-  "use_context_mcp_runtime_arn": "arn:aws:bedrock-agentcore:us-west-2:262976740991:runtime/use_context-CcRixg9QS5",
-  "use_context_mcp_url": "https://bedrock-agentcore.us-west-2.amazonaws.com/runtimes/arn%3Aaws%3Abedrock-agentcore%3Aus-west-2%3A262976740991%3Aruntime%2Fuse_context-CcRixg9QS5/invocations?qualifier=DEFAULT",
-  "use_context_mcp_role": "arn:aws:iam::262976740991:role/role-use-context-mcp-for-agentic-work-us-west-2",
-  "use_context_mcp_ecr_repository": "use_context",
-  "use_context_mcp_image_tag": "20261210034601",
-  "use_context_mcp_region": "us-west-2"
+  }
 }

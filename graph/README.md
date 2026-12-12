@@ -98,13 +98,13 @@ flowchart TB
 
 | 스크립트 | 역할 |
 |----------|------|
-| `sync_wiki.py` | detect → AST → 시맨틱 → cluster → `app-graph.html` |
+| `../llm-wiki/sync_wiki.py` | detect → AST → 시맨틱 → cluster → `app-graph.html` |
 | `pdf2text.py` | PDF→텍스트 (pdfplumber/pypdf 또는 Foundation Model Parser) |
 
 ```bash
 cd agentic-work
-python graph/sync_wiki.py --user ksdyb
-python graph/sync_wiki.py --user ksdyb --full
+python llm-wiki/sync_wiki.py --user ksdyb
+python llm-wiki/sync_wiki.py --user ksdyb --full
 ```
 
 한 번에:

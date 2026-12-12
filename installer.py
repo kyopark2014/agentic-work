@@ -1610,6 +1610,16 @@ def _ecs_agent_runtime_resource_arns() -> List[str]:
             f"arn:aws:bedrock-agentcore:{region}:{account_id}:"
             f"runtime/korea_weather-*/runtime-endpoint/*"
         ),
+        f"arn:aws:bedrock-agentcore:{region}:{account_id}:runtime/llm_wiki",
+        f"arn:aws:bedrock-agentcore:{region}:{account_id}:runtime/llm_wiki-*",
+        (
+            f"arn:aws:bedrock-agentcore:{region}:{account_id}:"
+            f"runtime/llm_wiki/runtime-endpoint/*"
+        ),
+        (
+            f"arn:aws:bedrock-agentcore:{region}:{account_id}:"
+            f"runtime/llm_wiki-*/runtime-endpoint/*"
+        ),
         f"arn:aws:bedrock-agentcore:{region}:{account_id}:runtime/last30days",
         f"arn:aws:bedrock-agentcore:{region}:{account_id}:runtime/last30days-*",
         (
@@ -10198,7 +10208,7 @@ def main():
         action="store_true",
         help=(
             "Install only the AWS Context stack (Managed KB, Glue businfo, "
-            "Agent Context, use-context MCP). Requires the storage S3 bucket."
+            "Agent Context, aws-context MCP). Requires the storage S3 bucket."
         ),
     )
     parser.add_argument(
@@ -10209,7 +10219,7 @@ def main():
     parser.add_argument(
         "--skip-aws-context-mcp",
         action="store_true",
-        help="When installing AWS Context, skip use-context MCP Runtime deploy.",
+        help="When installing AWS Context, skip aws-context MCP Runtime deploy.",
     )
     acl_group = parser.add_mutually_exclusive_group()
     acl_group.add_argument(
@@ -10241,7 +10251,7 @@ def main():
         from aws_context_stack import install_aws_context_stack
 
         cfg = install_aws_context_stack(
-            skip_use_context=args.skip_aws_context_mcp,
+            skip_aws_context=args.skip_aws_context_mcp,
             s3_bucket_name=bucket_name,
             acl_enabled=acl_enabled_arg,
         )
@@ -10250,7 +10260,7 @@ def main():
             "context_knowledge_base_id",
             "context_acl_user",
             "acl_enabled",
-            "use_context_mcp_url",
+            "aws_context_mcp_url",
         ):
             if key == "acl_enabled" or cfg.get(key):
                 logger.info("  %s: %s", key, cfg.get(key))
@@ -10386,7 +10396,7 @@ def main():
             from aws_context_stack import install_aws_context_stack
 
             aws_context_cfg = install_aws_context_stack(
-                skip_use_context=args.skip_aws_context_mcp,
+                skip_aws_context=args.skip_aws_context_mcp,
                 s3_bucket_name=s3_bucket_name or bucket_name,
                 acl_enabled=acl_enabled_arg,
             )
@@ -10605,9 +10615,9 @@ def main():
             logger.info(
                 f"  AWS Context ACL user: {aws_context_cfg.get('context_acl_user')}"
             )
-            if aws_context_cfg.get("use_context_mcp_url"):
+            if aws_context_cfg.get("aws_context_mcp_url"):
                 logger.info(
-                    f"  use-context MCP: {aws_context_cfg.get('use_context_mcp_url')}"
+                    f"  aws-context MCP: {aws_context_cfg.get('aws_context_mcp_url')}"
                 )
         if agentcore_websearch_gateway_info:
             logger.info(

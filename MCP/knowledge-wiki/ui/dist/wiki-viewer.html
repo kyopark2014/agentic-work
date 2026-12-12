@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Knowledge Wiki Graph</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #f6f7f5; --surface: #ffffff; --fg: #1d2420; --muted: #66706a; --line: #d9ddd8; --edge: #b4bcb6;
+      --c0: #1f6f8b; --c1: #c0562b; --c2: #6b8e23; --c3: #8a4fa8; --c4: #b08900; --hub: #55605a; --lone: #8f9892;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #111613; --surface: #181f1b; --fg: #e6ebe7; --muted: #94a09a; --line: #2b352f; --edge: #4a5650;
+        --c0: #5bb8d6; --c1: #f08a5d; --c2: #a5c85a; --c3: #c79ae0; --c4: #e5c34d; --hub: #a3afa8; --lone: #7a847e;
+      }
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--bg); color: var(--fg); font: 13px/1.5 ui-sans-serif, system-ui, -apple-system, sans-serif; }
+    header { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: baseline; padding: 10px 14px; border-bottom: 1px solid var(--line); }
+    header b { font-size: 14px; }
+    #stats, #info { color: var(--muted); font-variant-numeric: tabular-nums; }
+    .stage { position: relative; background: var(--surface); }
+    canvas { display: block; width: 100%; height: 420px; touch-action: none; }
+    html.fs, html.fs body { height: 100%; }
+    html.fs body { display: flex; flex-direction: column; }
+    html.fs .stage { flex: 1; min-height: 0; }
+    html.fs canvas { height: 100%; }
+    .legend { position: absolute; left: 10px; bottom: 8px; right: 10px; display: flex; flex-wrap: wrap; gap: 2px 12px; font-size: 11px; color: var(--muted); pointer-events: none; }
+    .legend i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 4px; }
+    .tip { position: absolute; display: none; pointer-events: none; background: var(--fg); color: var(--bg); font-size: 11px; padding: 3px 7px; border-radius: 5px; white-space: nowrap; }
+    #info { padding: 8px 14px; border-top: 1px solid var(--line); min-height: 34px; overflow-wrap: anywhere; }
+    #info b { color: var(--fg); }
+    #empty { padding: 28px 14px; color: var(--muted); display: none; }
+  </style>
+</head>
+<body>
+  <header><b>Knowledge Wiki 그래프</b><span id="stats">대기 중…</span></header>
+  <div id="empty">그래프로 표시할 위키링크가 없습니다. 먼저 Distill로 위키를 생성하세요.</div>
+  <div class="stage" id="stage">
+    <canvas id="c" aria-label="위키링크 그래프"></canvas>
+    <div class="legend" id="legend"></div>
+    <div class="tip" id="tip"></div>
+  </div>
+  <div id="info">노드를 클릭하면 연결 정보가 표시됩니다.</div>
+  <script>
+    const cv = document.getElementById("c"), ctx = cv.getContext("2d");
+    const tip = document.getElementById("tip"), info = document.getElementById("info");
+    let nodes = [], edges = [], W = 0, H = 0, alpha = 1, drag = null, hover = null, sel = null, ready = false;
+    const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+
+    // MCP Apps: graph data arrives only as ui/notifications/tool-result; structuredContent
+    // is the UI-shaped data, content[0].text is the model-facing JSON fallback.
+    function payload(params) {
+      if (!params || typeof params !== "object") return null;
+      let sc = params.structuredContent;
+      if (!sc) {
+        const t = params.content?.[0]?.text;
+        if (t) { try { sc = JSON.parse(t); } catch (e) {} }
+      }
+      return sc && Array.isArray(sc.nodes) && Array.isArray(sc.edges) ? sc : null;
+    }
+    // A text-only/compact result (server fallback) has counts instead of node/edge arrays:
+    // there is nothing to draw, so say so instead of leaving a blank canvas on "대기 중…".
+    function showUnavailable() {
+      document.getElementById("empty").textContent = "그래프 데이터를 받지 못했습니다. 요약 결과만 전달되어 표시할 수 없습니다.";
+      document.getElementById("empty").style.display = "block";
+      document.getElementById("stage").style.display = "none";
+      document.getElementById("stats").textContent = "표시할 그래프 없음";
+    }
+    function load(d) {
+      resize();
+      const groups = [...new Set(d.nodes.filter(n => n.kind !== "hub" && n.group).map(n => n.group))];
+      const old = new Map(nodes.map(n => [n.id, n]));
+      nodes = d.nodes.map(n => {
+        const o = old.get(n.id);
+        return Object.assign({}, n, { gi: groups.indexOf(n.group), x: o ? o.x : W / 2 + (Math.random() - .5) * 220, y: o ? o.y : H / 2 + (Math.random() - .5) * 160, vx: 0, vy: 0, deg: 0 });
+      });
+      const by = new Map(nodes.map(n => [n.id, n]));
+      edges = d.edges.filter(e => by.has(e.from) && by.has(e.to)).map(e => ({ a: by.get(e.from), b: by.get(e.to) }));
+      edges.forEach(e => { e.a.deg++; e.b.deg++; });
+      document.getElementById("empty").style.display = nodes.length ? "none" : "block";
+      document.getElementById("stage").style.display = nodes.length ? "block" : "none";
+      document.getElementById("stats").textContent = `노드 ${nodes.length} · 엣지 ${edges.length}`;
+      document.getElementById("legend").innerHTML = groups.map((g, i) => `<span><i style="background:var(--c${i % 5})"></i>${g}</span>`).join("")
+        + (nodes.some(n => n.kind === "hub") ? `<span><i style="background:var(--hub)"></i>허브</span>` : "")
+        + (nodes.some(n => n.gi < 0 && n.kind !== "hub") ? `<span><i style="background:var(--lone)"></i>연결 없음</span>` : "");
+      alpha = 1; ready = true;
+      for (let i = 0; i < 250; i++) step();
+    }
+    const color = n => n.kind === "hub" ? css("--hub") : n.gi >= 0 ? css("--c" + (n.gi % 5)) : css("--lone");
+    const rad = n => 5 + Math.min(n.deg, 12) * .9;
+    function resize() {
+      const r = cv.getBoundingClientRect(), d = window.devicePixelRatio || 1;
+      W = r.width || 600; H = r.height || 420; cv.width = W * d; cv.height = H * d; ctx.setTransform(d, 0, 0, d, 0, 0);
+    }
+    function step() {
+      const k = alpha;
+      for (let i = 0; i < nodes.length; i++) for (let j = i + 1; j < nodes.length; j++) {
+        const a = nodes[i], b = nodes[j]; const dx = a.x - b.x, dy = a.y - b.y, d2 = dx * dx + dy * dy + 1;
+        if (d2 > 90000) continue;
+        const d = Math.sqrt(d2), f = 2600 / d2 * k;
+        a.vx += dx / d * f; a.vy += dy / d * f; b.vx -= dx / d * f; b.vy -= dy / d * f;
+      }
+      edges.forEach(e => {
+        const dx = e.b.x - e.a.x, dy = e.b.y - e.a.y, d = Math.hypot(dx, dy) + .01, f = (d - 85) * .03 * k;
+        e.a.vx += dx / d * f; e.a.vy += dy / d * f; e.b.vx -= dx / d * f; e.b.vy -= dy / d * f;
+      });
+      nodes.forEach(n => {
+        n.vx += (W / 2 - n.x) * .004 * k; n.vy += (H / 2 - n.y) * .004 * k;
+        if (n !== drag) { n.x += n.vx; n.y += n.vy; }
+        n.vx *= .6; n.vy *= .6;
+        n.x = Math.min(W - 20, Math.max(20, n.x)); n.y = Math.min(H - 34, Math.max(20, n.y));
+      });
+      alpha = Math.max(.02, alpha * .985);
+    }
+    function draw() {
+      ctx.clearRect(0, 0, W, H);
+      const focus = sel || hover, nb = new Set();
+      if (focus) { nb.add(focus.id); edges.forEach(e => { if (e.a === focus) nb.add(e.b.id); if (e.b === focus) nb.add(e.a.id); }); }
+      ctx.lineWidth = 1; ctx.strokeStyle = css("--edge");
+      edges.forEach(e => {
+        ctx.globalAlpha = focus ? (e.a === focus || e.b === focus ? 1 : .12) : .65;
+        ctx.beginPath(); ctx.moveTo(e.a.x, e.a.y); ctx.lineTo(e.b.x, e.b.y); ctx.stroke();
+      });
+      ctx.font = "11px ui-sans-serif, system-ui, sans-serif"; ctx.textAlign = "center";
+      nodes.forEach(n => {
+        const dim = focus && !nb.has(n.id);
+        ctx.globalAlpha = dim ? .2 : 1;
+        ctx.fillStyle = color(n); ctx.beginPath(); ctx.arc(n.x, n.y, rad(n), 0, 7); ctx.fill();
+        if (n === focus) { ctx.strokeStyle = css("--fg"); ctx.lineWidth = 2; ctx.stroke(); ctx.lineWidth = 1; ctx.strokeStyle = css("--edge"); }
+        if (!dim && (n.deg >= 3 || (focus && nb.has(n.id)))) {
+          ctx.fillStyle = css("--fg"); ctx.fillText(n.id.length > 26 ? n.id.slice(0, 25) + "…" : n.id, n.x, n.y + rad(n) + 12);
+        }
+      });
+      ctx.globalAlpha = 1;
+    }
+    (function loop() { if (ready) { step(); draw(); } requestAnimationFrame(loop); })();
+
+    const pos = ev => { const r = cv.getBoundingClientRect(); return [ev.clientX - r.left, ev.clientY - r.top]; };
+    const pick = (x, y) => { let best = null, bd = 1e9; nodes.forEach(n => { const d = Math.hypot(n.x - x, n.y - y); if (d < rad(n) + 6 && d < bd) { best = n; bd = d; } }); return best; };
+    cv.addEventListener("pointerdown", ev => {
+      const [x, y] = pos(ev), n = pick(x, y);
+      if (n) { drag = n; cv.setPointerCapture(ev.pointerId); alpha = Math.max(alpha, .3); }
+      sel = n; showInfo(n);
+    });
+    cv.addEventListener("pointermove", ev => {
+      const [x, y] = pos(ev);
+      if (drag) { drag.x = x; drag.y = y; alpha = Math.max(alpha, .2); }
+      hover = pick(x, y); cv.style.cursor = hover ? "pointer" : "default";
+      if (hover) { tip.style.display = "block"; tip.textContent = (hover.paths || [hover.path]).join("  ·  "); tip.style.left = Math.min(x + 12, W - 160) + "px"; tip.style.top = (y + 14) + "px"; }
+      else tip.style.display = "none";
+    });
+    cv.addEventListener("pointerup", () => { drag = null; });
+    cv.addEventListener("pointerleave", () => { hover = null; tip.style.display = "none"; });
+    function showInfo(n) {
+      if (!n) { info.textContent = "노드를 클릭하면 연결 정보가 표시됩니다."; return; }
+      const out = edges.filter(e => e.a === n).length, inn = edges.filter(e => e.b === n).length;
+      info.innerHTML = `<b>${n.id}</b> · ${(n.paths || [n.path]).join(", ")} · 나가는 링크 ${out} · 들어오는 링크 ${inn}`;
+    }
+    window.addEventListener("resize", () => { resize(); alpha = Math.max(alpha, .5); reportSize(); });
+    // MCP Apps: tell the host how tall this view is, otherwise it stays at its default (~160px).
+    let rpcId = 0, lastH = 0;
+    const send = (method, params, withId) => {
+      const msg = { jsonrpc: "2.0", method, params };
+      if (withId) msg.id = ++rpcId;
+      parent.postMessage(msg, "*");
+    };
+    function reportSize() {
+      if (document.documentElement.classList.contains("fs")) return;
+      const h = Math.ceil(document.documentElement.getBoundingClientRect().height);
+      if (h > 0 && h !== lastH) { lastH = h; send("ui/notifications/size-changed", { width: Math.ceil(document.documentElement.clientWidth), height: h }); }
+    }
+    const INIT_ID = 1;
+    function applyHostContext(ctx) {
+      if (!ctx || typeof ctx !== "object") return;
+      if (ctx.displayMode) document.documentElement.classList.toggle("fs", ctx.displayMode === "fullscreen");
+      // Host theme tokens (keys include the leading "--"); only known keys, string values.
+      const vars = ctx.styles && ctx.styles.variables;
+      if (vars && typeof vars === "object") {
+        for (const [k, v] of Object.entries(vars)) {
+          if (/^--[\w-]+$/.test(k) && typeof v === "string") document.documentElement.style.setProperty(k, v);
+        }
+      }
+      if (ctx.theme === "light" || ctx.theme === "dark") document.documentElement.style.colorScheme = ctx.theme;
+      resize(); alpha = Math.max(alpha, .5); reportSize();
+    }
+    // Only the embedding host (our parent window) may drive this view.
+    window.addEventListener("message", ev => {
+      if (ev.source !== parent) return;
+      const m = ev.data;
+      if (!m || m.jsonrpc !== "2.0") return;
+      if (m.id === INIT_ID && m.result && !m.method) {          // response to ui/initialize
+        applyHostContext(m.result.hostContext);
+        send("ui/notifications/initialized", {});
+        reportSize();
+        return;
+      }
+      switch (m.method) {
+        case "ui/notifications/host-context-changed":
+          applyHostContext(m.params);
+          break;
+        case "ui/notifications/tool-result": {
+          const d = payload(m.params);
+          if (d) load(d); else showUnavailable();
+          reportSize();
+          break;
+        }
+        case "ui/notifications/tool-input":                      // args only; graph needs the result
+        case "ui/notifications/tool-input-partial":
+        case "ui/notifications/tool-cancelled":
+          break;
+        case "ui/resource-teardown":                             // host is closing this view
+          if (m.id != null) parent.postMessage({ jsonrpc: "2.0", id: m.id, result: {} }, "*");
+          ready = false;
+          break;
+      }
+    });
+    send("ui/initialize", { appInfo: { name: "knowledge-wiki-graph", version: "1.0.0" }, appCapabilities: { availableDisplayModes: ["inline", "fullscreen"] }, protocolVersion: "2026-01-26" }, true);
+    if (typeof ResizeObserver !== "undefined") new ResizeObserver(reportSize).observe(document.body);
+    reportSize();
+  </script>
+</body>
+</html>

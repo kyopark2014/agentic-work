@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Manual smoke tests for AWS Context (use-context client).
+"""Manual smoke tests for AWS Context (aws-context client).
 
 Run from repo:
   cd agentic-work && python3 test_aws_context.py
@@ -13,7 +13,7 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
-CLIENT_DIR = ROOT / "MCP" / "use-context"
+CLIENT_DIR = ROOT / "MCP" / "aws-context"
 if str(CLIENT_DIR) not in sys.path:
     sys.path.insert(0, str(CLIENT_DIR))
 
@@ -26,7 +26,7 @@ QUERY = "Entra ID 사용법?"
 def test_agentic_retrieve_with_acl() -> dict:
     """Call AgenticRetrieve + ACL KB retrieve (userContext) and print summary."""
     acl_user = ctx.resolve_acl_user()
-    print(f"calling use-context agentic_retrieve: {QUERY!r} acl_user={acl_user!r}")
+    print(f"calling aws-context agentic_retrieve: {QUERY!r} acl_user={acl_user!r}")
     t0 = time.time()
     out = ctx.agentic_retrieve(QUERY, user_id=acl_user)
     elapsed = time.time() - t0

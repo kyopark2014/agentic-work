@@ -2240,7 +2240,7 @@ def _unwrap_mcp_tool_json(tool_content):
 
 
 def _references_from_context_payload(payload: dict) -> list:
-    """Build UI Reference rows from use-context / search-context style payloads.
+    """Build UI Reference rows from aws-context / search-context style payloads.
 
     Main link uses the retrieved document (markdown) URL. When ``original_url``
     is present it is converted ``s3://…`` → CloudFront for ``[원본 문서](…)``.
@@ -2433,7 +2433,7 @@ def get_tool_info(tool_name, tool_content):
     urls = []
     content = ""
 
-    # use-context / search-context MCP — AgenticRetrieve + KB retrieve sources
+    # aws-context / search-context MCP — AgenticRetrieve + KB retrieve sources
     if tool_name in (
         "context_agentic_retrieve",
         "context_kb_retrieve",
@@ -2742,7 +2742,7 @@ def append_tool_guidance_to_prompt(system_prompt: str, mcp_servers: list) -> str
         extras.append(skill.MEMORY_RECALL_GUIDANCE)
 
     parallel_tools: list[str] = []
-    if "wiki" in selected:
+    if "wiki" in selected or "llm-wiki" in selected:
         parallel_tools.append("recall_wiki")
     if "tavily" in selected:
         parallel_tools.append("tavily_web_search")
@@ -2795,9 +2795,19 @@ def append_tool_guidance_to_prompt(system_prompt: str, mcp_servers: list) -> str
                 "excerpt에 url이 있으면 [제목](url)로 인용하세요."
             )
 
-    if "use-context" in selected or "search-context" in selected:
+    if "wiki" in selected or "llm-wiki" in selected:
+        wiki_uid = (user_id or "").strip() or "default"
         extras.append(
-            "AWS Context(Managed KB + Glue businfo) 조회는 use-context MCP의 "
+            "업로드한 Wiki 문서(Settings → Wiki Sync로 만든 지식 그래프) 검색은 "
+            "llm-wiki MCP의 `recall_wiki` 도구를 사용하세요. "
+            f'호출 시 actor_id="{wiki_uid}" 와 question을 반드시 전달하세요. '
+            "결과의 excerpt는 source(파일명)와 함께 인용하세요. 결과가 비거나 "
+            "그래프가 없다는 오류가 나오면 Settings → Wiki → Sync가 필요할 수 있습니다."
+        )
+
+    if "aws-context" in selected or "search-context" in selected:
+        extras.append(
+            "AWS Context(Managed KB + Glue businfo) 조회는 aws-context MCP의 "
             "context_* 도구를 사용하세요. 상세 규칙은 skill://aws-context 또는 "
             "Skills over MCP로 로드한 aws-context 스킬을 따르세요. "
             "스키마는 context_search, 수치는 context_execute_sql(businfo_parquet), "
@@ -2879,7 +2889,6 @@ async def create_agent(
     for server_name in (
         "memory",
         "graph memory",
-        "wiki",
         "kb-retriever",
         "knowledge base",
         "imageGeneration",
@@ -3047,7 +3056,7 @@ async def get_or_create_agent(
     """Reuse the previously built LangGraph app/tools when nothing changed.
 
     ``create_agent()`` always rebuilds every MCP client from scratch (which
-    respawns stdio subprocesses such as memory/wiki/kb-retriever). That is
+    respawns stdio subprocesses such as memory/kb-retriever). That is
     correct the first time a microVM handles a session, but on every
     subsequent invoke within the *same* microVM + session, rebuilding is
     pure waste if mcp_servers/skill_list/user_id/session are unchanged.

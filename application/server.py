@@ -17,8 +17,12 @@ from application.api.routes_rag import router as rag_router
 from application.api.routes_admin import router as admin_router
 from application.api.routes_allowlist import router as allowlist_router
 from application.api.routes_graph import router as graph_router
-from application.api.routes_wiki import router as wiki_router
+from application.llm_wiki_loader import load_llm_wiki
+
+load_llm_wiki()
+from llm_wiki.routes_wiki import router as wiki_router  # noqa: E402
 from application.api.routes_documents import router as documents_router
+from application.api.routes_knowledge_wiki import router as knowledge_wiki_router
 from application.api.routes_schedules import router as schedules_router
 from application.api.routes_mcp_apps import router as mcp_apps_router
 from application.security_headers import SecurityHeadersMiddleware
@@ -92,6 +96,7 @@ app.include_router(allowlist_router)
 app.include_router(graph_router)
 app.include_router(wiki_router)
 app.include_router(documents_router)
+app.include_router(knowledge_wiki_router)
 app.include_router(schedules_router)
 app.include_router(mcp_apps_router)
 

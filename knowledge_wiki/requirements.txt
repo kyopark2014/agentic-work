@@ -1,0 +1,8 @@
+# Optional extras for Knowledge Wiki kit (host may already provide these)
+pdfplumber>=0.11.0
+pypdf>=5.0.0
+Pillow>=10.0.0
+# Foundation Model Parser (PDF → page images)
+pymupdf>=1.24.0
+# Host typically provides boto3 + langchain_aws for vision OCR
+boto3>=1.34.0

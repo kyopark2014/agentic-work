@@ -2721,7 +2721,7 @@ def main():
         action="store_true",
         help=(
             "Delete only the AWS Context stack (Managed KB agentic-work-managed-kb, "
-            "Agent Context, Glue/KB connections, Context IAM, use-context MCP)."
+            "Agent Context, Glue/KB connections, Context IAM, aws-context MCP)."
         ),
     )
     parser.add_argument(
@@ -2735,7 +2735,7 @@ def main():
     if args.aws_context_only:
         from aws_context_stack import uninstall_aws_context_stack
 
-        uninstall_aws_context_stack(yes=args.yes, skip_use_context=False)
+        uninstall_aws_context_stack(yes=args.yes, skip_aws_context=False)
         return
     
     logger.info("="*60)
@@ -2765,7 +2765,7 @@ def main():
             try:
                 from aws_context_stack import uninstall_aws_context_stack
 
-                uninstall_aws_context_stack(yes=True, skip_use_context=False)
+                uninstall_aws_context_stack(yes=True, skip_aws_context=False)
             except Exception as e:
                 logger.warning("AWS Context stack uninstall issue (continuing): %s", e)
         else:
