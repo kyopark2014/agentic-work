@@ -331,3 +331,14 @@ LLM Wiki와 Knowledge Graph는 시각화(패턴 3종)와 검색 코드(`query_us
 - 저장 조건(자동 승인 기준): 답변 200자 이상, 근거 `sources`가 있고, "찾지 못했다"류의 답이 아닐 것. 맞지 않으면 `skipped`와 이유를 돌려줍니다.
 - 반영: 다음 Sync(증분)가 `notes/`를 추가 입력으로 읽고, 해당 노드에 `origin: synthesized`를 붙입니다. 답을 합성한 내용이므로 인용은 원문 `source`로 해야 합니다.
 - Runtime 역할에 `notes/*` 경로 `s3:PutObject` 권한이 필요해 `MCP/llm-wiki/installer.py`를 다시 실행(재배포)해야 합니다.
+
+## Sync 추출 실패 원인과 보정
+
+- **증상**: Sync가 `chunk 1 failed: Expecting value … Extracted: 0 nodes`로 끝났습니다.
+- **원인**: gateway Anthropic 경로가 큰 `max_tokens`에서 `Streaming is required` 오류를 냈고, 폴백한 Bedrock에서 모델이 가끔 빈 응답이나 끊긴 JSON을 돌려줬습니다. 그 chunk가 통째로 버려졌습니다.
+- **보정**: `graph/lib/llm.py`가 스트리밍으로 호출하고, 잘못된 JSON이면 자동 재시도합니다. `graph/lib/semantic.py`는 모델이 한글 파일명을 한자 비슷한 글자로 바꿔 쓴 `source_file`을 실제 파일로 되돌립니다(같은 문서의 노드가 여러 파일로 쪼개지던 문제).
+
+## 알려진 한계
+
+- 배포된 `llm_wiki` Runtime에는 `save_to_wiki`가 재배포 전까지 없습니다.
+- `recall_wiki` 발췌에 `notes/`의 합성 노트가 원문처럼 섞일 수 있습니다. 인용은 원문 `source`로 하세요.
