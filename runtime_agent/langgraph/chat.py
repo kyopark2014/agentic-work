@@ -36,7 +36,18 @@ from langchain_core.prompts import MessagesPlaceholder, ChatPromptTemplate
 from langchain_core.output_parsers import StrOutputParser
 from langchain_core.messages import HumanMessage, AIMessage, ToolMessage, AIMessageChunk
 from langchain.mcp import MCPAdapter
+from fastmcp import Client as FastMCPClient
+from mcp.client import advertise as mcp_advertise
 from tool_interceptor import wrap_mcp_tools
+
+# This host renders MCP Apps (``ui://`` resources in a sandboxed iframe, see
+# mcp-apps-host.md). The spec has the client advertise that under
+# ``capabilities.extensions["io.modelcontextprotocol/ui"].mimeTypes`` so servers
+# can choose UI vs. text-only output; without it a server must assume text only.
+MCP_APPS_CLIENT_EXTENSION = mcp_advertise(
+    "io.modelcontextprotocol/ui",
+    {"mimeTypes": ["text/html;profile=mcp-app"]},
+)
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from langgraph.checkpoint.memory import MemorySaver
 
@@ -2912,7 +2923,13 @@ async def create_agent(
         try:
             # One server per adapter so tool names stay unprefixed (MCPConfig
             # fleets prefix as {server}_{tool}).
-            async with MCPAdapter({"mcpServers": {server_name: params}}) as adapter:
+            # Pass a pre-built client so we can advertise MCP Apps support;
+            # MCPAdapter(config) would build one with no extensions.
+            mcp_client = FastMCPClient(
+                {"mcpServers": {server_name: params}},
+                extensions=[MCP_APPS_CLIENT_EXTENSION],
+            )
+            async with MCPAdapter(mcp_client) as adapter:
                 logger.info(f"MCP client initialized for server: {server_name}")
                 mcp_tools = await adapter.list_tools()
                 try:
