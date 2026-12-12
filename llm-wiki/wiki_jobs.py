@@ -497,8 +497,9 @@ def _run_sync(user_id: str, full: bool, model: str | None = None) -> None:
             if empty:
                 state.status = "empty"
                 state.message = (
-                    "동기화할 문서가 없습니다. "
-                    "Wiki → Configure에서 문서를 추가한 뒤 Sync 하세요."
+                    "Sync할 문서가 없습니다. Settings → Documents에서 문서를 "
+                    "추가하고 Sync(OCR)로 markdown을 만든 뒤 "
+                    "Wiki → LLM Wiki → Sync 하세요."
                 )
             elif unchanged:
                 state.status = "unchanged"

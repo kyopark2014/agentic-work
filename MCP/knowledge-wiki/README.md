@@ -59,12 +59,12 @@ and sets `knowledge_wiki_local: false`.
 
 ## Modes
 
-1. **S3** (AgentCore): set `S3_BUCKET` → pull `{user}/knowledge-wiki/` into a local cache, then `wiki_query`
+1. **S3** (AgentCore): set `S3_BUCKET` → pull `{user}/documents/knowledge-wiki/` into a local cache, then `wiki_query`
 2. **HTTP** (optional): `KNOWLEDGE_WIKI_API_URL` → host `/api/knowledge-wiki/*` (distill)
-3. **Filesystem**: `{SESSION_STORAGE_DIR}/{user}/knowledge-wiki/wiki/` when no S3 bucket
+3. **Filesystem**: `{SESSION_STORAGE_DIR}/{user}/documents/knowledge-wiki/` when no S3 bucket
 
 Local host distill/sync publishes the full tree to
-`s3://{bucket}/{user}/knowledge-wiki/`. Runtime MCP does **not** need a public FastAPI.
+`s3://{bucket}/{user}/documents/knowledge-wiki/`. Runtime MCP does **not** need a public FastAPI.
 
 Default `actor_id` fallback: `kyopark2014@gmail.com` (pass login id such as `ksdyb`)
 
@@ -152,7 +152,7 @@ mcp_server_knowledge_wiki.py
        ▼
 wiki_client.call(op, actor_id, ...)
   백엔드 우선순위:
-  1. S3_BUCKET 설정 시  → S3에서 {user}/knowledge-wiki/ pull (TTL 30초 캐시) → 로컬 kit
+  1. S3_BUCKET 설정 시  → S3에서 {user}/documents/knowledge-wiki/ pull (TTL 30초 캐시) → 로컬 kit
   2. KNOWLEDGE_WIKI_API_URL 설정 시  → HTTP REST API (FastAPI host)
   3. 둘 다 없을 때  → SESSION_STORAGE_DIR 로컬 파일시스템 + kit
 ```

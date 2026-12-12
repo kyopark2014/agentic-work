@@ -152,14 +152,11 @@ interface UseFileUploadOptions {
   disabled?: boolean;
   /** Keeps the in-progress upload when the chat screen unmounts. */
   taskId?: string | null;
-  /** UI model name passed to Wiki Sync after raw upload. */
-  syncModel?: string;
 }
 
 export function useFileUpload({
   disabled = false,
   taskId = null,
-  syncModel,
 }: UseFileUploadOptions = {}) {
   const sessionKey = uploadSessionKey(taskId);
   const sessionKeyRef = useRef(sessionKey);
@@ -310,30 +307,6 @@ export function useFileUpload({
     [disabled],
   );
 
-  const uploadWikiFiles = useCallback(
-    async (files: File[], onComplete?: (message: string) => void) => {
-      if (files.length === 0 || disabled || getUploadSession(sessionKeyRef.current).uploading) return;
-      updateUploadSession(sessionKeyRef.current, (prev) => ({
-        ...prev,
-        uploading: true,
-        uploadError: null,
-      }));
-      try {
-        const result = await fileUploadService.uploadToWiki(files, syncModel);
-        onComplete?.(result.message);
-      } catch (err) {
-        console.error("Wiki document upload failed", err);
-        const detail = err instanceof Error ? err.message : "";
-        updateUploadSession(sessionKeyRef.current, (prev) => ({ ...prev, uploadError: detail
-            ? detail.replace(/^Wiki upload failed:\s*/i, "")
-            : "Wiki 업로드에 실패했습니다. 다시 시도해 주세요.", }));
-      } finally {
-        updateUploadSession(sessionKeyRef.current, (prev) => ({ ...prev, uploading: false }));
-      }
-    },
-    [disabled, syncModel],
-  );
-
   const removeAttachment = useCallback((url: string) => {
     updateUploadSession(sessionKeyRef.current, (session) => {
       const prev = session.attachments;
@@ -459,7 +432,6 @@ export function useFileUpload({
     uploadImageFiles,
     loadWorkspaceFiles,
     uploadRagFiles,
-    uploadWikiFiles,
     attachExistingFile,
     removeAttachment,
     removeLoadedFile,

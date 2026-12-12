@@ -26,7 +26,7 @@
 
 일반 RAG는 질문마다 원본 문서에서 조각을 찾아 답합니다. 문서가 길고 서로 모순되면 매번 같은 실수를 반복합니다. Knowledge Wiki는 순서를 바꿉니다.
 
-1. 문서를 올리면 OCR·파싱으로 **markdown**을 만들어 `wiki/`에 둡니다.
+1. 문서를 올리면 OCR·파싱으로 **markdown**을 만들어 `_legacy/markdown/`에 둡니다(웹 메뉴의 Distill은 이 경로가 아니라 Documents의 `documents/markdown/`을 읽습니다).
 2. **Distill**을 실행하면 LLM이 문서에서 **엔티티, 관계, 지표, 미해결 질문**을 뽑아 페이지로 정리하고, 모든 사실에 `[source | as-of]` 출처를 붙입니다.
 3. 질문이 오면 Agent는 원본 PDF가 아니라 **위키만** 읽습니다. `_index.md`에서 시작해 필요한 페이지 한두 개를 열고, 출처를 인용해 답합니다.
 4. 위키에 답이 없으면 지어내지 않고 **"Not in the wiki"**라고 답한 뒤 필요한 문서를 알려 줍니다.
@@ -44,8 +44,8 @@ flowchart TB
     PARSE["OCR · 파싱<br/>(Foundation Model Parser 또는 텍스트 추출)"]
   end
 
-  DOCS[("docs/<br/>원본")]
-  MD[("wiki/{stem}.md<br/>+ .md.metadata.json<br/>json/{stem}.json")]
+  DOCS[("_legacy/docs/<br/>원본")]
+  MD[("_legacy/markdown/{stem}.md<br/>+ .md.metadata.json<br/>_legacy/json/{stem}.json")]
 
   subgraph DIST["2. Distill (사용자가 따로 실행)"]
     E["Extract<br/>배치별 사실 추출 (병렬)"]
@@ -54,8 +54,8 @@ flowchart TB
     O["Organize<br/>병합·인덱스·정리 (단독)"]
   end
 
-  GRAPH[("wiki/<br/>entities · relations · metrics<br/>open_questions · _index.md · SKILL.md")]
-  S3[("S3 publish<br/>{user}/knowledge-wiki/")]
+  GRAPH[("documents/knowledge-wiki/<br/>entities · relations · metrics<br/>open_questions · _index.md · SKILL.md")]
+  S3[("S3 publish<br/>{user}/documents/knowledge-wiki/")]
 
   subgraph USE["3. 조회 (읽기 전용)"]
     API["HTTP /api/knowledge-wiki/wiki/*"]
@@ -77,11 +77,11 @@ flowchart TB
 | 단계 | 사용자가 하는 일 | 서버가 하는 일 |
 |------|------------------|----------------|
 | 1. 업로드 | 파일 등록 | `docs/`에 원본을 저장하고 S3에 올립니다. `parse=1`이면 바로 변환 job을 시작합니다. |
-| 2. 변환 (Sync) | 자동 또는 **Sync** | 파일별로 텍스트·OCR 추출 → `wiki/{stem}.md`와 메타데이터 사이드카 생성 → S3 publish. 상태는 진행률과 함께 폴링할 수 있습니다. |
+| 2. 변환 (Sync) | 자동 또는 **Sync** | 파일별로 텍스트·OCR 추출 → `_legacy/markdown/{stem}.md`와 메타데이터 사이드카 생성 → S3 publish. 상태는 진행률과 함께 폴링할 수 있습니다. |
 | 3. Distill | 목록 헤더 **Distill** (또는 API/MCP) | 별도 스레드에서 extract→resolve→analyze→organize를 실행하고 끝나면 위키 전체를 S3에 publish합니다. |
 | 4. 조회 | 채팅에서 MCP `knowledge-wiki` 켜기, 또는 HTTP | `_index.md`부터 읽고 검색·grep으로 좁혀 페이지를 읽습니다. 원본은 열지 않습니다. |
 
-> **변환과 Distill은 분리돼 있습니다.** 업로드·Sync로 markdown까지 만들어도 Distill은 자동으로 돌지 않습니다. 사용자가 한 번 더 실행해야 위키 페이지가 생깁니다. Distill 없이도 변환된 `wiki/{stem}.md`는 조회됩니다.
+> **웹 UI(Settings → Wiki → Knowledge Wiki → Distill)는 Documents를 입력으로 씁니다.** Settings → Documents에 올리고 Sync(OCR)로 만든 `{user}/documents/markdown/*.md`를 읽어 증류하고, 결과 페이지는 `{user}/documents/knowledge-wiki/`에 바로 둡니다. 아래 업로드·변환(Sync) 단계는 `/api/knowledge-wiki/upload`·`/sync` API로 Knowledge Wiki에 직접 올릴 때의 경로이며, 웹 메뉴에는 연결돼 있지 않습니다.
 
 ---
 
@@ -90,7 +90,7 @@ flowchart TB
 [`knowledge_wiki/distill.py`](knowledge_wiki/distill.py)의 `distill()`이 네 단계를 순서대로 실행합니다. 역할마다 프롬프트가 따로 있고([`knowledge_wiki/prompts/`](knowledge_wiki/prompts/)), 쓰는 주체와 병렬성, 책임 범위를 나눠 서로의 결과를 덮어쓰지 않게 했습니다.
 
 ```text
-소스 준비   wiki/*.md 를 sources/ 로 복사 (없으면 docs/ 의 md·txt 를 출처 헤더 붙여 사용)
+소스 준비   {user}/documents/markdown/*.md (Documents OCR 결과)를 sources/ 로 복사. 지워진 문서의 옛 사본은 정리
   → Extract   소스를 배치(약 120,000자)로 나눠 병렬 추출. 엔티티·관계·지표·open question 을 JSON 으로
   → Resolve   open_questions/ 에서 가치 높은 질문부터 최대 N개(기본 10) 해소
   → Analyze   배치별로 원문과 위키를 대조. 모순은 CONFLICT 로 양쪽 보존 (병렬)
@@ -139,26 +139,30 @@ wiki/
 ## 저장 구조
 
 ```text
-{SESSION_STORAGE_DIR}/{user}/knowledge-wiki/
-├── docs/                  # 원본 (PDF·docx·pptx·md …)
-├── wiki/                  # 변환 markdown + Distill 결과 (위 구조)
-├── json/                  # 추출 메타
-└── document_list.json     # 등록된 문서 목록·상태
+{SESSION_STORAGE_DIR}/{user}/documents/
+├── docs/  markdown/  json/    # Documents 공용 (Knowledge Wiki는 markdown/만 읽음)
+├── llm-wiki/                  # LLM Wiki 결과
+└── knowledge-wiki/            # Knowledge Wiki 결과 = 위키 페이지가 이 폴더에 바로 놓임
+    ├── _index.md  _schema.md  SKILL.md  escalations.md
+    ├── entities/  relations/  metrics/  open_questions/
+    ├── sources/               # Distill 때 documents/markdown 에서 복사한 입력 사본
+    └── _legacy/               # /upload·/sync API의 작업 파일 (위키 페이지로 취급하지 않음)
 ```
 
 S3 키도 같은 prefix입니다. 버킷은 agentic-work의 `s3_bucket`(`storage-for-agentic-work-<account>-<region>`)입니다.
 
 ```text
-s3://{bucket}/{user}/knowledge-wiki/docs|wiki|json/...
-s3://{bucket}/{user}/knowledge-wiki/document_list.json
+s3://{bucket}/{user}/documents/knowledge-wiki/<위키 페이지: _index.md, entities/, ...>
+s3://{bucket}/{user}/documents/markdown/*.md      ← Distill 입력 (Distill 시작 때 새 파일만 로컬로 pull)
 ```
 
 | 시점 | 동작 |
 |------|------|
 | 업로드 | 원본을 `docs/`에 즉시 업로드 |
 | 변환 완료 | docs, wiki, json, 메타데이터를 파일별로 업로드한 뒤 전체 트리를 publish |
-| Distill 완료 | 위키 전체를 다시 publish (`S3 N files` 로 요약에 표시) |
-| MCP 조회 | S3에서 `{user}/knowledge-wiki/`를 로컬 캐시로 pull한 뒤 읽음 (TTL 30초) |
+| Distill 시작 | S3 `documents/markdown/*.md` 중 로컬에 없거나 새로운 파일만 받음 |
+| Distill 완료 | 위키 전체를 `documents/knowledge-wiki/`로 publish (`S3 N files` 로 요약에 표시) |
+| MCP 조회 | S3에서 `{user}/documents/knowledge-wiki/`를 로컬 캐시로 pull한 뒤 읽음 (TTL 30초) |
 
 사용자 구분은 로그인 사용자 id를 경로 세그먼트로 써서 합니다. 설정 두 개는 사용자별 `settings.json`에 저장합니다: `knowledge_wiki_foundation_model_parser_enabled`, `knowledge_wiki_parallel_processing_enabled` (둘 다 기본 켜짐).
 
@@ -216,9 +220,9 @@ s3://{bucket}/{user}/knowledge-wiki/document_list.json
 
 | 순서 | 모드 | 조건 | 동작 |
 |------|------|------|------|
-| 1 | **S3** | `S3_BUCKET` 설정 | `{user}/knowledge-wiki/`를 캐시로 pull한 뒤 `wiki_query` 실행 (AgentCore 기본) |
+| 1 | **S3** | `S3_BUCKET` 설정 | `{user}/documents/knowledge-wiki/`를 캐시로 pull한 뒤 `wiki_query` 실행 (AgentCore 기본) |
 | 2 | HTTP | `KNOWLEDGE_WIKI_API_URL` | host `/api/knowledge-wiki/*` 호출 (사실상 Distill용) |
-| 3 | 파일시스템 | 둘 다 없음 | `{SESSION_STORAGE_DIR}/{user}/knowledge-wiki/wiki/` 직접 읽기 |
+| 3 | 파일시스템 | 둘 다 없음 | `{SESSION_STORAGE_DIR}/{user}/documents/knowledge-wiki/` 직접 읽기 |
 
 AgentCore Runtime의 MCP는 **S3만 읽으므로 공개 FastAPI가 필요 없습니다.** 대신 Distill·Sync가 끝날 때마다 S3로 publish돼 있어야 최신 위키가 보입니다.
 
@@ -265,7 +269,7 @@ AgentCore Runtime의 MCP는 **S3만 읽으므로 공개 FastAPI가 필요 없습
 | 파일 | 역할 |
 |------|------|
 | `backend.py` | host가 주입하는 `StorageBackend` 계약 (`CallableBackend`) |
-| `paths.py` | `{user}/knowledge-wiki/` 레이아웃, S3 키 |
+| `paths.py` | `{user}/documents/knowledge-wiki/` 레이아웃, S3 키 |
 | `service.py` | 업로드, 변환 Sync, 목록, 삭제, 설정 |
 | `pdf2text.py` | PDF OCR (Foundation Model Parser) |
 | `distill.py` + `prompts/` | 네 단계 증류와 프롬프트 |
@@ -279,7 +283,7 @@ kit는 저장소·S3·모델을 직접 알지 못하고, host가 `configure(Call
 | 항목 | 값 |
 |------|-----|
 | 저장소 | `utils.s3_bucket` = `storage-for-agentic-work-<account>-<region>` |
-| 세션 경로 | `utils.SESSION_STORAGE_DIR/{user}/knowledge-wiki/` |
+| 세션 경로 | `utils.SESSION_STORAGE_DIR/{user}/documents/knowledge-wiki/` |
 | 사용자 세그먼트 | `utils.sanitize_user_path_segment` |
 | 공유 URL | `utils.sharing_url` (S3 키 → HTTPS 링크) |
 | 모델 | `application.info.get_model_info` (기본 `Claude 5.0 Sonnet`) |
@@ -289,7 +293,7 @@ kit는 저장소·S3·모델을 직접 알지 못하고, host가 `configure(Call
 ### 검증한 것 / 하지 않은 것
 
 - 서버가 정상 import되고 `/api/knowledge-wiki/*` 라우트 17개가 등록됩니다.
-- agentic-work 설정으로 어댑터를 구성해, 업로드 → 목록 → 위키 트리 호출이 오류 없이 동작합니다. S3 키는 `{user}/knowledge-wiki/docs/…`로 나옵니다.
+- agentic-work 설정으로 어댑터를 구성해, 업로드 → 목록 → 위키 트리 호출이 오류 없이 동작합니다. S3 키는 `{user}/documents/knowledge-wiki/docs/…`로 나옵니다.
 - 모든 `.py`가 컴파일됩니다.
 - **하지 않은 것**: 실제 S3 업로드, OCR 변환, Distill 실행, MCP 배포(`installer.py`), 웹 UI 확인.
 
@@ -305,7 +309,7 @@ agentic-work에는 문서를 다루는 기능이 여러 개 있습니다.
 | 결과물 | markdown 페이지 (entities/relations/…) | 노드·엣지 그래프 (`graph.json`) | `markdown/{stem}.md` + metadata |
 | 만드는 방식 | extract → resolve → analyze → organize | graphify 추출 + 클러스터링 | OCR/파싱 (증류 없음) |
 | 읽는 방식 | `_index.md`에서 시작해 페이지를 읽고 출처 인용 | 질문으로 그래프 순회 → 원문 발췌 | Bedrock KB 검색 (aws-context) |
-| 저장 위치 | `{user}/knowledge-wiki/` | `{user}/wiki/` | `{user}/documents/` |
+| 저장 위치 | `{user}/documents/knowledge-wiki/` | `{user}/documents/llm-wiki/` | `{user}/documents/` |
 | API | `/api/knowledge-wiki/*` | `/api/wiki/*` | `/api/documents/*` |
 | Agent MCP | `knowledge-wiki` | `wiki` | `aws-context` |
 | 소스 | `knowledge_wiki/`, `MCP/knowledge-wiki/` | `llm-wiki/` | `documents/`, `application/services/documents_service.py` |
@@ -345,5 +349,7 @@ cd MCP/knowledge-wiki && python3 installer.py
 - **Distill은 증분이 아닙니다.** `filenames`로 범위를 좁혀도 파이프라인은 전체를 다시 훑습니다. 문서가 많으면 시간과 모델 비용이 커집니다.
 - **위키 품질은 모델에 달려 있습니다.** 기본은 `Claude 5.0 Sonnet`이고, 바꾸려면 `KNOWLEDGE_WIKI_DISTILL_MODEL`을 설정합니다.
 - **Runtime은 S3 사본을 읽습니다.** Distill·Sync 직후 publish가 끝나기 전에는 이전 위키가 보일 수 있고, MCP 캐시 TTL은 30초입니다.
-- **웹 UI는 아직 없습니다.** knowledge-wiki의 Settings 모달(목록·등록·Distill 진행)은 agentic-work로 옮기지 않았고, 지금은 API와 MCP로만 씁니다.
+- **웹 UI는 Distill과 Graph만 있습니다.** Settings → Wiki → Knowledge Wiki → Distill(Documents markdown → 증류 진행 모달), Graph(wikilink 그래프 모달)입니다. 목록·등록·변환 Sync 같은 나머지는 API와 MCP로만 씁니다.
+- **Documents OCR이 먼저 끝나 있어야 합니다.** `documents/markdown/`에 `.md`가 없으면 Distill은 "증류할 markdown이 없습니다" 오류로 끝납니다.
+- **증류는 증분이 아닙니다.** 실행할 때마다 전체 소스를 다시 처리합니다. 문서가 많으면 LLM 호출이 그만큼 늘어납니다.
 - **기본 actor_id**는 원본의 `kyopark2014@gmail.com`이 그대로 남아 있습니다. 호스트가 로그인 id를 넘기지 않으면 이 사용자의 위키를 읽습니다.

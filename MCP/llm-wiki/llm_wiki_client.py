@@ -1,14 +1,17 @@
 """LLM Wiki client for the llm-wiki MCP (S3 mirror → local cache → graph query).
 
-The web app's Wiki Sync mirrors ``{user}/wiki/`` to ``s3://{bucket}/{user}/wiki/``
-(``application.utils.sync_user_wiki_to_runtime_storage``). This module pulls the
-parts that ``recall_wiki`` needs into a local cache and runs the same
-``query_user_graph`` traversal as ``POST /api/wiki/query``.
+The web app's LLM Wiki Sync mirrors ``{user}/documents/llm-wiki/`` to
+``s3://{bucket}/{user}/documents/llm-wiki/``
+(``application.utils.sync_user_wiki_to_runtime_storage``). The corpus it was built
+from is the Documents OCR output ``{user}/documents/markdown/``. This module pulls
+the graph plus those markdown sources (for excerpts) into a local cache and runs
+the same ``query_user_graph`` traversal as ``POST /api/wiki/query``.
 
 Modes:
   1. ``S3_BUCKET`` / ``LLM_WIKI_S3_BUCKET`` → pull into ``SESSION_STORAGE_DIR``
      cache, then query (AgentCore Runtime).
-  2. No bucket → read ``{SESSION_STORAGE_DIR}/{user}/wiki`` directly (local run).
+  2. No bucket → read ``{SESSION_STORAGE_DIR}/{user}/documents/llm-wiki`` directly
+     (local run).
 """
 
 from __future__ import annotations
@@ -33,14 +36,12 @@ if str(_HERE) not in sys.path:
 STATUS_NAME = ".wiki_sync_status.json"
 MAX_EXCERPTS = 12
 
-# Only what recall_wiki reads: graph + embeddings + converted markdown, and small
-# text sources under raw/. Big binaries (PDF/images) are represented by converted/.
-_RAW_TEXT_EXTS = {
-    ".md", ".markdown", ".txt", ".text", ".rst", ".csv", ".json", ".yaml", ".yml",
-    ".py", ".ts", ".tsx", ".js", ".jsx", ".go", ".rs", ".java", ".c", ".cc",
-    ".cpp", ".h", ".hpp", ".rb", ".swift", ".kt", ".cs", ".scala", ".php", ".lua",
-    ".sh", ".sql", ".toml", ".ini", ".xml",
-}
+# Only what recall_wiki reads: graph + embeddings + converted markdown under
+# documents/llm-wiki, and the Documents OCR markdown (documents/markdown/*.md)
+# the graph was extracted from (used for source excerpts).
+LLM_WIKI_PARTS = ("documents", "llm-wiki")
+MARKDOWN_PARTS = ("documents", "markdown")
+_MD_EXTS = {".md", ".markdown"}
 _MAX_RAW_BYTES = int(os.environ.get("LLM_WIKI_MAX_RAW_BYTES") or 5 * 1024 * 1024)
 _PULL_TTL_SEC = float(os.environ.get("LLM_WIKI_S3_PULL_TTL_SEC") or "30")
 
@@ -91,7 +92,12 @@ def session_storage_dir() -> str:
 
 
 def wiki_root(user_id: str) -> Path:
-    return Path(session_storage_dir()) / user_segment(user_id) / "wiki"
+    return Path(session_storage_dir()) / user_segment(user_id) / Path(*LLM_WIKI_PARTS)
+
+
+def markdown_root(user_id: str) -> Path:
+    """Documents OCR markdown: the LLM Wiki corpus (read-only here)."""
+    return Path(session_storage_dir()) / user_segment(user_id) / Path(*MARKDOWN_PARTS)
 
 
 def graph_json_path(user_id: str) -> Path:
@@ -129,14 +135,20 @@ def _s3_client():
 
 
 def _want(rel: str, size: int) -> bool:
+    """``rel`` is relative to the user root (``documents/...``)."""
     parts = rel.split("/")
-    if parts[0] == "graphify-out":
-        if len(parts) > 1 and parts[1] == "cache":
+    if parts[:2] == list(LLM_WIKI_PARTS):
+        sub = parts[2:]
+        if not sub or sub[0] != "graphify-out":
+            return False
+        if len(sub) > 1 and sub[1] == "cache":
             return False
         return not rel.lower().endswith(".html")
-    if parts[0] == "raw":
+    if parts[:2] == list(MARKDOWN_PARTS):
         return (
-            Path(rel).suffix.lower() in _RAW_TEXT_EXTS and 0 <= size <= _MAX_RAW_BYTES
+            len(parts) > 2
+            and Path(rel).suffix.lower() in _MD_EXTS
+            and 0 <= size <= _MAX_RAW_BYTES
         )
     return False
 
@@ -150,31 +162,33 @@ def _download(client, bucket: str, key: str, dest: Path, mtime: float) -> None:
 
 
 def pull_from_s3(user_id: str, *, client: Any = None, bucket: str | None = None) -> dict:
-    """Mirror the needed parts of ``{user}/wiki/`` into the local cache."""
+    """Mirror the graph (``documents/llm-wiki``) and corpus markdown into the cache."""
     bucket_name = (bucket or s3_bucket_name() or "").strip()
     if not bucket_name:
         return {"ok": False, "skipped": True, "reason": "no_bucket"}
     s3 = client or _s3_client()
-    prefix = f"{user_segment(user_id)}/wiki/"
-    root = wiki_root(user_id)
+    seg = user_segment(user_id)
+    user_root = Path(session_storage_dir()) / seg
+    prefixes = [f"{seg}/{'/'.join(LLM_WIKI_PARTS)}/", f"{seg}/{'/'.join(MARKDOWN_PARTS)}/"]
 
     wanted: Dict[str, tuple[str, float]] = {}
-    for page in s3.get_paginator("list_objects_v2").paginate(
-        Bucket=bucket_name, Prefix=prefix
-    ):
-        for obj in page.get("Contents") or []:
-            key = obj.get("Key") or ""
-            rel = key[len(prefix):]
-            if not rel or rel.endswith("/") or ".." in rel.split("/"):
-                continue
-            if _want(rel, int(obj.get("Size") or 0)):
-                last = obj.get("LastModified")
-                mtime = last.timestamp() if isinstance(last, datetime) else time.time()
-                wanted[rel] = (key, mtime)
+    for prefix in prefixes:
+        for page in s3.get_paginator("list_objects_v2").paginate(
+            Bucket=bucket_name, Prefix=prefix
+        ):
+            for obj in page.get("Contents") or []:
+                key = obj.get("Key") or ""
+                rel = key[len(f"{seg}/"):]
+                if not rel or rel.endswith("/") or ".." in rel.split("/"):
+                    continue
+                if _want(rel, int(obj.get("Size") or 0)):
+                    last = obj.get("LastModified")
+                    mtime = last.timestamp() if isinstance(last, datetime) else time.time()
+                    wanted[rel] = (key, mtime)
 
     todo: List[tuple[str, str, Path, float]] = []
     for rel, (key, mtime) in sorted(wanted.items()):
-        dest = root / rel
+        dest = user_root / rel
         try:
             if dest.is_file() and abs(dest.stat().st_mtime - mtime) < 1.0:
                 continue
@@ -191,16 +205,16 @@ def pull_from_s3(user_id: str, *, client: Any = None, bucket: str | None = None)
         list(pool.map(_one, todo))
 
     removed = 0
-    for sub in ("graphify-out", "raw"):
-        base = root / sub
+    status_rel = "/".join((*LLM_WIKI_PARTS, "graphify-out", STATUS_NAME))
+    for base in (wiki_root(user_id) / "graphify-out", markdown_root(user_id)):
         if not base.is_dir():
             continue
         for path in base.rglob("*"):
             if not path.is_file() or path.name.endswith(".part"):
                 continue
-            rel = path.relative_to(root).as_posix()
-            if rel not in wanted and not rel.startswith("graphify-out/cache/"):
-                if rel == f"graphify-out/{STATUS_NAME}":
+            rel = path.relative_to(user_root).as_posix()
+            if rel not in wanted and "/graphify-out/cache/" not in f"/{rel}":
+                if rel == status_rel:
                     continue  # managed by refresh_status()
                 try:
                     path.unlink()
@@ -210,12 +224,12 @@ def pull_from_s3(user_id: str, *, client: Any = None, bucket: str | None = None)
 
     logger.info(
         "pull s3://%s/%s wanted=%d downloaded=%d removed=%d",
-        bucket_name, prefix, len(wanted), len(todo), removed,
+        bucket_name, seg, len(wanted), len(todo), removed,
     )
     return {
         "ok": True,
         "bucket": bucket_name,
-        "prefix": prefix,
+        "prefixes": prefixes,
         "files": len(wanted),
         "downloaded": len(todo),
         "removed": removed,
@@ -228,7 +242,7 @@ def refresh_status(user_id: str, *, client: Any = None) -> None:
     if not bucket:
         return
     s3 = client or _s3_client()
-    key = f"{user_segment(user_id)}/wiki/graphify-out/{STATUS_NAME}"
+    key = f"{user_segment(user_id)}/{'/'.join(LLM_WIKI_PARTS)}/graphify-out/{STATUS_NAME}"
     dest = status_path(user_id)
     try:
         resp = s3.get_object(Bucket=bucket, Key=key)
@@ -286,17 +300,17 @@ def blocked_message(user_id: str) -> str | None:
             msg = str(doc.get("message") or "").strip() or "Wiki 동기화가 진행 중입니다."
             return (
                 f"{msg} 완료 후(보통 1–3분) 다시 검색해 주세요. "
-                "Settings → Wiki → Graph에서 진행 상태를 확인할 수 있습니다."
+                "Settings → Wiki → LLM Wiki → Graph에서 진행 상태를 확인할 수 있습니다."
             )
         if st == "error" and not graph_json.is_file():
             err = str(doc.get("error") or doc.get("message") or "알 수 없는 오류").strip()
             return (
                 f"Wiki 동기화에 실패했습니다: {err}. "
-                "Settings → Wiki → Sync를 다시 실행하세요."
+                "Settings → Wiki → LLM Wiki → Sync를 다시 실행하세요."
             )
     if not graph_json.is_file():
         return (
-            "Wiki 그래프가 아직 없습니다. Settings → Wiki → Sync를 실행한 뒤 "
+            "Wiki 그래프가 아직 없습니다. Settings → Wiki → LLM Wiki → Sync를 실행한 뒤 "
             "동기화가 완료되면 다시 검색하세요."
         )
     return None
@@ -376,9 +390,9 @@ def recall(
     root = wiki_root(uid)
     allowed = [
         root,
-        root / "raw",
         root / "graphify-out",
         root / "graphify-out" / "converted",
+        markdown_root(uid),
     ]
     logger.info(
         "recall_wiki user=%s question=%r mode=%s budget=%s",
@@ -412,7 +426,7 @@ def recall(
         detail = f" ({', '.join(names)})" if names else ""
         return error_result(
             "Wiki 그래프 노드는 찾았지만 소스 본문을 읽을 수 없습니다"
-            f"{detail}. Settings → Wiki → Sync를 다시 실행해 "
+            f"{detail}. Settings → Wiki → LLM Wiki → Sync를 다시 실행해 "
             "Runtime 저장소로 미러링된 뒤 재시도하세요."
         )
     return {"text": []}

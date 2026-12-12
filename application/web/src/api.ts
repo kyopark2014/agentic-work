@@ -154,46 +154,50 @@ export interface WikiStatus {
   vision_model?: string | null;
 }
 
-export interface WikiSourcesConfig {
-  wiki_dir: string;
-  folders: string[];
-  urls: string[];
-  max_sources: number;
-  foundation_model_parser_enabled?: boolean;
-  parallel_processing_enabled?: boolean;
+export interface KnowledgeWikiStatus {
+  status: "idle" | "queued" | "running" | "ready" | "error" | "unchanged" | "empty" | string;
+  message?: string | null;
+  error?: string | null;
+  last_success_at?: string | null;
+  progress?: {
+    file?: string | null;
+    file_i?: number | null;
+    file_n?: number | null;
+    page?: number | null;
+    page_n?: number | null;
+    pct?: number | null;
+    aggregated?: boolean | null;
+  } | null;
 }
 
-export interface WikiUrlIngestResult {
-  wiki_dir: string;
-  url: string;
-  path: string;
-  urls: string[];
-  folders: string[];
-  max_sources: number;
+export interface KnowledgeWikiDistillStatus {
+  status: "idle" | "queued" | "running" | "ready" | "error" | string;
+  message?: string | null;
+  error?: string | null;
+  phase?: string | null;
+  steps?: Array<{ id: string; label: string; status: string }>;
+  progress?: {
+    pct?: number | null;
+    phase?: string | null;
+    batch_i?: number | null;
+    batch_n?: number | null;
+    batches?: number | null;
+  } | null;
+  result?: { pages?: string[]; failures?: Array<{ reason?: string }> } | null;
 }
 
-export interface WikiRawUploadResult {
-  wiki_dir: string;
-  raw_dir: string;
-  count: number;
-  saved: Array<{ name: string; path: string; bytes: number }>;
+export interface KnowledgeWikiGraphNode {
+  id: string;
+  path?: string;
+  paths?: string[];
+  name?: string;
+  kind?: "entity" | "hub" | "document" | string;
+  group?: string;
 }
 
-export interface WikiRawPresignResult {
-  ok: boolean;
-  file_name: string;
-  s3_key: string;
-  content_type?: string;
-  upload_url: string;
-  headers: Record<string, string>;
-  expires_in?: number;
-}
-
-export interface WikiBrowseResult {
-  path: string;
-  parent: string | null;
-  dirs: { name: string; path: string }[];
-  shortcuts: { name: string; path: string }[];
+export interface KnowledgeWikiGraph {
+  nodes: KnowledgeWikiGraphNode[];
+  edges: Array<{ from: string; to: string; from_path?: string }>;
 }
 
 export interface DocumentsConfig {
@@ -358,123 +362,15 @@ export const api = {
       method: "PATCH",
       body: JSON.stringify({ pattern }),
     }),
-  getWikiSources: () => request<WikiSourcesConfig>("/api/wiki/sources"),
-  putWikiSources: (body: {
-    folders: string[];
-    foundation_model_parser_enabled?: boolean;
-    parallel_processing_enabled?: boolean;
-  }) =>
-    request<WikiSourcesConfig>("/api/wiki/sources", {
-      method: "PUT",
-      body: JSON.stringify(body),
-    }),
-  ingestWikiUrl: (url: string) =>
-    request<WikiUrlIngestResult>("/api/wiki/urls", {
+  distillKnowledgeWiki: () =>
+    request<KnowledgeWikiDistillStatus>("/api/knowledge-wiki/distill", {
       method: "POST",
-      body: JSON.stringify({ url }),
+      body: JSON.stringify({}),
     }),
-  uploadWikiRawFiles: async (files: File[]): Promise<WikiRawUploadResult> => {
-    if (!files.length) {
-      throw new Error("업로드할 파일이 없습니다.");
-    }
-    // Presigned PUT: browser → S3 directly (avoids ECS/ALB ~80MB body limits).
-    uiLog("wiki:raw upload start", { count: files.length });
-
-    const saved: WikiRawUploadResult["saved"] = [];
-    let wikiDir = "";
-    let rawDir = "";
-
-    for (const raw of files) {
-      const file = fileWithNfcName(raw);
-      const presign = await request<WikiRawPresignResult>("/api/wiki/raw/presign", {
-        method: "POST",
-        body: JSON.stringify({
-          file_name: file.name,
-          size: file.size,
-          content_type: file.type || undefined,
-        }),
-      });
-      if (!presign.upload_url || !presign.s3_key) {
-        throw new Error("Presign succeeded but no upload URL was returned");
-      }
-
-      uiLog("wiki:raw put start", {
-        name: presign.file_name,
-        s3_key: presign.s3_key,
-        size: file.size,
-        host: (() => {
-          try {
-            return new URL(presign.upload_url).host;
-          } catch {
-            return "";
-          }
-        })(),
-      });
-
-      const putHeaders = new Headers(presign.headers || {});
-      if (!putHeaders.has("Content-Type")) {
-        putHeaders.set(
-          "Content-Type",
-          presign.content_type || "application/octet-stream",
-        );
-      }
-      let putRes: Response;
-      try {
-        putRes = await fetch(presign.upload_url, {
-          method: "PUT",
-          body: file,
-          headers: putHeaders,
-        });
-      } catch (err) {
-        const detail = err instanceof Error ? err.message : String(err);
-        uiError("wiki:raw put network error", { detail });
-        throw new Error(`S3 직접 업로드 네트워크 오류: ${detail}`);
-      }
-      if (!putRes.ok) {
-        const text = await putRes.text();
-        uiError("wiki:raw put failed", { status: putRes.status, body: text });
-        const codeMatch = text.match(/<Code>([^<]+)<\/Code>/i);
-        const msgMatch = text.match(/<Message>([^<]+)<\/Message>/i);
-        const s3Detail =
-          codeMatch || msgMatch
-            ? [codeMatch?.[1], msgMatch?.[1]].filter(Boolean).join(": ")
-            : "";
-        throw new Error(
-          s3Detail ||
-            text.slice(0, 200) ||
-            putRes.statusText ||
-            `Direct S3 upload failed (HTTP ${putRes.status})`,
-        );
-      }
-
-      const part = await request<WikiRawUploadResult>("/api/wiki/raw/complete", {
-        method: "POST",
-        body: JSON.stringify({
-          file_name: presign.file_name,
-          s3_key: presign.s3_key,
-          size: file.size,
-        }),
-      });
-      wikiDir = part.wiki_dir || wikiDir;
-      rawDir = part.raw_dir || rawDir;
-      if (part.saved?.length) {
-        saved.push(...part.saved);
-      }
-    }
-
-    const data: WikiRawUploadResult = {
-      wiki_dir: wikiDir,
-      raw_dir: rawDir,
-      saved,
-      count: saved.length,
-    };
-    uiLog("wiki:raw upload complete", data);
-    return data;
-  },
-  browseWikiSources: (path?: string) => {
-    const q = path ? `?path=${encodeURIComponent(path)}` : "";
-    return request<WikiBrowseResult>(`/api/wiki/browse${q}`);
-  },
+  getKnowledgeWikiDistillStatus: () =>
+    request<KnowledgeWikiDistillStatus>("/api/knowledge-wiki/distill/status"),
+  getKnowledgeWikiGraph: (limit = 200) =>
+    request<KnowledgeWikiGraph>(`/api/knowledge-wiki/wiki/graph?limit=${limit}`),
   getDocumentsConfig: () =>
     request<DocumentsConfig>("/api/documents/config"),
   putDocumentsConfig: (body: Partial<DocumentsConfig>) =>

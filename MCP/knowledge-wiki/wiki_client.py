@@ -1,7 +1,7 @@
 """Knowledge Wiki client for MCP (S3 primary, optional HTTP, filesystem).
 
 Modes (priority):
-  1. ``S3_BUCKET`` / ``KNOWLEDGE_WIKI_S3_BUCKET`` → pull ``{user}/knowledge-wiki/``
+  1. ``S3_BUCKET`` / ``KNOWLEDGE_WIKI_S3_BUCKET`` → pull ``{user}/documents/knowledge-wiki/``
      into a local cache, then ``wiki_query``.
   2. ``KNOWLEDGE_WIKI_API_URL`` → HTTP host (optional; distill only in practice).
   3. Else filesystem via ``SESSION_STORAGE_DIR`` + kit.

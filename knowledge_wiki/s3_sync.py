@@ -2,7 +2,7 @@
 
 Layout mirrors local storage::
 
-    s3://{bucket}/{user_segment}/knowledge-wiki/{docs,wiki,json}/...
+    s3://{bucket}/{user_segment}/documents/knowledge-wiki/<wiki pages>
 """
 
 from __future__ import annotations
@@ -14,17 +14,15 @@ from typing import Any
 
 from knowledge_wiki.backend import get_backend
 from knowledge_wiki.paths import (
-    DOCS_SUBDIR,
-    JSON_SUBDIR,
+    DOCUMENTS_MARKDOWN_PATH,
     ROOT_NAME,
-    WIKI_SUBDIR,
+    documents_markdown_dir,
     ensure_layout,
     get_user_wiki_dir,
 )
 
 logger = logging.getLogger("knowledge_wiki.s3_sync")
 
-_PUBLISH_SUBDIRS = (DOCS_SUBDIR, WIKI_SUBDIR, JSON_SUBDIR)
 
 
 def _content_type(path: Path) -> str:
@@ -46,7 +44,7 @@ def _prefix(user_id: str | None) -> str:
 
 
 def publish_user_wiki_to_s3(user_id: str | None) -> dict[str, Any]:
-    """Upload local ``knowledge-wiki/{docs,wiki,json}`` to S3."""
+    """Upload the local ``documents/knowledge-wiki/`` tree (wiki pages) to S3."""
     backend = get_backend()
     bucket = (backend.s3_bucket() or "").strip()
     if not bucket:
@@ -60,45 +58,24 @@ def publish_user_wiki_to_s3(user_id: str | None) -> dict[str, Any]:
     prefix = _prefix(user_id)
     uploaded = 0
     errors: list[str] = []
-    for sub in _PUBLISH_SUBDIRS:
-        local_dir = root / sub
-        if not local_dir.is_dir():
+    for path in sorted(root.rglob("*")):
+        if not path.is_file() or any(part.startswith(".") for part in path.relative_to(root).parts):
             continue
-        for path in sorted(local_dir.rglob("*")):
-            if not path.is_file() or path.name.startswith("."):
-                continue
-            rel = path.relative_to(root).as_posix()
-            key = f"{prefix}{rel}"
-            try:
-                result = backend.s3_put(
-                    key=key,
-                    body=path.read_bytes(),
-                    content_type=_content_type(path),
-                    inline_pdf=path.suffix.lower() == ".pdf",
-                )
-                if result:
-                    uploaded += 1
-                else:
-                    errors.append(key)
-            except Exception as exc:
-                logger.warning("publish failed %s: %s", key, exc)
-                errors.append(f"{key}: {exc}")
-
-    # document_list.json at knowledge-wiki root
-    list_path = root / "document_list.json"
-    if list_path.is_file():
-        key = f"{prefix}document_list.json"
+        rel = path.relative_to(root).as_posix()
+        key = f"{prefix}{rel}"
         try:
             result = backend.s3_put(
                 key=key,
-                body=list_path.read_bytes(),
-                content_type="application/json",
+                body=path.read_bytes(),
+                content_type=_content_type(path),
+                inline_pdf=path.suffix.lower() == ".pdf",
             )
             if result:
                 uploaded += 1
             else:
                 errors.append(key)
         except Exception as exc:
+            logger.warning("publish failed %s: %s", key, exc)
             errors.append(f"{key}: {exc}")
 
     ok = uploaded > 0 and not errors
@@ -118,14 +95,71 @@ def publish_user_wiki_to_s3(user_id: str | None) -> dict[str, Any]:
     }
 
 
-def pull_user_wiki_from_s3(
+def pull_documents_markdown_from_s3(
     user_id: str | None,
     *,
     s3_client: Any = None,
     bucket: str | None = None,
     region: str | None = None,
 ) -> dict[str, Any]:
-    """Download S3 ``{user}/knowledge-wiki/`` into the local session wiki dir."""
+    """Fetch ``{user}/documents/markdown/*.md`` (Documents OCR output) into the local cache.
+
+    Only newer-or-missing files are downloaded. Sidecars and non-markdown are skipped.
+    """
+    import boto3
+
+    backend = get_backend()
+    bucket_name = (bucket or backend.s3_bucket() or "").strip()
+    if not bucket_name:
+        return {"ok": False, "skipped": True, "reason": "no_bucket", "downloaded": 0}
+    client = s3_client or boto3.client(
+        "s3", region_name=region or backend.bedrock_region()
+    )
+    segment = backend.user_segment(user_id) or "default"
+    prefix = f"{segment}/{DOCUMENTS_MARKDOWN_PATH}/"
+    dest_dir = documents_markdown_dir(user_id)
+    dest_dir.mkdir(parents=True, exist_ok=True)
+
+    downloaded = 0
+    total = 0
+    for page in client.get_paginator("list_objects_v2").paginate(
+        Bucket=bucket_name, Prefix=prefix
+    ):
+        for obj in page.get("Contents") or []:
+            key = obj.get("Key") or ""
+            rel = key[len(prefix):]
+            if not rel or "/" in rel or ".." in rel or not rel.lower().endswith(".md"):
+                continue
+            total += 1
+            dest = dest_dir / rel
+            last = obj.get("LastModified")
+            try:
+                if dest.is_file() and last is not None and dest.stat().st_mtime >= last.timestamp():
+                    continue
+            except OSError:
+                pass
+            client.download_file(bucket_name, key, str(dest))
+            downloaded += 1
+    logger.info(
+        "pull_documents_markdown user=%s prefix=%s files=%s downloaded=%s",
+        user_id, prefix, total, downloaded,
+    )
+    return {"ok": True, "prefix": prefix, "files": total, "downloaded": downloaded}
+
+
+def pull_user_wiki_from_s3(
+    user_id: str | None,
+    *,
+    s3_client: Any = None,
+    bucket: str | None = None,
+    region: str | None = None,
+    only_newer: bool = False,
+) -> dict[str, Any]:
+    """Download S3 ``{user}/documents/knowledge-wiki/`` into the local wiki dir.
+
+    With ``only_newer`` an object is fetched only when it is missing locally or
+    newer in S3 than the local copy, so local edits are never clobbered.
+    """
     import boto3
 
     backend = get_backend()
@@ -151,6 +185,13 @@ def pull_user_wiki_from_s3(
             if not rel or ".." in rel.split("/"):
                 continue
             dest = root / rel
+            if only_newer and dest.is_file():
+                last = obj.get("LastModified")
+                try:
+                    if last is not None and dest.stat().st_mtime >= last.timestamp():
+                        continue
+                except OSError:
+                    pass
             dest.parent.mkdir(parents=True, exist_ok=True)
             client.download_file(bucket_name, key, str(dest))
             downloaded += 1

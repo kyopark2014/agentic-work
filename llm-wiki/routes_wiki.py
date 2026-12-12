@@ -1,11 +1,11 @@
-"""Serve Wiki knowledge graph from per-user ``.session_storage/{user}/wiki``."""
+"""Serve the LLM Wiki graph from per-user ``.session_storage/{user}/documents/llm-wiki``."""
 
 from __future__ import annotations
 
 from pathlib import Path
 from typing import Literal
 
-from fastapi import APIRouter, File, HTTPException, Query, Request, UploadFile
+from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import FileResponse, HTMLResponse
 from pydantic import BaseModel, Field
 
@@ -25,12 +25,6 @@ logger = logging.getLogger("routes_wiki")
 
 router = APIRouter(prefix="/api/wiki", tags=["wiki"])
 
-# Multipart /api/wiki/raw still caps at ~ALB body size; prefer /raw/presign for large files.
-_MAX_RAW_UPLOAD_BYTES = 80 * 1024 * 1024  # 80 MiB per file (multipart only)
-_MAX_RAW_PRESIGN_BYTES = 5 * 1024 * 1024 * 1024  # 5 GiB (S3 single PUT)
-_MAX_RAW_UPLOAD_FILES = 30
-
-
 def wiki_graph_html_path(user_id: str) -> Path:
     return Path(utils.wiki_graph_html_path(user_id))
 
@@ -48,43 +42,6 @@ class WikiQueryRequest(BaseModel):
 class WikiPatternPatch(BaseModel):
     pattern: str = Field(..., min_length=1, max_length=32)
 
-
-class WikiSourcesPut(BaseModel):
-    folders: list[str] = Field(default_factory=list, max_length=3)
-    foundation_model_parser_enabled: bool | None = None
-    parallel_processing_enabled: bool | None = None
-
-
-class WikiUrlIngest(BaseModel):
-    url: str = Field(..., min_length=1, max_length=2048)
-
-
-class WikiRawPresignRequest(BaseModel):
-    file_name: str = Field(..., min_length=1)
-    size: int | None = Field(default=None, ge=0)
-    content_type: str | None = None
-
-
-class WikiRawCompleteRequest(BaseModel):
-    file_name: str = Field(..., min_length=1)
-    s3_key: str = Field(..., min_length=1)
-    size: int | None = Field(default=None, ge=0)
-
-
-def _assert_wiki_presign_size(size: int | None) -> None:
-    if size is None:
-        return
-    if size < 0:
-        raise HTTPException(status_code=400, detail="Invalid file size")
-    if size == 0:
-        raise HTTPException(status_code=400, detail="Empty file")
-    if size > _MAX_RAW_PRESIGN_BYTES:
-        raise HTTPException(
-            status_code=400,
-            detail="File exceeds the 5 GiB upload limit",
-        )
-
-
 @router.get("/status")
 def wiki_status(request: Request) -> dict:
     user_id = require_user_id(request)
@@ -95,245 +52,20 @@ def wiki_status(request: Request) -> dict:
     status = job.get("status") or "idle"
     if status in ("idle", "unchanged") and exists:
         status = "ready"
-    sources = utils.get_wiki_source_folders(user_id)
-    urls = utils.get_wiki_source_urls(user_id)
+    md_dir = utils.get_user_documents_markdown_dir(user_id)
     return {
         "wiki_dir": utils.get_user_wiki_dir(user_id),
-        "sources": sources,
-        "urls": urls,
-        "max_sources": utils.MAX_WIKI_SOURCE_FOLDERS,
+        "corpus_dir": md_dir,
         "exists": exists,
         "path": path.name if path.is_file() else None,
         "storage": str(path.parent),
         "status": status,
         "pattern": utils.get_wiki_graph_pattern(user_id),
-        "foundation_model_parser_enabled": utils.is_foundation_model_parser_enabled(
-            user_id
-        ),
-        "parallel_processing_enabled": utils.is_wiki_parallel_processing_enabled(
-            user_id
-        ),
         "vision_model": job.get("vision_model"),
         "error": job.get("error"),
         "message": job.get("message"),
         "last_success_at": job.get("last_success_at"),
         "progress": job.get("progress"),
-    }
-
-
-@router.get("/sources")
-def get_wiki_sources(request: Request) -> dict:
-    user_id = require_user_id(request)
-    return {
-        "wiki_dir": utils.get_user_wiki_dir(user_id),
-        "folders": utils.get_wiki_source_folders(user_id),
-        "urls": utils.get_wiki_source_urls(user_id),
-        "max_sources": utils.MAX_WIKI_SOURCE_FOLDERS,
-        "foundation_model_parser_enabled": utils.is_foundation_model_parser_enabled(
-            user_id
-        ),
-        "parallel_processing_enabled": utils.is_wiki_parallel_processing_enabled(
-            user_id
-        ),
-    }
-
-
-@router.put("/sources")
-def put_wiki_sources(body: WikiSourcesPut, request: Request) -> dict:
-    """Save up to 3 Wiki Sync source folders (URL history is preserved)."""
-    user_id = require_user_id(request)
-    try:
-        saved = utils.set_wiki_sources(
-            folders=list(body.folders or []), user_id=user_id
-        )
-        if body.foundation_model_parser_enabled is not None:
-            utils.set_foundation_model_parser_enabled(
-                bool(body.foundation_model_parser_enabled),
-                user_id=user_id,
-            )
-        if body.parallel_processing_enabled is not None:
-            utils.set_wiki_parallel_processing_enabled(
-                bool(body.parallel_processing_enabled),
-                user_id=user_id,
-            )
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    except Exception as exc:
-        raise HTTPException(
-            status_code=500,
-            detail=f"Wiki 소스 저장 실패: {exc}",
-        ) from exc
-    return {
-        "wiki_dir": utils.get_user_wiki_dir(user_id),
-        "folders": saved["folders"],
-        "urls": saved["urls"],
-        "max_sources": utils.MAX_WIKI_SOURCE_FOLDERS,
-        "foundation_model_parser_enabled": utils.is_foundation_model_parser_enabled(
-            user_id
-        ),
-        "parallel_processing_enabled": utils.is_wiki_parallel_processing_enabled(
-            user_id
-        ),
-    }
-
-
-@router.get("/browse")
-def browse_wiki_sources(
-    request: Request,
-    path: str | None = Query(None),
-) -> dict:
-    """List directories for the Configure source picker menu."""
-    user_id = require_user_id(request)
-    try:
-        return utils.browse_wiki_source_dirs(path, user_id=user_id)
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    except Exception as exc:
-        raise HTTPException(
-            status_code=500,
-            detail=f"폴더 목록 조회 실패: {exc}",
-        ) from exc
-
-
-@router.post("/urls")
-def ingest_wiki_url(body: WikiUrlIngest, request: Request) -> dict:
-    """Fetch one URL into the user's ``{wiki}/raw`` and append URL history."""
-    user_id = require_user_id(request)
-    try:
-        result = utils.ingest_wiki_url(body.url, user_id=user_id)
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    except Exception as exc:
-        raise HTTPException(
-            status_code=500,
-            detail=f"URL 수집 실패: {exc}",
-        ) from exc
-    return {
-        "wiki_dir": utils.get_user_wiki_dir(user_id),
-        "url": result["url"],
-        "path": result["path"],
-        "urls": result["urls"],
-        "folders": utils.get_wiki_source_folders(user_id),
-        "max_sources": utils.MAX_WIKI_SOURCE_FOLDERS,
-    }
-
-
-@router.post("/raw/presign")
-def wiki_raw_presign(request: Request, body: WikiRawPresignRequest) -> dict:
-    """Return a short-lived S3 PUT URL so the browser can upload past ECS body limits."""
-    user_id = require_user_id(request)
-    _assert_wiki_presign_size(body.size)
-    name = (body.file_name or "").strip() or "upload.bin"
-    try:
-        presign = utils.generate_wiki_raw_presigned_put(name, user_id=user_id)
-    except Exception as exc:
-        raise HTTPException(
-            status_code=500,
-            detail=f"업로드 URL 생성 실패: {exc}",
-        ) from exc
-    if not presign or not presign.get("upload_url"):
-        raise HTTPException(status_code=500, detail="업로드 URL 생성 실패")
-    return {
-        "ok": True,
-        "file_name": presign["file_name"],
-        "s3_key": presign["s3_key"],
-        "content_type": presign.get("content_type"),
-        "upload_url": presign["upload_url"],
-        "headers": presign.get("headers") or {},
-        "expires_in": presign.get("expires_in"),
-    }
-
-
-@router.post("/raw/complete")
-def wiki_raw_complete(request: Request, body: WikiRawCompleteRequest) -> dict:
-    """Confirm a presigned PUT and copy the object into local ``{wiki}/raw``."""
-    user_id = require_user_id(request)
-    _assert_wiki_presign_size(body.size)
-    try:
-        result = utils.save_wiki_raw_from_s3(
-            file_name=body.file_name,
-            s3_key=body.s3_key,
-            user_id=user_id,
-            expected_size=body.size,
-        )
-    except FileNotFoundError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    except Exception as exc:
-        raise HTTPException(
-            status_code=500,
-            detail=f"문서 저장 실패: {exc}",
-        ) from exc
-
-    return {
-        "wiki_dir": result["wiki_dir"],
-        "raw_dir": result["raw_dir"],
-        "saved": result["saved"],
-        "count": result["count"],
-        "files": result.get("files") or utils.get_wiki_source_files(user_id),
-    }
-
-
-@router.post("/raw")
-async def upload_wiki_raw_files(
-    request: Request,
-    files: list[UploadFile] = File(...),
-) -> dict:
-    """Copy uploaded documents into the user's ``{wiki}/raw`` for later Sync.
-
-    Prefer ``/raw/presign`` + browser PUT for large files (>~80MB) so the body
-    does not traverse ECS/ALB.
-    """
-    user_id = require_user_id(request)
-    if not files:
-        raise HTTPException(status_code=400, detail="업로드할 파일이 없습니다.")
-    if len(files) > _MAX_RAW_UPLOAD_FILES:
-        raise HTTPException(
-            status_code=400,
-            detail=f"한 번에 최대 {_MAX_RAW_UPLOAD_FILES}개까지 업로드할 수 있습니다.",
-        )
-
-    payloads: list[tuple[str, bytes]] = []
-    try:
-        for upload in files:
-            name = (upload.filename or "").strip() or "upload.bin"
-            data = await upload.read()
-            if not data:
-                continue
-            if len(data) > _MAX_RAW_UPLOAD_BYTES:
-                raise HTTPException(
-                    status_code=400,
-                    detail=(
-                        f"파일이 너무 큽니다: {name} "
-                        f"(최대 {_MAX_RAW_UPLOAD_BYTES // (1024 * 1024)}MB). "
-                        "대용량은 presigned 업로드를 사용하세요."
-                    ),
-                )
-            payloads.append((name, data))
-    finally:
-        for upload in files:
-            try:
-                await upload.close()
-            except Exception:
-                pass
-
-    try:
-        result = utils.save_wiki_raw_uploads(payloads, user_id=user_id)
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    except Exception as exc:
-        raise HTTPException(
-            status_code=500,
-            detail=f"문서 저장 실패: {exc}",
-        ) from exc
-
-    return {
-        "wiki_dir": utils.get_user_wiki_dir(user_id),
-        "raw_dir": result["raw_dir"],
-        "saved": result["saved"],
-        "count": result["count"],
-        "files": result.get("files") or utils.get_wiki_source_files(user_id),
     }
 
 
@@ -365,12 +97,6 @@ def sync_wiki(
         "path": path.name if path.is_file() else None,
         "storage": str(path.parent),
         "pattern": utils.get_wiki_graph_pattern(user_id),
-        "foundation_model_parser_enabled": utils.is_foundation_model_parser_enabled(
-            user_id
-        ),
-        "parallel_processing_enabled": utils.is_wiki_parallel_processing_enabled(
-            user_id
-        ),
         **job,
     }
 
@@ -382,7 +108,7 @@ def patch_wiki_pattern(body: WikiPatternPatch, request: Request) -> dict:
     if not wiki_graph_json_path(user_id).is_file():
         raise HTTPException(
             status_code=404,
-            detail="Wiki 그래프가 아직 없습니다. Settings → Wiki → Sync를 실행하세요.",
+            detail="Wiki 그래프가 아직 없습니다. Settings → Wiki → LLM Wiki → Sync를 실행하세요.",
         )
     pid = utils.set_wiki_graph_pattern(body.pattern, user_id=user_id)
     try:
@@ -421,7 +147,7 @@ def get_wiki_graph(request: Request):
             detail = f"Wiki 동기화에 실패했습니다: {job.get('error') or 'unknown error'}"
         else:
             detail = (
-                "Wiki 그래프가 아직 없습니다. Settings → Wiki → Sync로 "
+                "Wiki 그래프가 아직 없습니다. Settings → Wiki → LLM Wiki → Sync로 "
                 "먼저 동기화하세요."
             )
         return HTMLResponse(
@@ -472,12 +198,15 @@ def query_wiki_graph(body: WikiQueryRequest, request: Request) -> dict:
     if not graph_json.is_file():
         raise HTTPException(
             status_code=404,
-            detail="Wiki 그래프가 아직 없습니다. Settings → Wiki → Sync를 실행하세요.",
+            detail="Wiki 그래프가 아직 없습니다. Settings → Wiki → LLM Wiki → Sync를 실행하세요.",
         )
     wiki_root = Path(utils.get_user_wiki_dir(user_id))
-    allowed = [wiki_root, wiki_root / "raw", wiki_root / "graphify-out", wiki_root / "graphify-out" / "converted"]
-    for src in utils.get_wiki_source_folders(user_id):
-        allowed.append(Path(src))
+    allowed = [
+        wiki_root,
+        wiki_root / "graphify-out",
+        wiki_root / "graphify-out" / "converted",
+        Path(utils.get_user_documents_markdown_dir(user_id)),
+    ]
     try:
         return query_user_graph(
             graph_json,

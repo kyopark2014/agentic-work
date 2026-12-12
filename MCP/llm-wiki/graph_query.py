@@ -215,7 +215,7 @@ def _source_path_candidates(path: Path) -> list[Path]:
     """Absolute extract paths may point at another host/mount; try graph-relative forms."""
     candidates: list[Path] = [path]
     parts = path.parts
-    for marker in ("corpus", "out", "raw", "graphify-out", "converted"):
+    for marker in ("corpus", "out", "raw", "markdown", "graphify-out", "converted"):
         if marker in parts:
             idx = parts.index(marker)
             candidates.append(Path(*parts[idx:]))

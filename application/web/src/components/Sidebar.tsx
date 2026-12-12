@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
-import { api } from "../api";
+import { api, type KnowledgeWikiDistillStatus } from "../api";
 import { formatBrandTitle } from "../formatBrandTitle";
 import { connectGoogleDrive } from "../googleDriveAuth";
 import { connectMcpOAuth } from "../mcpOAuth";
@@ -11,8 +11,8 @@ import { ConfigDrawer } from "./ConfigDrawer";
 import { KnowledgeGraphModal } from "./KnowledgeGraphModal";
 import { LlmGatewayModal } from "./LlmGatewayModal";
 import { ScheduleListModal } from "./ScheduleListModal";
-import { WikiConfigureModal } from "./WikiConfigureModal";
 import { WikiGraphModal } from "./WikiGraphModal";
+import { KnowledgeWikiGraphModal } from "./KnowledgeWikiGraphModal";
 import { DocumentsListModal } from "./DocumentsListModal";
 import { SyncProgressModal } from "./SyncProgressModal";
 import { TaskListItem } from "./TaskListItem";
@@ -36,10 +36,22 @@ import {
   CloseIcon,
 } from "./SidebarIcons";
 
-type DrawerKind = "skill" | "mcp" | "model" | "appearance" | "wiki" | "knowledge" | null;
+export type DrawerKind =
+  | "skill"
+  | "mcp"
+  | "model"
+  | "appearance"
+  | "wiki"
+  | "wiki-llm"
+  | "wiki-knowledge"
+  | "knowledge"
+  | null;
 
 const THEME_OPTIONS = ["Light", "Dark"] as const;
-const WIKI_OPTIONS = ["Sync", "Rebuild", "Graph", "Configure"] as const;
+/** Wiki → sub menu: first level picks the wiki kind, second level its actions. */
+const WIKI_KINDS = ["LLM Wiki", "Knowledge Wiki"] as const;
+const LLM_WIKI_OPTIONS = ["Sync", "Rebuild", "Graph"] as const;
+const KNOWLEDGE_WIKI_OPTIONS = ["Distill", "Graph"] as const;
 const KNOWLEDGE_ACTIONS = ["Sync", "Rebuild", "Graph"] as const;
 
 function themeToLabel(theme: Theme): string {
@@ -113,7 +125,6 @@ export function Sidebar({
   const [settingsExpanded, setSettingsExpanded] = useState(false);
   const [knowledgeGraphOpen, setKnowledgeGraphOpen] = useState(false);
   const [wikiGraphOpen, setWikiGraphOpen] = useState(false);
-  const [wikiConfigureOpen, setWikiConfigureOpen] = useState(false);
   const [wikiSyncBusy, setWikiSyncBusy] = useState(false);
   const [wikiSyncFailed, setWikiSyncFailed] = useState(false);
   const [wikiSyncMessage, setWikiSyncMessage] = useState<string | null>(null);
@@ -127,8 +138,22 @@ export function Sidebar({
     aggregated?: boolean | null;
   } | null>(null);
   const [wikiSyncPopupOpen, setWikiSyncPopupOpen] = useState(false);
-  const [wikiSyncTitle, setWikiSyncTitle] = useState("Wiki Sync");
+  const [wikiSyncTitle, setWikiSyncTitle] = useState("LLM Wiki Sync");
   const [documentsOpen, setDocumentsOpen] = useState(false);
+  const [kwGraphOpen, setKwGraphOpen] = useState(false);
+  const [kwSyncBusy, setKwSyncBusy] = useState(false);
+  const [kwSyncFailed, setKwSyncFailed] = useState(false);
+  const [kwSyncMessage, setKwSyncMessage] = useState<string | null>(null);
+  const [kwSyncProgress, setKwSyncProgress] = useState<{
+    file?: string | null;
+    file_i?: number | null;
+    file_n?: number | null;
+    page?: number | null;
+    page_n?: number | null;
+    pct?: number | null;
+    aggregated?: boolean | null;
+  } | null>(null);
+  const [kwSyncPopupOpen, setKwSyncPopupOpen] = useState(false);
   const [knowledgeSyncBusy, setKnowledgeSyncBusy] = useState(false);
   const [knowledgeSyncMessage, setKnowledgeSyncMessage] = useState<string | null>(null);
   const [knowledgeSyncPopupOpen, setKnowledgeSyncPopupOpen] = useState(false);
@@ -176,7 +201,7 @@ export function Sidebar({
       if (!(target instanceof Element)) return;
       if (settingsSectionRef.current?.contains(target)) return;
       if (target.closest(".config-popover")) return;
-      if (target.closest(".modal-overlay, .llm-gateway-modal, .knowledge-graph-modal, .wiki-configure-modal, .documents-configure-modal, .documents-doc-list-modal, .documents-configure-overlay, .sync-progress-modal")) return;
+      if (target.closest(".modal-overlay, .llm-gateway-modal, .knowledge-graph-modal, .documents-configure-modal, .documents-doc-list-modal, .documents-configure-overlay, .sync-progress-modal")) return;
       collapseSettings();
     }
 
@@ -190,22 +215,17 @@ export function Sidebar({
       handleSettingApplied();
       return;
     }
-    if (choice === "Configure") {
-      setWikiConfigureOpen(true);
-      handleSettingApplied();
-      return;
-    }
     if (choice !== "Sync" && choice !== "Rebuild") return;
     const full = choice === "Rebuild";
-    const label = full ? "Rebuild" : "동기화";
-    setWikiSyncTitle(full ? "Wiki Rebuild" : "Wiki Sync");
+    const label = full ? "Rebuild" : "Sync";
+    setWikiSyncTitle(full ? "LLM Wiki Rebuild" : "LLM Wiki Sync");
     setWikiSyncPopupOpen(true);
     setWikiSyncBusy(true);
     setWikiSyncFailed(false);
     setWikiSyncMessage(
       full
         ? "Wiki 전체 재빌드를 시작합니다…"
-        : "Wiki 동기화를 시작합니다…",
+        : "LLM Wiki Sync를 시작합니다…",
     );
     try {
       const result = await api.syncWiki(full, modelName || undefined);
@@ -219,7 +239,7 @@ export function Sidebar({
         setWikiSyncFailed(false);
         setWikiSyncMessage(
           result.message ||
-            "동기화할 문서가 없습니다. Wiki → Configure에서 문서를 추가하세요.",
+            "Sync할 문서가 없습니다. Settings → Documents에서 문서를 추가하고 Sync(OCR)로 markdown을 만든 뒤 다시 실행하세요.",
         );
       } else if (status === "unchanged") {
         setWikiSyncBusy(false);
@@ -237,7 +257,7 @@ export function Sidebar({
           result.message ||
             (full
               ? "Wiki 전체 재빌드를 백그라운드에서 실행 중입니다."
-              : "Wiki 동기화를 백그라운드에서 실행 중입니다."),
+              : "LLM Wiki Sync를 백그라운드에서 실행 중입니다."),
         );
       }
     } catch (err) {
@@ -251,6 +271,69 @@ export function Sidebar({
     }
   }
 
+
+  const wikiSwitchRef = useRef(false);
+
+  function handleWikiKind(choice: string) {
+    wikiSwitchRef.current = true;
+    if (choice === "LLM Wiki") onOpenDrawer("wiki-llm");
+    else if (choice === "Knowledge Wiki") onOpenDrawer("wiki-knowledge");
+  }
+
+  async function handleKnowledgeWikiAction(choice: string) {
+    if (choice === "Graph") {
+      setKwGraphOpen(true);
+      handleSettingApplied();
+      return;
+    }
+    if (choice !== "Distill") return;
+    setKwSyncPopupOpen(true);
+    setKwSyncBusy(true);
+    setKwSyncFailed(false);
+    setKwSyncProgress(null);
+    setKwSyncMessage("Knowledge Wiki Distill을 시작합니다…");
+    try {
+      const result = await api.distillKnowledgeWiki();
+      applyKwDistill(result);
+    } catch (err) {
+      setKwSyncBusy(false);
+      setKwSyncFailed(true);
+      setKwSyncMessage(
+        err instanceof Error ? err.message : "Knowledge Wiki Distill에 실패했습니다.",
+      );
+    } finally {
+      handleSettingApplied();
+    }
+  }
+
+  function applyKwDistill(next: KnowledgeWikiDistillStatus): boolean {
+    const busy = next.status === "queued" || next.status === "running";
+    setKwSyncBusy(busy);
+    const label =
+      next.steps?.find((st) => st.status === "active")?.label ||
+      (next.status === "ready" ? "완료" : null);
+    const bi = next.progress?.batch_i;
+    const bn = next.progress?.batch_n ?? next.progress?.batches;
+    setKwSyncProgress({
+      file: label,
+      file_i: typeof bi === "number" ? bi : null,
+      file_n: typeof bn === "number" ? bn : null,
+      pct: typeof next.progress?.pct === "number" ? next.progress.pct : null,
+    });
+    if (busy) {
+      setKwSyncFailed(false);
+      setKwSyncMessage(
+        next.message || "Knowledge Wiki Distill을 백그라운드에서 실행 중입니다.",
+      );
+    } else if (next.status === "error") {
+      setKwSyncFailed(true);
+      setKwSyncMessage(next.error || next.message || "Knowledge Wiki Distill에 실패했습니다.");
+    } else if (next.status === "ready") {
+      setKwSyncFailed(false);
+      setKwSyncMessage(next.message || "Knowledge Wiki Distill이 완료되었습니다.");
+    }
+    return busy;
+  }
 
   async function handleKnowledgeAction(choice: string) {
     if (choice === "On" || choice === "Off") {
@@ -341,7 +424,7 @@ export function Sidebar({
         if (busy) {
           setWikiSyncFailed(false);
           setWikiSyncMessage(
-            next.message || "Wiki 동기화를 백그라운드에서 실행 중입니다.",
+            next.message || "LLM Wiki Sync를 백그라운드에서 실행 중입니다.",
           );
           timer = setTimeout(pollWikiSync, 1500);
           return;
@@ -356,7 +439,7 @@ export function Sidebar({
           setWikiSyncFailed(false);
           setWikiSyncMessage(
             next.message ||
-              "동기화할 문서가 없습니다. Wiki → Configure에서 문서를 추가하세요.",
+              "Sync할 문서가 없습니다. Settings → Documents에서 문서를 추가하고 Sync(OCR)로 markdown을 만든 뒤 다시 실행하세요.",
           );
         } else if (next.status === "error") {
           setWikiSyncFailed(true);
@@ -377,6 +460,30 @@ export function Sidebar({
       if (timer) clearTimeout(timer);
     };
   }, [wikiSyncBusy]);
+
+  useEffect(() => {
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+
+    async function pollKnowledgeWikiSync() {
+      try {
+        const next = await api.getKnowledgeWikiDistillStatus();
+        if (cancelled) return;
+        if (applyKwDistill(next)) {
+          timer = setTimeout(pollKnowledgeWikiSync, 1500);
+        }
+      } catch {
+        if (cancelled) return;
+        if (kwSyncBusy) timer = setTimeout(pollKnowledgeWikiSync, 4000);
+      }
+    }
+
+    void pollKnowledgeWikiSync();
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+    };
+  }, [kwSyncBusy]);
 
   useEffect(() => {
     let cancelled = false;
@@ -609,14 +716,14 @@ export function Sidebar({
               <button
                 ref={wikiBtnRef}
                 type="button"
-                className={`sidebar-menu-btn${drawer === "wiki" || wikiSyncBusy ? " is-active" : ""}`}
-                aria-expanded={drawer === "wiki"}
+                className={`sidebar-menu-btn${drawer === "wiki" || drawer === "wiki-llm" || drawer === "wiki-knowledge" || wikiSyncBusy || kwSyncBusy ? " is-active" : ""}`}
+                aria-expanded={drawer === "wiki" || drawer === "wiki-llm" || drawer === "wiki-knowledge"}
                 aria-haspopup="dialog"
-                title={wikiSyncMessage ?? "Wiki"}
+                title={wikiSyncMessage ?? kwSyncMessage ?? "Wiki"}
                 onClick={() => toggleDrawer("wiki")}
               >
                 <WikiIcon className="sidebar-icon" />
-                <span>{wikiSyncBusy ? "Wiki (Syncing…)" : "Wiki"}</span>
+                <span>{wikiSyncBusy || kwSyncBusy ? "Wiki (Syncing…)" : "Wiki"}</span>
               </button>
               <button
                 type="button"
@@ -934,12 +1041,44 @@ export function Sidebar({
       {drawer === "wiki" && (
         <ConfigDrawer
           title="Wiki"
-          options={[...WIKI_OPTIONS]}
+          options={[...WIKI_KINDS]}
+          selected={[]}
+          mode="single"
+          anchorEl={wikiBtnRef.current}
+          onChange={(next) => {
+            if (next[0]) handleWikiKind(next[0]);
+          }}
+          onClose={() => {
+            if (wikiSwitchRef.current) {
+              wikiSwitchRef.current = false;
+              return;
+            }
+            handleDrawerClose();
+          }}
+        />
+      )}
+      {drawer === "wiki-llm" && (
+        <ConfigDrawer
+          title="Wiki › LLM Wiki"
+          options={[...LLM_WIKI_OPTIONS]}
           selected={[]}
           mode="single"
           anchorEl={wikiBtnRef.current}
           onChange={(next) => {
             if (next[0]) void handleWikiAction(next[0]);
+          }}
+          onClose={handleDrawerClose}
+        />
+      )}
+      {drawer === "wiki-knowledge" && (
+        <ConfigDrawer
+          title="Wiki › Knowledge Wiki"
+          options={[...KNOWLEDGE_WIKI_OPTIONS]}
+          selected={[]}
+          mode="single"
+          anchorEl={wikiBtnRef.current}
+          onChange={(next) => {
+            if (next[0]) void handleKnowledgeWikiAction(next[0]);
           }}
           onClose={handleDrawerClose}
         />
@@ -1000,9 +1139,10 @@ export function Sidebar({
         <WikiGraphModal onClose={() => setWikiGraphOpen(false)} />
       )}
 
-      {wikiConfigureOpen && (
-        <WikiConfigureModal onClose={() => setWikiConfigureOpen(false)} />
+      {kwGraphOpen && (
+        <KnowledgeWikiGraphModal onClose={() => setKwGraphOpen(false)} />
       )}
+
 
       {documentsOpen && (
         <DocumentsListModal onClose={() => setDocumentsOpen(false)} />
@@ -1016,6 +1156,17 @@ export function Sidebar({
           message={wikiSyncMessage}
           progress={wikiSyncProgress}
           onClose={() => setWikiSyncPopupOpen(false)}
+        />
+      )}
+
+      {kwSyncPopupOpen && (
+        <SyncProgressModal
+          title="Knowledge Wiki Distill"
+          busy={kwSyncBusy}
+          failed={kwSyncFailed}
+          message={kwSyncMessage}
+          progress={kwSyncProgress}
+          onClose={() => setKwSyncPopupOpen(false)}
         />
       )}
 

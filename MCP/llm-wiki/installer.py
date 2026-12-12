@@ -8,7 +8,7 @@ Format follows MCP/knowledge-wiki installer.
 Prerequisites:
   - llm-wiki ``application/config.json`` with region/accountId
   - Docker + AWS CLI
-  - ``s3_bucket`` (Wiki Sync mirrors ``{user}/wiki/`` there; the Runtime reads it)
+  - ``s3_bucket`` (LLM Wiki Sync mirrors ``{user}/documents/llm-wiki/`` there; the Runtime reads it plus ``{user}/documents/markdown/``)
 
 Usage:
   cd MCP/llm-wiki && python installer.py
@@ -179,7 +179,7 @@ def role_name_for(config: dict[str, Any]) -> str:
 
 
 def runtime_environment_variables(config: dict[str, Any]) -> dict[str, str]:
-    """AgentCore Runtime env: the graph is read from the S3 mirror of ``{user}/wiki/``."""
+    """AgentCore Runtime env: the graph is read from the S3 mirror of ``{user}/documents/llm-wiki/``."""
     aws_region = config["region"]
     s3_bucket = (config.get("s3_bucket") or "").strip()
     env_vars: dict[str, str] = {

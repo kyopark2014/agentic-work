@@ -26,7 +26,6 @@ from urllib.parse import quote
 import boto3
 
 from application import utils
-from application.services.rag_service import build_kb_metadata_document
 
 logger = logging.getLogger("documents_service")
 
@@ -502,15 +501,14 @@ def _write_meta_and_markdown(
         encoding="utf-8",
     )
 
+    # Managed KB rejects BOOLEAN metadata (STRING / NUMBER / STRING_LIST only), so
+    # use the Documents builder that writes is_confidential as "true"/"false".
     owners = [utils.sanitize_user_path_segment(user_id) or str(user_id)]
-    kb_meta = build_kb_metadata_document(owners=owners)
-    kb_meta["metadataAttributes"]["original_url"] = {
-        "value": {
-            "type": "STRING",
-            "stringValue": documents_s3_uri(user_id, DOCS_SUBDIR, src.name),
-        },
-        "includeForEmbedding": False,
-    }
+    kb_meta = utils.build_documents_md_metadata_document(
+        owners=owners,
+        acl_names=[utils.identity_email(user_id) or owners[0]],
+        original_url=documents_s3_uri(user_id, DOCS_SUBDIR, src.name),
+    )
     meta_sidecar.write_text(
         json.dumps(kb_meta, ensure_ascii=False, indent=2) + "\n",
         encoding="utf-8",

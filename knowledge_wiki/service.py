@@ -2,9 +2,9 @@
 
 Layout (local + S3)::
 
-    {user}/knowledge-wiki/
+    {user}/documents/knowledge-wiki/_legacy/
       docs/                 # originals
-      wiki/                 # {stem}.md + {stem}.md.metadata.json
+      markdown/             # {stem}.md + {stem}.md.metadata.json
       json/                 # {stem}.json
       document_list.json
 """
@@ -32,7 +32,8 @@ from knowledge_wiki.metadata import build_metadata_document
 from knowledge_wiki.paths import (
     DOCS_SUBDIR,
     JSON_SUBDIR,
-    WIKI_SUBDIR,
+    CONVERTED_SUBDIR,
+    converted_dir,
     docs_dir,
     ensure_layout,
     get_user_wiki_dir,
@@ -40,7 +41,6 @@ from knowledge_wiki.paths import (
     list_path,
     s3_key,
     s3_uri,
-    wiki_dir,
 )
 
 logger = logging.getLogger("knowledge_wiki.service")
@@ -270,7 +270,7 @@ def _public_url_for_key(s3_key_value: str | None) -> str | None:
 
 
 def _resolve_local_markdown(user_id: str | None, stem: str) -> Path | None:
-    primary = wiki_dir(user_id) / f"{stem}.md"
+    primary = converted_dir(user_id) / f"{stem}.md"
     if primary.is_file():
         return primary
     return None
@@ -330,7 +330,7 @@ def _write_meta_and_markdown(
     work_dir: Path | None,
 ) -> tuple[Path, Path, Path]:
     extracted_at = _now_iso()
-    md_dir = wiki_dir(user_id)
+    md_dir = converted_dir(user_id)
     j_dir = json_dir(user_id)
     md_name = f"{src.stem}.md"
     json_name = f"{src.stem}.json"
@@ -406,9 +406,9 @@ def _publish_outputs(
     backend = get_backend()
     content_type = backend.content_type(src.name)
     doc_key = s3_key(user_id, DOCS_SUBDIR, src.name)
-    md_key = s3_key(user_id, WIKI_SUBDIR, md_path.name)
+    md_key = s3_key(user_id, CONVERTED_SUBDIR, md_path.name)
     json_key = s3_key(user_id, JSON_SUBDIR, json_path.name)
-    meta_key = s3_key(user_id, WIKI_SUBDIR, meta_sidecar.name)
+    meta_key = s3_key(user_id, CONVERTED_SUBDIR, meta_sidecar.name)
 
     backend.s3_put(
         key=doc_key,
@@ -833,7 +833,7 @@ def enrich_document(doc: dict[str, Any], user_id: str) -> dict[str, Any]:
         out["md_bytes"] = md_path.stat().st_size
         out["md_viewer_url"] = f"/api/knowledge-wiki/{quote(filename)}/markdown"
         if not out.get("md_s3_key"):
-            out["md_s3_key"] = s3_key(user_id, WIKI_SUBDIR, md_path.name)
+            out["md_s3_key"] = s3_key(user_id, CONVERTED_SUBDIR, md_path.name)
         if not out.get("md_url"):
             out["md_url"] = _public_url_for_key(out.get("md_s3_key"))
         out["md_workspace_path"] = str(md_path)
@@ -889,8 +889,8 @@ def delete_document(user_id: str, filename: str) -> None:
     stem = Path(safe).stem
     paths = [
         docs_dir(user_id) / safe,
-        wiki_dir(user_id) / f"{stem}.md",
-        wiki_dir(user_id) / f"{stem}.md.metadata.json",
+        converted_dir(user_id) / f"{stem}.md",
+        converted_dir(user_id) / f"{stem}.md.metadata.json",
         json_dir(user_id) / f"{stem}.json",
     ]
     for path in paths:
@@ -903,8 +903,8 @@ def delete_document(user_id: str, filename: str) -> None:
     backend = get_backend()
     for sub, name in (
         (DOCS_SUBDIR, safe),
-        (WIKI_SUBDIR, f"{stem}.md"),
-        (WIKI_SUBDIR, f"{stem}.md.metadata.json"),
+        (CONVERTED_SUBDIR, f"{stem}.md"),
+        (CONVERTED_SUBDIR, f"{stem}.md.metadata.json"),
         (JSON_SUBDIR, f"{stem}.json"),
     ):
         backend.s3_delete(s3_key(user_id, sub, name))

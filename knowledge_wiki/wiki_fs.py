@@ -6,7 +6,7 @@ import re
 import threading
 from pathlib import Path
 
-from knowledge_wiki.paths import ensure_layout, wiki_dir
+from knowledge_wiki.paths import LEGACY_SUBDIR, ensure_layout, wiki_dir
 
 _GRAPH_DIRS = ("entities", "relations", "metrics", "open_questions", "sources")
 _ROOT_FILES = ("_schema.md", "_index.md", "SKILL.md", "escalations.md")
@@ -180,6 +180,9 @@ def list_md_files(root: Path, subdir: str | None = None) -> list[Path]:
     for path in sorted(base.rglob("*.md")):
         if path.name.startswith("."):
             continue
+        rel_parts = path.relative_to(root).parts if root in path.parents else ()
+        if rel_parts and rel_parts[0] == LEGACY_SUBDIR:
+            continue  # upload/convert API working files are not wiki pages
         out.append(path)
     return out
 
@@ -225,7 +228,7 @@ def source_documents(root: Path) -> list[Path]:
         files = [p for p in sorted(sources.glob("*.md")) if p.is_file()]
         if files:
             return files
-    skip = set(_ROOT_FILES) | {f"{d}" for d in _GRAPH_DIRS}
+    skip = set(_ROOT_FILES) | {f"{d}" for d in _GRAPH_DIRS} | {LEGACY_SUBDIR}
     out: list[Path] = []
     for path in sorted(root.glob("*.md")):
         if path.name in skip or path.name.startswith("_"):

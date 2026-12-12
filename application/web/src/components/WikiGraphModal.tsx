@@ -152,7 +152,7 @@ export function WikiGraphModal({ title = "Wiki Graph", onClose }: Props) {
               <>
                 <p className="knowledge-graph-placeholder-title">Wiki Graph 없음</p>
                 <p className="knowledge-graph-placeholder-body">
-                  Settings → Wiki → Sync로 먼저 동기화하세요
+                  Settings → Wiki → LLM Wiki → Sync로 먼저 동기화하세요
                   {status?.wiki_dir ? ` (${status.wiki_dir})` : ""}.
                 </p>
               </>

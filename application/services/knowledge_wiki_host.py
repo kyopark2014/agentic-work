@@ -352,6 +352,16 @@ def run_distill(
     )
 
 
+def _failure_text(reason: Any) -> str | None:
+    text = str(reason or "").strip()
+    if text.startswith("No source markdown"):
+        return (
+            "증류할 markdown이 없습니다. Settings → Documents에 문서를 올리고 "
+            "Sync(OCR)로 documents/markdown을 만든 뒤 다시 Distill 하세요."
+        )
+    return text or None
+
+
 def _run_distill_job(
     user_id: str,
     *,
@@ -390,6 +400,21 @@ def _run_distill_job(
             steps=_steps_for_phase("extract"),
             progress={"pct": 0, "phase": "extract"},
         )
+        pull_meta: dict[str, Any] | None = None
+        if _s3_bucket():
+            _update_distill_state(
+                user_id,
+                status="running",
+                phase="extract",
+                message="Documents markdown(S3 documents/markdown)을 가져오는 중…",
+                progress={"pct": 1, "phase": "prepare"},
+            )
+            try:
+                from knowledge_wiki.s3_sync import pull_documents_markdown_from_s3
+
+                pull_meta = pull_documents_markdown_from_s3(user_id)
+            except Exception:
+                logger.warning("S3 pull of Documents markdown failed", exc_info=True)
         result = run_distill(
             user_id,
             filenames=filenames,
@@ -420,7 +445,9 @@ def _run_distill_job(
             status="error" if failures and not result.pages else "ready",
             phase="done",
             message=summary,
-            error=(failures[0].get("reason") if failures and not ok else None),
+            error=(
+                _failure_text(failures[0].get("reason")) if failures and not ok else None
+            ),
             steps=_steps_for_phase("done", error=bool(failures and not result.pages)),
             progress={"pct": 100, "phase": "done"},
             result={
@@ -433,6 +460,7 @@ def _run_distill_job(
                 "pages": list(result.pages.keys()),
                 "changes": result.changes,
                 "s3_publish": s3_publish,
+                "s3_pull": pull_meta,
             },
         )
     except Exception as exc:

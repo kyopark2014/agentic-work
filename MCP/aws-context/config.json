@@ -23,7 +23,7 @@
   "glue_table_arn": "arn:aws:glue:us-west-2:262976740991:table/businfo/businfo",
   "glue_query_table": "businfo_parquet",
   "glue_query_table_arn": "arn:aws:glue:us-west-2:262976740991:table/businfo/businfo_parquet",
-  "latest_image_tag": "20261212120646",
+  "latest_image_tag": "20261212203811",
   "sharing_url": "https://cowork.my-agentic-ai.click",
   "cloudfront_distribution_id": null,
   "acl_enabled": false,
@@ -36,5 +36,11 @@
   },
   "ob_docs_url": "https://vault.my-agentic-ai.click",
   "ob_note_s3_bucket": "storage-for-ob-note-262976740991-us-west-2",
-  "ob_note_s3_prefix": "kyopark2014/vault/"
+  "ob_note_s3_prefix": "kyopark2014/vault/",
+  "agent_runtime_role": "arn:aws:iam::262976740991:role/role-aws-context-mcp-for-agentic-work-us-west-2",
+  "ecr_repository": "aws_context",
+  "agent_runtime_arn": "arn:aws:bedrock-agentcore:us-west-2:262976740991:runtime/aws_context-mBY96XAo9p",
+  "agent_runtime_name": "aws_context",
+  "aws_context_mcp_url": "https://bedrock-agentcore.us-west-2.amazonaws.com/runtimes/arn%3Aaws%3Abedrock-agentcore%3Aus-west-2%3A262976740991%3Aruntime%2Faws_context-mBY96XAo9p/invocations?qualifier=DEFAULT",
+  "mcp_url": "https://bedrock-agentcore.us-west-2.amazonaws.com/runtimes/arn%3Aaws%3Abedrock-agentcore%3Aus-west-2%3A262976740991%3Aruntime%2Faws_context-mBY96XAo9p/invocations?qualifier=DEFAULT"
 }

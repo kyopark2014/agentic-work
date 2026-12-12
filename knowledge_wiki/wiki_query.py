@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from knowledge_wiki import wiki_fs
-from knowledge_wiki.paths import wiki_dir
+from knowledge_wiki.paths import LEGACY_SUBDIR, wiki_dir
 
 _WIKILINK_RE = re.compile(r"\[\[([^\]]+)\]\]")
 
@@ -22,7 +22,7 @@ def tree(user_id: str | None) -> dict[str, Any]:
     def walk(dir_path: Path) -> dict[str, Any]:
         children: list[dict[str, Any]] = []
         for child in sorted(dir_path.iterdir(), key=lambda p: (not p.is_dir(), p.name.lower())):
-            if child.name.startswith("."):
+            if child.name.startswith(".") or (dir_path == root and child.name == LEGACY_SUBDIR):
                 continue
             rel = wiki_fs.wiki_rel(root, child)
             if child.is_dir():
@@ -57,6 +57,8 @@ def list_files(
     paths = base.rglob("*") if base.is_dir() else []
     for path in sorted(paths):
         if not path.is_file():
+            continue
+        if wiki_fs.wiki_rel(root, path).split("/", 1)[0] == LEGACY_SUBDIR:
             continue
         if ext and ext != "*" and path.suffix.lower().lstrip(".") != ext.lstrip("."):
             continue

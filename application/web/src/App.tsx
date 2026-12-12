@@ -16,7 +16,6 @@ import {
   buildOptimisticUserMessage,
   buildPendingAssistantMessage,
   buildRagUploadNotice,
-  buildWikiUploadNotice,
   shouldAppendAssistantMessage,
   stabilizeMessageKeys,
 } from "./services/messageService";
@@ -24,7 +23,7 @@ import { api } from "./api";
 import { refreshGoogleDriveIfNeeded } from "./googleDriveAuth";
 import type { AppConfig, Message, Task } from "./types";
 import { hasAuthenticatedConfig } from "./types";
-import { Sidebar } from "./components/Sidebar";
+import { Sidebar, type DrawerKind } from "./components/Sidebar";
 import { ChatThread } from "./components/ChatThread";
 import { ChatInput } from "./components/ChatInput";
 import { GoogleLoginModal } from "./components/GoogleLoginModal";
@@ -37,7 +36,6 @@ import {
 } from "./sidebarSettings";
 import { dismissMcpAppFullscreen } from "./mcpAppDisplay";
 
-type DrawerKind = "skill" | "mcp" | "model" | "appearance" | "wiki" | "knowledge" | null;
 
 type QueuedMessage = {
   id: string;
@@ -724,14 +722,6 @@ export default function App() {
     ]);
   }
 
-  async function handleWikiUploadComplete(message: string) {
-    if (!activeTaskId) return;
-    setMessages((prev) => [
-      ...prev,
-      buildWikiUploadNotice(activeTaskId, message),
-    ]);
-  }
-
   async function ensureGoogleDriveToken(taskId: string) {
     const task = tasks.find((t) => t.id === taskId);
     const mcp = task?.mcp_servers ?? [];
@@ -975,8 +965,6 @@ export default function App() {
                 onSend={handleSend}
                 taskId={activeTaskId}
                 onRagUploadComplete={handleRagUploadComplete}
-                onWikiUploadComplete={handleWikiUploadComplete}
-                syncModel={activeTask?.model_name}
               />
             }
           />

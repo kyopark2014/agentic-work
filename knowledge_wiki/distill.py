@@ -93,41 +93,39 @@ def _batch_docs(docs: list[Path], batch_chars: int) -> list[list[Path]]:
 
 
 def _prepare_sources(user_id: str, root: Path) -> list[Path]:
-    """Copy flat wiki/*.md document pages into sources/ for distill input.
+    """Copy Documents OCR markdown (``{user}/documents/markdown/*.md``) into sources/.
 
-    Always refreshes/promotes new top-level wiki markdown into ``sources/``.
-    Distill itself still re-runs the full pipeline over **all** sources (not
-    incremental-only-new); callers may pass ``filenames`` to narrow scope.
+    The corpus is what Settings -> Documents produced; Knowledge Wiki keeps only
+    its own generated pages under ``{user}/documents/knowledge-wiki/``. Existing
+    sources/ copies of documents that no longer exist are removed so deleted
+    Documents do not keep feeding the distill. ``*.md.metadata.json`` sidecars are
+    not markdown and are ignored. Distill re-runs the full pipeline over **all**
+    sources; callers may pass ``filenames`` to narrow scope.
     """
+    from knowledge_wiki.paths import documents_markdown_dir
+
     sources = root / "sources"
     sources.mkdir(parents=True, exist_ok=True)
 
-    # Promote top-level document markdown (Phase 1 outputs) into sources/
-    skip = {"_schema.md", "_index.md", "SKILL.md", "escalations.md"}
+    md_dir = documents_markdown_dir(user_id)
     promoted: list[Path] = []
-    for path in sorted(root.glob("*.md")):
-        if path.name in skip or path.name.startswith("_"):
-            continue
-        dest = sources / path.name
-        # Copy (or refresh) so newly uploaded/synced docs are included.
-        dest.write_bytes(path.read_bytes())
-        promoted.append(dest)
-
-    # Also allow docs/*.txt|md as fallback when no wiki/*.md yet
-    if not promoted:
-        ddir = docs_dir(user_id)
-        for path in sorted(ddir.iterdir()):
-            if path.suffix.lower() not in {".md", ".txt", ".text", ".markdown"}:
+    wanted: set[str] = set()
+    if md_dir.is_dir():
+        for path in sorted(md_dir.glob("*.md")):
+            if not path.is_file() or path.name.startswith("."):
                 continue
-            dest = sources / f"{path.stem}.md"
-            text = path.read_text(encoding="utf-8", errors="replace")
-            header = (
-                f"[SOURCE: upload | file: {path.name} | as-of: {_now_date()}]\n\n"
-            )
-            dest.write_text(header + text, encoding="utf-8")
+            dest = sources / path.name
+            dest.write_bytes(path.read_bytes())
             promoted.append(dest)
+            wanted.add(path.name)
+    for stale in sources.glob("*.md"):
+        if stale.name not in wanted:
+            try:
+                stale.unlink()
+            except OSError:
+                pass
 
-    return promoted or wiki_fs.source_documents(root)
+    return promoted
 
 
 def _apply_extractor(root: Path, payload: dict[str, Any]) -> list[str]:

@@ -2798,11 +2798,11 @@ def append_tool_guidance_to_prompt(system_prompt: str, mcp_servers: list) -> str
     if "wiki" in selected or "llm-wiki" in selected:
         wiki_uid = (user_id or "").strip() or "default"
         extras.append(
-            "업로드한 Wiki 문서(Settings → Wiki Sync로 만든 지식 그래프) 검색은 "
+            "업로드한 Wiki 문서(Settings → Wiki → LLM Wiki → Sync로 만든 지식 그래프) 검색은 "
             "llm-wiki MCP의 `recall_wiki` 도구를 사용하세요. "
             f'호출 시 actor_id="{wiki_uid}" 와 question을 반드시 전달하세요. '
             "결과의 excerpt는 source(파일명)와 함께 인용하세요. 결과가 비거나 "
-            "그래프가 없다는 오류가 나오면 Settings → Wiki → Sync가 필요할 수 있습니다."
+            "그래프가 없다는 오류가 나오면 Settings → Wiki → LLM Wiki → Sync가 필요할 수 있습니다."
         )
 
     if "aws-context" in selected or "search-context" in selected:

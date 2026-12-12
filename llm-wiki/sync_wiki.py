@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Sync per-user wiki knowledge graph (graphify SKILL.md pipeline).
 
-Working directory is ``.session_storage/{user}/wiki`` (raw + graphify-out),
+Working directory is ``.session_storage/{user}/documents/llm-wiki`` (graphify-out),
+corpus = Documents OCR markdown ``{user}/documents/markdown``,
 NOT a shared global AGENT_WIKI_DIR. Implements detect → AST → semantic →
 build → HTML/JSON, with LiteLLM/Bedrock semantic extraction via agentic-work
 graph/lib.
@@ -89,28 +90,6 @@ def _dir_has_entries(path: Path) -> bool:
     return False
 
 
-def _default_input(wiki: Path) -> Path | None:
-    """Prefer non-empty ``raw/``; else wiki root only when it has loose corpus files.
-
-    ``graphify-out/`` alone must not count — that is Sync output, not inbox input.
-    """
-    raw = wiki / "raw"
-    if raw.is_dir() and _dir_has_entries(raw):
-        return raw
-    skip = {"raw", "graphify-out"}
-    try:
-        for child in wiki.iterdir():
-            if child.name.startswith(".") or child.name in skip:
-                continue
-            if child.is_file():
-                return wiki
-            if child.is_dir() and _dir_has_entries(child):
-                return wiki
-    except OSError:
-        return None
-    return None
-
-
 def _resolve_one_input(wiki: Path, input_path: str | Path) -> Path:
     target = Path(input_path).expanduser()
     if not target.is_absolute():
@@ -127,13 +106,11 @@ def _resolve_inputs(
     input_path: str | None = None,
     input_paths: list[str] | None = None,
 ) -> list[Path]:
-    """Resolve Sync corpus folders.
+    """Resolve the Sync corpus folders.
 
-    Priority:
-    1. Explicit CLI ``--input`` values
-    2. Per-user ``wiki_sources.json`` ``AGENT_WIKI_SOURCES``
-    3. Always also ``{wiki}/raw`` when it contains files
-    4. If nothing else: non-empty ``raw`` or wiki root (skip empty dirs)
+    Default corpus is the Documents OCR output ``{user}/documents/markdown``
+    (``*.md`` only; the ``*.md.metadata.json`` sidecars are not a graphify type).
+    Explicit CLI ``--input`` values override it.
     """
     from application import utils
 
@@ -144,38 +121,25 @@ def _resolve_inputs(
         explicit.append(str(input_path).strip())
 
     resolved: list[Path] = []
-    seen: set[str] = set()
-
-    def _add(path: Path, *, require_entries: bool = True) -> None:
-        key = str(path)
-        if key in seen:
-            return
-        if not path.is_dir():
-            print(f"[wiki sync] skip missing folder: {path}", flush=True)
-            return
-        if require_entries and not _dir_has_entries(path):
-            print(f"[wiki sync] skip empty folder: {path}", flush=True)
-            return
-        seen.add(key)
-        resolved.append(path)
 
     if explicit:
-        # CLI paths are intentional — still skip missing, but allow empty so
-        # callers get a clear "no supported files" empty status.
+        # CLI paths are intentional - skip missing, but allow empty so callers
+        # get a clear "no supported files" empty status.
         for raw in explicit:
-            _add(_resolve_one_input(wiki, raw), require_entries=False)
-    else:
-        for raw in utils.get_wiki_source_folders(user_id):
-            _add(Path(raw))
-        # Always include inbox uploads when present (Configure → 문서 추가).
-        raw_dir = wiki / "raw"
-        if raw_dir.is_dir() and _dir_has_entries(raw_dir):
-            _add(raw_dir)
-        if not resolved:
-            fallback = _default_input(wiki)
-            if fallback is not None:
-                _add(fallback)
+            path = _resolve_one_input(wiki, raw)
+            if not path.is_dir():
+                print(f"[wiki sync] skip missing folder: {path}", flush=True)
+            elif path not in resolved:
+                resolved.append(path)
+        return resolved
 
+    md_dir = Path(utils.get_user_documents_markdown_dir(user_id))
+    if not md_dir.is_dir():
+        print(f"[wiki sync] Documents markdown folder missing: {md_dir}", flush=True)
+    elif not any(md_dir.glob("*.md")):
+        print(f"[wiki sync] no .md files in {md_dir}", flush=True)
+    else:
+        resolved.append(md_dir)
     return resolved
 
 
@@ -335,7 +299,7 @@ def _empty_extract() -> dict[str, Any]:
 
 
 def _wiki_converted_dir(out: Path) -> Path:
-    """Canonical converted markdown dir: ``{user}/wiki/graphify-out/converted``."""
+    """Canonical converted markdown dir: ``{user}/documents/llm-wiki/graphify-out/converted``."""
     return out / "converted"
 
 
@@ -364,7 +328,7 @@ def _relocate_detect_converted(
 
     Upstream graphify ``detect()`` writes Office→markdown under the *scan root*
     (e.g. ``~/Documents/docs/graphify-out/converted``). Wiki Sync keeps a single
-    output tree under ``.session_storage/{user}/wiki/graphify-out/``.
+    output tree under ``.session_storage/{user}/documents/llm-wiki/graphify-out/``.
     """
     wiki_converted.mkdir(parents=True, exist_ok=True)
     used: set[str] = {p.name for p in wiki_converted.glob("*") if p.is_file()}
@@ -1080,8 +1044,9 @@ def run_sync(
             "inputs": [str(t) for t in targets],
             "exists": (out / "graph.json").is_file(),
             "message": (
-                "동기화할 문서가 없습니다. "
-                "Wiki → Configure에서 문서를 추가한 뒤 Sync 하세요."
+                "Sync할 문서가 없습니다. Settings → Documents에서 문서를 "
+                "추가하고 Documents Sync(OCR)로 markdown을 만든 뒤 "
+                "Wiki → LLM Wiki → Sync 하세요."
             ),
         }
 
@@ -1316,7 +1281,7 @@ def main() -> None:
     parser.add_argument(
         "--user",
         required=True,
-        help="User id (wiki root = .session_storage/{user}/wiki)",
+        help="User id (wiki root = .session_storage/{user}/documents/llm-wiki)",
     )
     parser.add_argument(
         "--full",
@@ -1327,7 +1292,7 @@ def main() -> None:
         "--input",
         action="append",
         default=None,
-        help="Corpus path (repeatable). Default: user wiki_sources or wiki/raw",
+        help="Corpus path (repeatable). Default: {user}/documents/markdown",
     )
     parser.add_argument("--deep", action="store_true", help="Aggressive INFERRED edges")
     parser.add_argument(

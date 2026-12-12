@@ -92,7 +92,7 @@ flowchart TB
 | 3. 사용자별 HTML | `publish_out.py` | 없음 (클러스터 + rich UI) |
 
 
-### Wiki Sync (앱 Settings → Wiki → Sync)
+### Wiki Sync (앱 Settings → Wiki → LLM Wiki → Sync)
 
 에이전트 스킬이 아니라 **이 폴더의 고정 파이프라인**입니다 (`wiki_jobs`가 subprocess로 실행).
 

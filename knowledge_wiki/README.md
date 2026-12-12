@@ -8,14 +8,12 @@ extract→resolve→analyze→organize 증류와 MCP 조회도 이 패키지에 
 ## 레이아웃
 
 ```text
-{user}/knowledge-wiki/
-  docs/                 # 원본
-  wiki/                 # {stem}.md + {stem}.md.metadata.json
-  json/                 # 추출 메타
-  document_list.json
+{user}/documents/knowledge-wiki/       # 위키 페이지(_index.md, entities/ ...)가 바로 놓임
+  sources/                             # Distill 입력 사본 ({user}/documents/markdown 에서 복사)
+  _legacy/{docs,markdown,json}/        # /upload·/sync API 작업 파일 (위키 페이지 아님)
 ```
 
-S3 키도 동일 prefix: `{user}/knowledge-wiki/docs|wiki|json/...`
+S3 키도 동일 prefix: `{user}/documents/knowledge-wiki/<위키 페이지>`
 
 ## 설치
 

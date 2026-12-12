@@ -1,6 +1,6 @@
 # llm-wiki MCP
 
-LLM Wiki(Settings → Wiki → Sync로 만든 지식 그래프) 검색용 Streamable-HTTP MCP입니다. AgentCore Runtime에 배포하며, Skills over MCP를 함께 제공합니다. 개념과 전체 동작은 [../../llm-wiki.md](../../llm-wiki.md)를 보세요.
+LLM Wiki(Documents의 OCR markdown을 Settings → Wiki → LLM Wiki → Sync해 만든 지식 그래프) 검색용 Streamable-HTTP MCP입니다. AgentCore Runtime에 배포하며, Skills over MCP를 함께 제공합니다. 개념과 전체 동작은 [../../llm-wiki.md](../../llm-wiki.md)를 보세요.
 
 > Knowledge Wiki(`MCP/knowledge-wiki`, `wiki_read`/`wiki_search`)와는 다른 데이터입니다.
 
@@ -20,7 +20,7 @@ Skill: `skill://my-llm-wiki/SKILL.md`
 recall_wiki → .wiki_sync_status.json 확인 → S3 pull(캐시) → query_user_graph → excerpts
 ```
 
-웹 앱의 Wiki Sync가 `s3://{bucket}/{user}/wiki/`로 미러한 파일을 읽습니다. Runtime은 로컬 wiki 폴더가 없으므로 `S3_BUCKET`이 필수입니다.
+웹 앱의 LLM Wiki Distill이 `s3://{bucket}/{user}/documents/llm-wiki/`로 미러한 그래프와, 원본 코퍼스인 `s3://{bucket}/{user}/documents/markdown/*.md`(발췌용)를 읽습니다. Runtime은 로컬 폴더가 없으므로 `S3_BUCKET`이 필수입니다.
 
 | 파일 | 역할 |
 |------|------|
@@ -39,7 +39,7 @@ recall_wiki → .wiki_sync_status.json 확인 → S3 pull(캐시) → query_user
 
 ```bash
 cd MCP/llm-wiki
-export SESSION_STORAGE_DIR=../../application/.session_storage   # S3_BUCKET이 없으면 {SESSION_STORAGE_DIR}/{user}/wiki 를 직접 읽음
+export SESSION_STORAGE_DIR=../../application/.session_storage   # S3_BUCKET이 없으면 {SESSION_STORAGE_DIR}/{user}/documents/{llm-wiki,markdown} 를 직접 읽음
 export PORT=8012
 python mcp_server_llm_wiki.py
 # application/config.json: "llm_wiki_local": true  (또는 LLM_WIKI_LOCAL=1)

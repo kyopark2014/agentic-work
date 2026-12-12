@@ -4,5 +4,13 @@
   "region": "us-west-2",
   "accountId": "262976740991",
   "s3_bucket": "storage-for-agentic-work-262976740991-us-west-2",
-  "hybrid_graph_search": ""
+  "hybrid_graph_search": "",
+  "sharing_url": "https://cowork.my-agentic-ai.click",
+  "agent_runtime_role": "arn:aws:iam::262976740991:role/role-llm-wiki-mcp-for-agentic-work-us-west-2",
+  "latest_image_tag": "20261212212357",
+  "ecr_repository": "llm_wiki",
+  "agent_runtime_arn": "arn:aws:bedrock-agentcore:us-west-2:262976740991:runtime/llm_wiki-pWFeXCGnMn",
+  "agent_runtime_name": "llm_wiki",
+  "llm_wiki_mcp_url": "https://bedrock-agentcore.us-west-2.amazonaws.com/runtimes/arn%3Aaws%3Abedrock-agentcore%3Aus-west-2%3A262976740991%3Aruntime%2Fllm_wiki-pWFeXCGnMn/invocations?qualifier=DEFAULT",
+  "mcp_url": "https://bedrock-agentcore.us-west-2.amazonaws.com/runtimes/arn%3Aaws%3Abedrock-agentcore%3Aus-west-2%3A262976740991%3Aruntime%2Fllm_wiki-pWFeXCGnMn/invocations?qualifier=DEFAULT"
 }
