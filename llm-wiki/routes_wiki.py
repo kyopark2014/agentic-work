@@ -206,6 +206,7 @@ def query_wiki_graph(body: WikiQueryRequest, request: Request) -> dict:
         wiki_root / "graphify-out",
         wiki_root / "graphify-out" / "converted",
         Path(utils.get_user_documents_markdown_dir(user_id)),
+        Path(utils.get_user_documents_vault_dir(user_id)),
     ]
     try:
         return query_user_graph(

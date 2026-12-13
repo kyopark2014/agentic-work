@@ -81,7 +81,7 @@ flowchart TB
 | 3. Distill | 목록 헤더 **Distill** (또는 API/MCP) | 별도 스레드에서 extract→resolve→analyze→organize를 실행하고 끝나면 위키 전체를 S3에 publish합니다. |
 | 4. 조회 | 채팅에서 MCP `knowledge-wiki` 켜기, 또는 HTTP | `_index.md`부터 읽고 검색·grep으로 좁혀 페이지를 읽습니다. 원본은 열지 않습니다. |
 
-> **웹 UI(Settings → Wiki → Knowledge Wiki → Distill)는 Documents를 입력으로 씁니다.** Settings → Documents에 올리고 Sync(OCR)로 만든 `{user}/documents/markdown/*.md`를 읽어 증류하고, 결과 페이지는 `{user}/documents/knowledge-wiki/`에 바로 둡니다. 아래 업로드·변환(Sync) 단계는 `/api/knowledge-wiki/upload`·`/sync` API로 Knowledge Wiki에 직접 올릴 때의 경로이며, 웹 메뉴에는 연결돼 있지 않습니다.
+> **웹 UI(Settings → Wiki → Knowledge Wiki → Distill)는 Documents를 입력으로 씁니다.** Settings → Documents Sync(OCR)의 `{user}/documents/markdown/*.md`와 Note Sync의 `{user}/documents/vault/**/*.md`를 읽어 증류하고, 결과 페이지는 `{user}/documents/knowledge-wiki/`에 둡니다. 아래 업로드·변환(Sync) 단계는 `/api/knowledge-wiki/upload`·`/sync` API로 Knowledge Wiki에 직접 올릴 때의 경로이며, 웹 메뉴에는 연결돼 있지 않습니다.
 
 ---
 
@@ -90,7 +90,7 @@ flowchart TB
 [`knowledge_wiki/distill.py`](knowledge_wiki/distill.py)의 `distill()`이 네 단계를 순서대로 실행합니다. 역할마다 프롬프트가 따로 있고([`knowledge_wiki/prompts/`](knowledge_wiki/prompts/)), 쓰는 주체와 병렬성, 책임 범위를 나눠 서로의 결과를 덮어쓰지 않게 했습니다.
 
 ```text
-소스 준비   {user}/documents/markdown/*.md (Documents OCR 결과)를 sources/ 로 복사. 지워진 문서의 옛 사본은 정리
+소스 준비   documents/markdown/*.md + documents/vault/**/*.md 를 sources/ 로 복사(내용 hash 중복 vault는 skip). 지워진 문서의 옛 사본은 정리
   → Extract   소스를 배치(약 120,000자)로 나눠 병렬 추출. 엔티티·관계·지표·open question 을 JSON 으로
   → Resolve   open_questions/ 에서 가치 높은 질문부터 최대 N개(기본 10) 해소
   → Analyze   배치별로 원문과 위키를 대조. 모순은 CONFLICT 로 양쪽 보존 (병렬)

@@ -93,37 +93,103 @@ def _batch_docs(docs: list[Path], batch_chars: int) -> list[list[Path]]:
 
 
 def _prepare_sources(user_id: str, root: Path) -> list[Path]:
-    """Copy Documents OCR markdown (``{user}/documents/markdown/*.md``) into sources/.
+    """Copy Distill inputs into ``sources/``.
 
-    The corpus is what Settings -> Documents produced; Knowledge Wiki keeps only
-    its own generated pages under ``{user}/documents/knowledge-wiki/``. Existing
-    sources/ copies of documents that no longer exist are removed so deleted
-    Documents do not keep feeding the distill. ``*.md.metadata.json`` sidecars are
-    not markdown and are ignored. Distill re-runs the full pipeline over **all**
-    sources; callers may pass ``filenames`` to narrow scope.
+    Corpus:
+
+    - ``{user}/documents/markdown/*.md`` (Documents OCR) → ``sources/{name}.md``
+    - ``{user}/documents/vault/**/*.md`` (Note Sync vault mirror) →
+      ``sources/vault/{relative}.md``
+
+    Vault files whose content hash already matches an OCR markdown file are
+    skipped to avoid feeding identical text twice. Existing ``sources/`` copies
+    that are no longer in the corpus are removed. Sidecars are ignored.
     """
-    from knowledge_wiki.paths import documents_markdown_dir
+    import hashlib
+    import unicodedata
+
+    from knowledge_wiki.paths import documents_markdown_dir, documents_vault_dir
+
+    def _nfc(value: str) -> str:
+        return unicodedata.normalize("NFC", value or "")
+
+    def _sha256(path: Path) -> str | None:
+        try:
+            h = hashlib.sha256()
+            with path.open("rb") as fh:
+                for block in iter(lambda: fh.read(1 << 20), b""):
+                    h.update(block)
+            return h.hexdigest()
+        except OSError:
+            return None
 
     sources = root / "sources"
     sources.mkdir(parents=True, exist_ok=True)
+    vault_dest_root = sources / "vault"
 
-    md_dir = documents_markdown_dir(user_id)
     promoted: list[Path] = []
     wanted: set[str] = set()
+    seen_hashes: set[str] = set()
+
+    md_dir = documents_markdown_dir(user_id)
     if md_dir.is_dir():
         for path in sorted(md_dir.glob("*.md")):
             if not path.is_file() or path.name.startswith("."):
                 continue
             dest = sources / path.name
-            dest.write_bytes(path.read_bytes())
+            body = path.read_bytes()
+            dest.write_bytes(body)
             promoted.append(dest)
             wanted.add(path.name)
-    for stale in sources.glob("*.md"):
-        if stale.name not in wanted:
+            digest = hashlib.sha256(body).hexdigest()
+            seen_hashes.add(digest)
+
+    vault_dir = documents_vault_dir(user_id)
+    if vault_dir.is_dir():
+        for path in sorted(vault_dir.rglob("*.md")):
+            if not path.is_file():
+                continue
+            try:
+                rel = _nfc(path.relative_to(vault_dir).as_posix())
+            except ValueError:
+                continue
+            if not rel or ".." in rel.split("/"):
+                continue
+            if any(part.startswith(".") for part in Path(rel).parts):
+                continue
+            digest = _sha256(path)
+            if digest and digest in seen_hashes:
+                continue
+            dest = vault_dest_root / rel
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(path.read_bytes())
+            promoted.append(dest)
+            wanted.add(f"vault/{rel}")
+            if digest:
+                seen_hashes.add(digest)
+
+    # Prune stale copies (top-level OCR mirrors + vault tree).
+    for stale in sources.rglob("*.md"):
+        if not stale.is_file():
+            continue
+        try:
+            rel = stale.relative_to(sources).as_posix()
+        except ValueError:
+            continue
+        if rel not in wanted:
             try:
                 stale.unlink()
             except OSError:
                 pass
+
+    # Drop empty dirs left under sources/vault/.
+    if vault_dest_root.is_dir():
+        for dirpath in sorted(vault_dest_root.rglob("*"), reverse=True):
+            if dirpath.is_dir():
+                try:
+                    dirpath.rmdir()
+                except OSError:
+                    pass
 
     return promoted
 

@@ -1757,6 +1757,23 @@ def _get_ecs_task_inline_policies() -> List[Dict]:
                         ],
                         "Resource": [object_arn],
                     },
+                    # Documents Note Sync: read-only mirror of ob-note vault.
+                    {
+                        "Sid": "ListObNoteVaultBucket",
+                        "Effect": "Allow",
+                        "Action": ["s3:ListBucket", "s3:GetBucketLocation"],
+                        "Resource": [
+                            f"arn:aws:s3:::storage-for-ob-note-{account_id}-{region}"
+                        ],
+                    },
+                    {
+                        "Sid": "ReadObNoteVaultObjects",
+                        "Effect": "Allow",
+                        "Action": ["s3:GetObject"],
+                        "Resource": [
+                            f"arn:aws:s3:::storage-for-ob-note-{account_id}-{region}/*/vault/*"
+                        ],
+                    },
                 ],
             },
         },

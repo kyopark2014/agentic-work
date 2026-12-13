@@ -24,7 +24,7 @@
 
 문서가 많아지면 키워드 검색만으로는 "이 문서와 저 문서가 어떻게 이어지는가"를 알기 어렵습니다. LLM Wiki는 이 문제를 이렇게 풉니다.
 
-1. Settings → **Documents**에 문서를 올리면 OCR로 markdown(`documents/markdown/`)이 만들어집니다. LLM Wiki는 **이 markdown을 그대로 입력**으로 씁니다. 별도로 문서를 모으는 화면은 없습니다.
+1. Settings → **Documents**에 문서를 올리면 OCR로 markdown(`documents/markdown/`)이 만들어집니다. **Note Sync**로 ob-note vault를 `documents/vault/`에 미러할 수도 있습니다. LLM Wiki는 이 markdown들을 입력으로 씁니다.
 2. **Sync**를 누르면 LLM이 문서에서 개념(엔티티)과 관계를 뽑고, 코드는 AST로 구조를 뽑아 하나의 **그래프**로 합칩니다.
 3. 그래프를 클러스터링해 **시각화 HTML**을 만들고, 질문하면 **그래프를 따라가며 관련 원문 발췌**를 돌려줍니다.
 4. 채팅에서 MCP `llm-wiki`를 켜면 Agent가 같은 검색(`recall_wiki`)을 Runtime MCP 도구로 호출합니다.
@@ -73,7 +73,7 @@ flowchart TB
 
 | 단계 | 사용자가 하는 일 | 서버가 하는 일 |
 |------|------------------|----------------|
-| 1. 모으기 | Settings → Documents에 업로드하고 Documents **Sync**(OCR) 실행 | Documents가 원본을 `documents/docs/`에 저장하고 OCR해 `documents/markdown/{stem}.md`를 만듭니다. LLM Wiki는 이 단계를 대신하지 않습니다. |
+| 1. 모으기 | Settings → Documents에 업로드하고 Documents **Sync**(OCR) 실행. vault 노트는 **Note Sync** | OCR → `documents/markdown/`. Note Sync → ob-note vault를 `documents/vault/`로 미러(삭제·이동은 prune). |
 | 2. Sync | **Sync** 클릭 (**Rebuild**면 전체 재추출) | `ensure_wiki_sync`가 job을 만들고 `sync_wiki.py`를 **분리된 서브프로세스**로 실행합니다. 모달을 닫거나 탭을 닫아도 계속 돌고, 진행 상태는 디스크에 저장됩니다. |
 | 3. 후처리 | 없음 | 임베딩 생성(켠 경우) → `{user}/documents/llm-wiki/` 전체를 S3로 미러. |
 | 4. 보기·검색 | **Graph** 열기, 검색어 입력 | `app-graph.html`을 보여 주고, 검색은 `graph.json`을 순회해 발췌를 돌려줍니다. |
@@ -86,7 +86,7 @@ flowchart TB
 [`llm-wiki/sync_wiki.py`](llm-wiki/sync_wiki.py)의 `run_sync`가 순서대로 실행합니다. Cursor `/graphify` 스킬 없이 이 코드만으로 동작하며, 시맨틱 추출은 LiteLLM/Bedrock을 직접 호출합니다.
 
 ```text
-입력 결정 ({user}/documents/markdown/*.md, 없으면 "문서 없음"으로 종료)
+입력 결정 (documents/markdown + documents/vault + llm-wiki/notes, 없으면 "문서 없음"으로 종료)
   → detect            파일을 코드/문서/PDF 등으로 분류. 증분이면 이전 manifest와 비교해 바뀐 파일만
   → 문서 준비          .md를 청크로 나눠 staging (graphify-out/converted/). PDF 변환은 이미 Documents가 끝냈으므로 하지 않습니다
   → 시맨틱 추출        markdown 청크마다 LLM이 엔티티·관계를 JSON으로 추출 (청크 병렬 가능)
@@ -113,7 +113,7 @@ Documents의 OCR markdown을 읽어 지식 그래프를 만들고 S3로 미러�
 
 1. **시작** — Sync를 누르면 `POST /api/wiki/sync`가 호출됩니다. 화면에서 고른 모델 이름도 함께 보냅니다. **Rebuild**는 같은 API를 `full=true`로 호출합니다.
 2. **job 생성** — `wiki_jobs.py`가 job을 만들고 `sync_wiki.py`를 별도 서브프로세스로 실행합니다. 모달이나 탭을 닫아도 계속 돌고, 진행 상태는 `.wiki_sync_status.json`에 저장됩니다.
-3. **입력 결정** — `{user}/documents/markdown/*.md`만 읽습니다. 파일이 없으면 "Sync할 문서가 없습니다. Settings → Documents에서…" 안내와 함께 `empty`로 끝납니다.
+3. **입력 결정** — `{user}/documents/markdown/*.md`, Note Sync 미러 `{user}/documents/vault/**/*.md`, `llm-wiki/notes/*.md`를 읽습니다. 모두 없으면 "Sync할 문서가 없습니다…"로 `empty` 종료.
 4. **변경 감지** — 기본은 증분입니다. 이전 `manifest.json`과 비교해 바뀐 파일만 다시 추출하고, 바뀐 게 없으면 `unchanged`로 끝납니다. Rebuild는 전부 다시 추출합니다.
 5. **준비** — markdown을 청크로 나눠 `graphify-out/converted/`에 둡니다.
 6. **시맨틱 추출** — 청크마다 LLM이 엔티티와 관계를 JSON으로 뽑습니다. 청크는 병렬로 처리하고, 모델은 화면에서 고른 것을 씁니다.
@@ -188,7 +188,7 @@ Documents의 OCR markdown을 읽어 지식 그래프를 만들고 S3로 미러�
 1. **시작 노드 찾기** — 질문과 노드 label·본문을 lexical로 매칭합니다. hybrid 검색을 켜면 Titan 임베딩 유사도를 합칩니다.
 2. **순회** — BFS(깊이 3) 또는 DFS(깊이 6)로 이웃 노드를 따라가며, `budget`을 넘으면 자릅니다.
 3. **발췌** — 방문한 노드의 원본 파일에서 관련 문단을 뽑습니다. 원본이 binary면 `graphify-out/converted/{stem}*.md`를 대신 읽습니다.
-4. **허용 경로 제한** — 발췌는 사용자의 `documents/llm-wiki/`와 `documents/markdown/` 안의 파일만 읽습니다.
+4. **허용 경로 제한** — 발췌는 사용자의 `documents/llm-wiki/`, `documents/markdown/`, `documents/vault/` 안의 파일만 읽습니다.
 
 ---
 

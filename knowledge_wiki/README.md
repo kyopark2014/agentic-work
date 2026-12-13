@@ -9,7 +9,7 @@ extract→resolve→analyze→organize 증류와 MCP 조회도 이 패키지에 
 
 ```text
 {user}/documents/knowledge-wiki/       # 위키 페이지(_index.md, entities/ ...)가 바로 놓임
-  sources/                             # Distill 입력 사본 ({user}/documents/markdown 에서 복사)
+  sources/                             # Distill 입력 사본 (documents/markdown + documents/vault)
   _legacy/{docs,markdown,json}/        # /upload·/sync API 작업 파일 (위키 페이지 아님)
 ```
 

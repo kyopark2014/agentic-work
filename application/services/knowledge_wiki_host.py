@@ -357,7 +357,8 @@ def _failure_text(reason: Any) -> str | None:
     if text.startswith("No source markdown"):
         return (
             "증류할 markdown이 없습니다. Settings → Documents에 문서를 올리고 "
-            "Sync(OCR)로 documents/markdown을 만든 뒤 다시 Distill 하세요."
+            "Sync(OCR)로 documents/markdown을 만들거나, Note Sync로 "
+            "documents/vault를 채운 뒤 다시 Distill 하세요."
         )
     return text or None
 
@@ -406,15 +407,27 @@ def _run_distill_job(
                 user_id,
                 status="running",
                 phase="extract",
-                message="Documents markdown(S3 documents/markdown)을 가져오는 중…",
+                message="Documents markdown·vault(S3)를 가져오는 중…",
                 progress={"pct": 1, "phase": "prepare"},
             )
             try:
-                from knowledge_wiki.s3_sync import pull_documents_markdown_from_s3
+                from knowledge_wiki.s3_sync import (
+                    pull_documents_markdown_from_s3,
+                    pull_documents_vault_from_s3,
+                )
 
                 pull_meta = pull_documents_markdown_from_s3(user_id)
+                vault_meta = pull_documents_vault_from_s3(user_id)
+                if isinstance(pull_meta, dict):
+                    pull_meta = {
+                        **pull_meta,
+                        "vault_downloaded": vault_meta.get("downloaded"),
+                        "vault_files": vault_meta.get("files"),
+                    }
             except Exception:
-                logger.warning("S3 pull of Documents markdown failed", exc_info=True)
+                logger.warning(
+                    "S3 pull of Documents markdown/vault failed", exc_info=True
+                )
         result = run_distill(
             user_id,
             filenames=filenames,

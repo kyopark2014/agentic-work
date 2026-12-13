@@ -3666,6 +3666,13 @@ button.config-popover-choice.is-selected {
   margin: 0;
 }
 
+.documents-doc-list-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
 .documents-doc-list-register-btn {
   padding: 6px 12px;
   border: 1px solid var(--accent);
@@ -3677,8 +3684,13 @@ button.config-popover-choice.is-selected {
   flex-shrink: 0;
 }
 
-.documents-doc-list-register-btn:hover {
+.documents-doc-list-register-btn:hover:not(:disabled) {
   background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+
+.documents-doc-list-register-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
 }
 
 .documents-doc-list {

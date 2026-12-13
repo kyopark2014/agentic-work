@@ -220,6 +220,14 @@ def get_user_documents_markdown_dir(user_id: str | None) -> str:
     return os.path.join(SESSION_STORAGE_DIR, segment, *DOCUMENTS_MARKDOWN_SUBPATH)
 
 
+def get_user_documents_vault_dir(user_id: str | None) -> str:
+    """ob-note vault mirror (``{user}/documents/vault``) from Documents Note Sync."""
+    segment = sanitize_user_path_segment(user_id)
+    if not segment:
+        segment = "default"
+    return os.path.join(SESSION_STORAGE_DIR, segment, "documents", "vault")
+
+
 def get_wiki_dir(user_id: str | None = None) -> str:
     """Alias for :func:`get_user_wiki_dir` (requires ``user_id`` in multi-user use)."""
     return get_user_wiki_dir(user_id)

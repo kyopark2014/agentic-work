@@ -59,6 +59,44 @@ def sync_documents(request: Request):
     return docs.start_sync(user_id)
 
 
+@router.get("/note-sync/status")
+def get_note_sync_status(request: Request):
+    """Status for Documents Note Sync (ob-note vault → documents/vault)."""
+    from application.services import note_sync_service, vault_note_sync
+
+    user_id = require_user_id(request)
+    status = note_sync_service.get_note_sync_status(user_id)
+    status["note_sync_enabled"] = vault_note_sync.is_ob_note_vault_accessible(
+        user_id
+    )
+    return status
+
+
+@router.post("/note-sync")
+def sync_notes(request: Request):
+    """Pull ob-note vault markdown into ``documents/vault`` (one-way mirror + prune)."""
+    from application.services import note_sync_service, vault_note_sync
+
+    user_id = require_user_id(request)
+    probe = vault_note_sync.probe_ob_note_vault_access(user_id, force=True)
+    if not probe.get("enabled"):
+        raise HTTPException(
+            status_code=403,
+            detail=(
+                "Note Sync를 사용할 수 없습니다. "
+                f"ob-note vault S3에 접근할 수 없습니다"
+                + (
+                    f" ({probe.get('reason')})"
+                    if probe.get("reason")
+                    else ""
+                )
+                + "."
+            ),
+        )
+    logger.info("Note Sync requested user=%s", user_id)
+    return note_sync_service.start_note_sync(user_id)
+
+
 @router.get("/list")
 def list_documents(request: Request):
     user_id = require_user_id(request)

@@ -15,8 +15,10 @@ from typing import Any
 from knowledge_wiki.backend import get_backend
 from knowledge_wiki.paths import (
     DOCUMENTS_MARKDOWN_PATH,
+    DOCUMENTS_VAULT_PATH,
     ROOT_NAME,
     documents_markdown_dir,
+    documents_vault_dir,
     ensure_layout,
     get_user_wiki_dir,
 )
@@ -143,6 +145,71 @@ def pull_documents_markdown_from_s3(
     logger.info(
         "pull_documents_markdown user=%s prefix=%s files=%s downloaded=%s",
         user_id, prefix, total, downloaded,
+    )
+    return {"ok": True, "prefix": prefix, "files": total, "downloaded": downloaded}
+
+
+def pull_documents_vault_from_s3(
+    user_id: str | None,
+    *,
+    s3_client: Any = None,
+    bucket: str | None = None,
+    region: str | None = None,
+) -> dict[str, Any]:
+    """Fetch ``{user}/documents/vault/**/*.md`` (Note Sync mirror) into the local cache.
+
+    Nested paths are preserved. Only newer-or-missing files are downloaded.
+    """
+    import boto3
+
+    backend = get_backend()
+    bucket_name = (bucket or backend.s3_bucket() or "").strip()
+    if not bucket_name:
+        return {"ok": False, "skipped": True, "reason": "no_bucket", "downloaded": 0}
+    client = s3_client or boto3.client(
+        "s3", region_name=region or backend.bedrock_region()
+    )
+    segment = backend.user_segment(user_id) or "default"
+    prefix = f"{segment}/{DOCUMENTS_VAULT_PATH}/"
+    dest_dir = documents_vault_dir(user_id)
+    dest_dir.mkdir(parents=True, exist_ok=True)
+
+    downloaded = 0
+    total = 0
+    for page in client.get_paginator("list_objects_v2").paginate(
+        Bucket=bucket_name, Prefix=prefix
+    ):
+        for obj in page.get("Contents") or []:
+            key = obj.get("Key") or ""
+            rel = key[len(prefix) :]
+            if (
+                not rel
+                or ".." in rel.split("/")
+                or not rel.lower().endswith(".md")
+                or any(part.startswith(".") for part in Path(rel).parts)
+            ):
+                continue
+            total += 1
+            dest = dest_dir / rel
+            last = obj.get("LastModified")
+            try:
+                if (
+                    dest.is_file()
+                    and last is not None
+                    and dest.stat().st_mtime >= last.timestamp()
+                ):
+                    continue
+            except OSError:
+                pass
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            client.download_file(bucket_name, key, str(dest))
+            downloaded += 1
+    logger.info(
+        "pull_documents_vault user=%s prefix=%s files=%s downloaded=%s",
+        user_id,
+        prefix,
+        total,
+        downloaded,
     )
     return {"ok": True, "prefix": prefix, "files": total, "downloaded": downloaded}
 

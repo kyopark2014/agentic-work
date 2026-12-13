@@ -66,6 +66,13 @@ export function DocumentsListModal({ onClose }: Props) {
   const [syncProgress, setSyncProgress] = useState<SyncProgressInfo | null>(
     null,
   );
+  const [noteSyncPopupOpen, setNoteSyncPopupOpen] = useState(false);
+  const [noteSyncBusy, setNoteSyncBusy] = useState(false);
+  const [noteSyncFailed, setNoteSyncFailed] = useState(false);
+  const [noteSyncMessage, setNoteSyncMessage] = useState<string | null>(null);
+  const [noteSyncProgress, setNoteSyncProgress] =
+    useState<SyncProgressInfo | null>(null);
+  const [noteSyncEnabled, setNoteSyncEnabled] = useState(false);
 
   const loadList = useCallback(async () => {
     setError(null);
@@ -82,6 +89,23 @@ export function DocumentsListModal({ onClose }: Props) {
   useEffect(() => {
     void loadList();
   }, [loadList]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      try {
+        const cfg = await api.getDocumentsConfig();
+        if (!cancelled) {
+          setNoteSyncEnabled(Boolean(cfg.note_sync_enabled));
+        }
+      } catch {
+        if (!cancelled) setNoteSyncEnabled(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     if (!syncBusy && !syncPopupOpen) return;
@@ -138,12 +162,66 @@ export function DocumentsListModal({ onClose }: Props) {
   }, [syncBusy, syncPopupOpen, loadList]);
 
   useEffect(() => {
+    if (!noteSyncBusy && !noteSyncPopupOpen) return;
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+
+    async function pollNoteSync() {
+      try {
+        const next = await api.getNoteSyncStatus();
+        if (cancelled) return;
+        const busy = next.status === "queued" || next.status === "running";
+        setNoteSyncBusy(busy);
+        setNoteSyncFailed(next.status === "error");
+        if (next.progress) {
+          setNoteSyncProgress(next.progress);
+        }
+        if (busy) {
+          setNoteSyncMessage(
+            next.message || "Note Sync를 백그라운드에서 실행 중입니다.",
+          );
+          timer = setTimeout(pollNoteSync, 1500);
+          return;
+        }
+        if (next.status === "ready") {
+          setNoteSyncMessage(next.message || "Note Sync가 완료되었습니다.");
+        } else if (next.status === "unchanged") {
+          setNoteSyncMessage(
+            next.message || "변경된 노트가 없습니다. Nothing to update.",
+          );
+        } else if (next.status === "error") {
+          setNoteSyncMessage(next.error || "Note Sync에 실패했습니다.");
+        } else if (next.message) {
+          setNoteSyncMessage(next.message);
+        }
+      } catch {
+        if (cancelled) return;
+        if (noteSyncBusy) {
+          timer = setTimeout(pollNoteSync, 4000);
+        }
+      }
+    }
+
+    void pollNoteSync();
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+    };
+  }, [noteSyncBusy, noteSyncPopupOpen]);
+
+  useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
-      if (e.key === "Escape" && !configureOpen && !syncPopupOpen) onClose();
+      if (
+        e.key === "Escape" &&
+        !configureOpen &&
+        !syncPopupOpen &&
+        !noteSyncPopupOpen
+      )
+        onClose();
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [onClose, configureOpen, syncPopupOpen]);
+  }, [onClose, configureOpen, syncPopupOpen, noteSyncPopupOpen]);
 
   async function startDocumentsSync() {
     setSyncPopupOpen(true);
@@ -175,6 +253,38 @@ export function DocumentsListModal({ onClose }: Props) {
       setSyncBusy(false);
       setSyncFailed(true);
       setSyncMessage(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  async function startNoteSync() {
+    setNoteSyncPopupOpen(true);
+    setNoteSyncBusy(true);
+    setNoteSyncFailed(false);
+    setNoteSyncProgress(null);
+    setNoteSyncMessage("ob-note vault를 documents/vault로 가져옵니다…");
+    try {
+      const next = await api.syncNotes();
+      const busy = next.status === "queued" || next.status === "running";
+      setNoteSyncBusy(busy);
+      setNoteSyncFailed(next.status === "error");
+      if (next.progress) setNoteSyncProgress(next.progress);
+      if (next.status === "unchanged") {
+        setNoteSyncMessage(
+          next.message || "변경된 노트가 없습니다. Nothing to update.",
+        );
+      } else if (next.status === "ready") {
+        setNoteSyncMessage(next.message || "Note Sync가 완료되었습니다.");
+      } else if (next.status === "error") {
+        setNoteSyncMessage(next.error || "Note Sync에 실패했습니다.");
+      } else {
+        setNoteSyncMessage(
+          next.message || "Note Sync를 백그라운드에서 실행 중입니다.",
+        );
+      }
+    } catch (err) {
+      setNoteSyncBusy(false);
+      setNoteSyncFailed(true);
+      setNoteSyncMessage(err instanceof Error ? err.message : String(err));
     }
   }
 
@@ -260,7 +370,8 @@ export function DocumentsListModal({ onClose }: Props) {
           if (
             e.target === e.currentTarget &&
             !configureOpen &&
-            !syncPopupOpen
+            !syncPopupOpen &&
+            !noteSyncPopupOpen
           )
             onClose();
         }}
@@ -268,13 +379,26 @@ export function DocumentsListModal({ onClose }: Props) {
         <div className="modal documents-doc-list-modal">
           <div className="documents-doc-list-header">
             <h2 id="documents-doc-list-title">Documents</h2>
-            <button
-              type="button"
-              className="documents-doc-list-register-btn"
-              onClick={() => setConfigureOpen(true)}
-            >
-              등록
-            </button>
+            <div className="documents-doc-list-header-actions">
+              {noteSyncEnabled ? (
+                <button
+                  type="button"
+                  className="documents-doc-list-register-btn"
+                  disabled={noteSyncBusy}
+                  title="ob-note vault markdown을 documents/vault로 미러링"
+                  onClick={() => void startNoteSync()}
+                >
+                  Note Sync
+                </button>
+              ) : null}
+              <button
+                type="button"
+                className="documents-doc-list-register-btn"
+                onClick={() => setConfigureOpen(true)}
+              >
+                등록
+              </button>
+            </div>
           </div>
           {loading ? (
             <p className="documents-configure-muted">문서 목록을 불러오는 중…</p>
@@ -418,6 +542,18 @@ export function DocumentsListModal({ onClose }: Props) {
           onClose={() => {
             setSyncPopupOpen(false);
             void loadList();
+          }}
+        />
+      ) : null}
+      {noteSyncPopupOpen ? (
+        <SyncProgressModal
+          title="Note Sync"
+          busy={noteSyncBusy}
+          failed={noteSyncFailed}
+          message={noteSyncMessage}
+          progress={noteSyncProgress}
+          onClose={() => {
+            setNoteSyncPopupOpen(false);
           }}
         />
       ) : null}

@@ -222,10 +222,10 @@ def sweep_stubs(root: Path) -> list[str]:
 
 
 def source_documents(root: Path) -> list[Path]:
-    """Return distill input markdown: sources/ first, else top-level non-meta .md."""
+    """Return distill input markdown: sources/ (incl. vault/) first, else top-level."""
     sources = root / "sources"
     if sources.is_dir():
-        files = [p for p in sorted(sources.glob("*.md")) if p.is_file()]
+        files = [p for p in sorted(sources.rglob("*.md")) if p.is_file()]
         if files:
             return files
     skip = set(_ROOT_FILES) | {f"{d}" for d in _GRAPH_DIRS} | {LEGACY_SUBDIR}

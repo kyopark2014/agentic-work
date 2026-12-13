@@ -27,12 +27,19 @@ def get_user_wiki_dir(user_id: str | None) -> Path:
 
 
 DOCUMENTS_MARKDOWN_PATH = "documents/markdown"
+DOCUMENTS_VAULT_PATH = "documents/vault"
 
 
 def documents_markdown_dir(user_id: str | None) -> Path:
-    """Documents OCR output ``{user}/documents/markdown`` - the Distill input corpus."""
+    """Documents OCR output ``{user}/documents/markdown`` - Distill input corpus."""
     backend = get_backend()
     return Path(backend.session_root(user_id)) / DOCUMENTS_MARKDOWN_PATH
+
+
+def documents_vault_dir(user_id: str | None) -> Path:
+    """ob-note vault mirror from Documents Note Sync (``{user}/documents/vault``)."""
+    backend = get_backend()
+    return Path(backend.session_root(user_id)) / DOCUMENTS_VAULT_PATH
 
 
 def ensure_layout(user_id: str | None) -> Path:

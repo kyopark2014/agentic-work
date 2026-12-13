@@ -5,6 +5,7 @@ Layout (local + S3)::
     {user}/documents/
       docs/         # originals
       markdown/     # {stem}.md + {stem}.md.metadata.json  (KB data source prefix)
+      vault/        # ob-note vault mirror (Note Sync; nested *.md)
       json/         # {stem}.json  (extraction meta)
       document_list.json
 """
@@ -32,6 +33,7 @@ logger = logging.getLogger("documents_service")
 LIST_NAME = "document_list.json"
 DOCS_SUBDIR = "docs"
 MARKDOWN_SUBDIR = "markdown"
+VAULT_SUBDIR = "vault"
 # Legacy folder name from early Documents implementation.
 _LEGACY_MARKDOWN_SUBDIR = "markdowns"
 JSON_SUBDIR = "json"
@@ -186,7 +188,7 @@ def get_user_documents_dir(user_id: str | None) -> str:
 
 def ensure_documents_layout(user_id: str | None) -> Path:
     root = Path(get_user_documents_dir(user_id))
-    for sub in (DOCS_SUBDIR, MARKDOWN_SUBDIR, JSON_SUBDIR):
+    for sub in (DOCS_SUBDIR, MARKDOWN_SUBDIR, VAULT_SUBDIR, JSON_SUBDIR):
         (root / sub).mkdir(parents=True, exist_ok=True)
     return root
 
@@ -198,6 +200,11 @@ def docs_dir(user_id: str | None) -> Path:
 def markdowns_dir(user_id: str | None) -> Path:
     """Local markdown output dir (``documents/markdown``)."""
     return ensure_documents_layout(user_id) / MARKDOWN_SUBDIR
+
+
+def vault_dir(user_id: str | None) -> Path:
+    """Local ob-note vault mirror (``documents/vault``)."""
+    return ensure_documents_layout(user_id) / VAULT_SUBDIR
 
 
 def json_dir(user_id: str | None) -> Path:
@@ -305,8 +312,11 @@ def _read_raw_user_settings(user_id: str | None) -> dict[str, Any]:
         return {}
 
 
-def get_documents_config(user_id: str | None) -> dict[str, bool]:
+def get_documents_config(user_id: str | None) -> dict[str, Any]:
     settings = _read_raw_user_settings(user_id)
+    from application.services import vault_note_sync
+
+    vault_probe = vault_note_sync.probe_ob_note_vault_access(user_id)
     return {
         "foundation_model_parser_enabled": bool(
             settings.get(_SETTINGS_FMP, True)
@@ -314,6 +324,9 @@ def get_documents_config(user_id: str | None) -> dict[str, bool]:
         "parallel_processing_enabled": bool(
             settings.get(_SETTINGS_PARALLEL, True)
         ),
+        # Note Sync only when this deployment can list the user's ob-note vault.
+        "note_sync_enabled": bool(vault_probe.get("enabled")),
+        "note_sync_reason": vault_probe.get("reason"),
     }
 
 
@@ -322,7 +335,7 @@ def put_documents_config(
     *,
     foundation_model_parser_enabled: bool | None = None,
     parallel_processing_enabled: bool | None = None,
-) -> dict[str, bool]:
+) -> dict[str, Any]:
     path = utils.get_user_settings_path(user_id)
     segment = utils.sanitize_user_path_segment(user_id)
     if not segment:

@@ -108,9 +108,10 @@ def _resolve_inputs(
 ) -> list[Path]:
     """Resolve the Sync corpus folders.
 
-    Default corpus is the Documents OCR output ``{user}/documents/markdown``
-    (``*.md`` only; the ``*.md.metadata.json`` sidecars are not a graphify type).
-    Explicit CLI ``--input`` values override it.
+    Default corpus is Documents OCR ``{user}/documents/markdown``, the Note Sync
+    vault mirror ``{user}/documents/vault`` (nested ``*.md``), and
+    ``llm-wiki/notes``. Sidecars are not a graphify type. Explicit CLI
+    ``--input`` values override the defaults.
     """
     from application import utils
 
@@ -140,6 +141,13 @@ def _resolve_inputs(
         print(f"[wiki sync] no .md files in {md_dir}", flush=True)
     else:
         resolved.append(md_dir)
+    # ob-note vault mirror from Documents → Note Sync (nested *.md).
+    vault_dir = Path(utils.get_user_documents_vault_dir(user_id))
+    if vault_dir.is_dir() and any(vault_dir.rglob("*.md")):
+        resolved.append(vault_dir)
+        print(f"[wiki sync] include vault corpus: {vault_dir}", flush=True)
+    elif vault_dir.is_dir():
+        print(f"[wiki sync] no .md files in vault mirror: {vault_dir}", flush=True)
     # Answers filed back by the llm-wiki MCP ``save_to_wiki`` tool.
     notes_dir = wiki / "notes"
     if notes_dir.is_dir() and any(notes_dir.glob("*.md")):

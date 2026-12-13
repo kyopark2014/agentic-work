@@ -204,6 +204,9 @@ export interface DocumentsConfig {
   foundation_model_parser_enabled: boolean;
   parallel_processing_enabled: boolean;
   documents_dir?: string;
+  /** True only when this deployment can list the user's ob-note vault S3 prefix. */
+  note_sync_enabled?: boolean;
+  note_sync_reason?: string | null;
 }
 
 export interface DocumentsDocument {
@@ -384,6 +387,10 @@ export const api = {
     request<DocumentsStatus>("/api/documents/status"),
   syncDocuments: () =>
     request<DocumentsStatus>("/api/documents/sync", { method: "POST" }),
+  getNoteSyncStatus: () =>
+    request<DocumentsStatus>("/api/documents/note-sync/status"),
+  syncNotes: () =>
+    request<DocumentsStatus>("/api/documents/note-sync", { method: "POST" }),
   uploadDocumentsFile: async (
     file: File,
     options?: { parse?: boolean },
