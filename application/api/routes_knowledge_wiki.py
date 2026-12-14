@@ -7,7 +7,7 @@ from urllib.parse import unquote
 
 from fastapi import APIRouter, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, Response
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from application.api.routes_auth import require_user_id
 from application.services import knowledge_wiki_host as kw_host
@@ -192,6 +192,82 @@ def wiki_grep(
 def wiki_graph(request: Request, limit: int = Query(200)):
     user_id = require_user_id(request)
     return _query().graph(user_id, limit=limit)
+
+
+class GraphPatternPatch(BaseModel):
+    pattern: str = Field(..., min_length=1, max_length=32)
+
+
+class GraphQueryBody(BaseModel):
+    question: str = Field(..., min_length=1, max_length=500)
+    mode: str = "bfs"
+    budget: int = Field(2000, ge=200, le=8000)
+
+
+_EMPTY_GRAPH_HTML = (
+    "<!doctype html><html lang='ko'><head><meta charset='UTF-8' />"
+    "<title>Knowledge Wiki Graph</title></head><body style='"
+    "font-family:system-ui,sans-serif;background:#0d1117;color:#e6edf3;"
+    "padding:48px;max-width:640px;margin:0 auto;'>"
+    "<h1>Knowledge Wiki Graph 없음</h1>"
+    "<p>표시할 위키링크가 없습니다. Settings → Wiki → Knowledge Wiki → Sync로 "
+    "먼저 위키를 만드세요.</p></body></html>"
+)
+
+
+@router.get("/graph")
+def wiki_graph_html(request: Request):
+    """LLM Wiki와 동일한 pattern UI(Force Atlas / Neo4j / Holistic)로 위키링크 그래프 표시."""
+    user_id = require_user_id(request)
+    ensure_configured()
+    from knowledge_wiki import graph_html
+
+    if not graph_html.republish(user_id):
+        return HTMLResponse(_EMPTY_GRAPH_HTML, status_code=404)
+    return FileResponse(
+        graph_html.html_path(user_id),
+        media_type="text/html; charset=utf-8",
+        headers={"Cache-Control": "no-store", "Content-Disposition": "inline"},
+    )
+
+
+@router.patch("/graph/pattern")
+def wiki_graph_pattern(body: GraphPatternPatch, request: Request):
+    user_id = require_user_id(request)
+    ensure_configured()
+    from knowledge_wiki import graph_html
+
+    pid = graph_html.set_pattern(user_id, body.pattern)
+    if not graph_html.republish(user_id, pattern=pid):
+        raise HTTPException(status_code=404, detail="표시할 위키링크가 없습니다.")
+    return {"exists": True, "pattern": pid, "status": "ready"}
+
+
+@router.post("/graph/query")
+def wiki_graph_query(body: GraphQueryBody, request: Request):
+    """Ask panel inside the graph HTML: BFS/DFS over the wikilink graph."""
+    user_id = require_user_id(request)
+    ensure_configured()
+    from application.graph_query import query_user_graph
+    from knowledge_wiki import graph_html, wiki_fs
+
+    json_path = graph_html.graph_json_path(user_id)
+    if not json_path.is_file():
+        graph_html.republish(user_id)
+    if not json_path.is_file():
+        raise HTTPException(status_code=404, detail="그래프가 아직 없습니다.")
+    root = wiki_fs.ensure_graph_layout(user_id)
+    try:
+        return query_user_graph(
+            json_path,
+            body.question,
+            mode=body.mode,
+            budget=body.budget,
+            allowed_roots=[root],
+            use_embeddings=False,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.get("/wiki/health")

@@ -132,7 +132,7 @@ def _is_graph_html(scope: Scope) -> bool:
     """Exact Knowledge/Wiki graph HTML (not /status|/query|/rebuild)."""
     path = scope.get("path") or "/"
     path = path.rstrip("/") or "/"
-    return path in {"/api/graph", "/api/wiki/graph"}
+    return path in {"/api/graph", "/api/wiki/graph", "/api/knowledge-wiki/graph"}
 
 
 def _header_names(headers: list[tuple[bytes, bytes]]) -> set[bytes]:

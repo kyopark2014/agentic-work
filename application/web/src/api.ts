@@ -365,6 +365,11 @@ export const api = {
       method: "PATCH",
       body: JSON.stringify({ pattern }),
     }),
+  setKnowledgeWikiGraphPattern: (pattern: GraphPattern | string) =>
+    request<{ exists: boolean; pattern: string }>(
+      "/api/knowledge-wiki/graph/pattern",
+      { method: "PATCH", body: JSON.stringify({ pattern }) },
+    ),
   distillKnowledgeWiki: () =>
     request<KnowledgeWikiDistillStatus>("/api/knowledge-wiki/distill", {
       method: "POST",
