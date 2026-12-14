@@ -5,12 +5,16 @@ import io
 import ipaddress
 import json
 from collections import OrderedDict
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 import math
 import os
 import random
 import re
+import shutil
 import socket
 import string
+import subprocess
 import threading
 import time
 import urllib.error
@@ -72,6 +76,25 @@ RETRY_DELAY = 2.0
 MAX_RETRY_DELAY_SECONDS = 60.0
 # A reset value this large is an absolute epoch timestamp, not delta-seconds.
 _EPOCH_RESET_THRESHOLD = 100_000_000.0
+_RFC850_DATE = re.compile(
+    r"[A-Za-z]+, [0-9]{2}-[A-Za-z]{3}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2} GMT"
+)
+
+
+def _retry_after_date_delay(raw: str, now: float) -> float:
+    retry_at = parsedate_to_datetime(raw)
+    # Obsolete HTTP asctime dates omit GMT but still mean UTC.
+    if retry_at.tzinfo is None:
+        retry_at = retry_at.replace(tzinfo=timezone.utc)
+    if _RFC850_DATE.fullmatch(raw.strip()):
+        # HTTP uses a rolling 50-year limit for RFC 850's two-digit year.
+        current = datetime.fromtimestamp(now, tz=timezone.utc)
+        limit_year = current.year + 50
+        year = limit_year - (limit_year - retry_at.year) % 100
+        if year == limit_year and retry_at.timetuple()[1:6] > current.timetuple()[1:6]:
+            year -= 100
+        retry_at = retry_at.replace(year=year)
+    return retry_at.timestamp() - now
 
 
 def retry_delay_from_headers(headers, fallback):
@@ -95,7 +118,9 @@ def retry_delay_from_headers(headers, fallback):
     USPTO Patent Public Search names its wait in
     ``x-rate-limit-retry-after-seconds`` instead.
 
-    Returns ``fallback`` when none of these headers is present or parseable.
+    ``Retry-After`` accepts both delay-seconds and an HTTP-date. Date values
+    are converted to a delay against the current clock and share the same cap.
+    Returns ``fallback`` when none of these headers names a positive delay.
     """
     if not headers:
         return fallback
@@ -110,10 +135,16 @@ def retry_delay_from_headers(headers, fallback):
         try:
             value = float(raw)
         except (TypeError, ValueError):
-            continue
-        if value >= _EPOCH_RESET_THRESHOLD:
-            # GitHub-style absolute reset time.
-            value = value - time.time()
+            if name != "Retry-After" or not isinstance(raw, str):
+                continue
+            try:
+                value = _retry_after_date_delay(raw, time.time())
+            except (TypeError, ValueError, OverflowError, OSError):
+                continue
+        else:
+            if value >= _EPOCH_RESET_THRESHOLD:
+                # GitHub-style absolute reset time.
+                value = value - time.time()
         if value > 0:
             return min(value, MAX_RETRY_DELAY_SECONDS)
     return fallback
@@ -135,6 +166,7 @@ _CROSS_ORIGIN_AUTH_HEADERS = frozenset(
         "x-csrf-token",
         "x-goog-api-key",
         "x-subscription-token",
+        "x-treg-token",
     }
 )
 
@@ -2744,6 +2776,103 @@ def reddit_only_redirect(url: str) -> bool:
     return parts.scheme == "https" and (host == "reddit.com" or host.endswith(".reddit.com"))
 
 
+REDDIT_CURL_FALLBACK_VAR = 'LAST30DAYS_REDDIT_CURL_FALLBACK'
+
+
+def _reddit_session_get_curl(
+    url: str,
+    headers: Dict[str, str],
+    timeout: float,
+    deadline_monotonic: Optional[float],
+) -> tuple[Optional[int], Optional[str]]:
+    """One curl GET for the session lane, or ``(None, None)`` when unavailable.
+
+    The cookie is sent through curl's stdin config, never as a command
+    argument or log line. Redirects are not followed, so the URL guard still
+    decides which hosts this lane may contact. Curl's own config is disabled
+    so a user's .curlrc cannot trace the cookie or redirect the output.
+    """
+    curl = shutil.which("curl")
+    if not curl:
+        return None, None
+    max_time = float(timeout)
+    if deadline_monotonic is not None:
+        remaining = deadline_monotonic - time.monotonic()
+        if remaining <= 0:
+            return None, None
+        max_time = min(max_time, remaining)
+    parent_deadline = time.monotonic() + max_time
+    # A rounded zero disables curl's own timeout, so the parent enforces the
+    # deadline even when the remaining budget is tiny.
+    curl_max_time = max(0.1, max_time)
+    cmd = [
+        curl, "--disable", "--silent", "--compressed", "--max-redirs", "0",
+        "--connect-timeout", "10", "--max-time", f"{curl_max_time:.1f}",
+        "--config", "-", "--write-out", "\n%{http_code}", url,
+    ]
+    config = "\n".join(
+        f'header = "{name}: {value}"' for name, value in headers.items()
+    ).encode()
+    proc = None
+    stop_killer = threading.Event()
+
+    def kill_on_deadline() -> None:
+        if stop_killer.wait(max(0.0, parent_deadline - time.monotonic())):
+            return
+        if proc is not None and proc.poll() is None:
+            proc.kill()
+
+    killer = None
+    try:
+        proc = subprocess.Popen(
+            cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+        )
+        killer = threading.Thread(target=kill_on_deadline, daemon=True)
+        killer.start()
+        proc.stdin.write(config)
+        proc.stdin.close()
+        chunks: list[bytes] = []
+        total = 0
+        cap = MAX_RESPONSE_BYTES + 1
+        while total < cap:
+            if time.monotonic() >= parent_deadline:
+                proc.kill()
+                proc.wait(timeout=5)
+                return None, None
+            reader = proc.stdout.read1 if hasattr(proc.stdout, "read1") else proc.stdout.read
+            chunk = reader(min(_READ_CHUNK_BYTES, cap - total))
+            if not chunk:
+                break
+            chunks.append(chunk)
+            total += len(chunk)
+        if total > MAX_RESPONSE_BYTES:
+            proc.kill()
+            proc.wait(timeout=5)
+            return None, None
+        proc.wait(timeout=max(5.0, parent_deadline - time.monotonic() + 5))
+        if proc.returncode != 0:
+            return None, None
+        raw = b"".join(chunks)
+    except Exception:
+        if proc is not None and proc.poll() is None:
+            proc.kill()
+        return None, None
+    finally:
+        stop_killer.set()
+        if killer is not None:
+            killer.join(timeout=1)
+    parts = raw.rsplit(b"\n", 1)
+    if len(parts) != 2:
+        return None, None
+    try:
+        status = int(parts[1].decode("ascii", "replace").strip() or 0)
+    except ValueError:
+        return None, None
+    body = parts[0].decode("utf-8", "replace") if status else ""
+    return (status or None), body
+
+
 def reddit_session_get(
     url: str,
     cookie_header: str,
@@ -2752,6 +2881,7 @@ def reddit_session_get(
     timeout: float = 20,
     deadline_monotonic: Optional[float] = None,
     limiter: Optional[RateLimiter] = None,
+    on_extra_request: Optional[Callable[[], bool]] = None,
 ) -> tuple[Optional[int], Optional[str], bool]:
     """GET ``url`` with the session cookie: ``(status, body, from_memo)``.
 
@@ -2778,6 +2908,7 @@ def reddit_session_get(
     bounds: Dict[str, Any] = {"redirect_guard": reddit_only_redirect}
     if deadline_monotonic is not None:
         bounds["deadline_monotonic"] = deadline_monotonic
+    status = 200
     with capture_failures():
         try:
             body = request(
@@ -2785,10 +2916,25 @@ def reddit_session_get(
                 max_429_retries=0, raw=True, **bounds,
             )
         except HTTPError as error:
-            return error.status_code, error.body, False
+            if error.status_code == 403 and os.environ.get(REDDIT_CURL_FALLBACK_VAR) == "1":
+                if on_extra_request is not None and not on_extra_request():
+                    # Budget exhaustion is not a dead login. A None status
+                    # keeps this page at ERROR and avoids a six-hour session block.
+                    return None, None, False
+                (limiter or REDDIT_SESSION_LIMITER).acquire()
+                fallback_status, fallback_body = _reddit_session_get_curl(
+                    url, headers, timeout, deadline_monotonic,
+                )
+                if fallback_status is None:
+                    return error.status_code, error.body, False
+                status, body = fallback_status, fallback_body
+            else:
+                return error.status_code, error.body, False
         except Exception:
             return None, None, False
     text = body if isinstance(body, str) else ""
+    if status != 200:
+        return status, text, False
     with _REDDIT_SESSION_MEMO_LOCK:
         _REDDIT_SESSION_MEMO[url] = (200, text)
         _REDDIT_SESSION_MEMO.move_to_end(url)

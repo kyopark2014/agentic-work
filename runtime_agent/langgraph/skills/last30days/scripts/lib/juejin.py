@@ -24,13 +24,12 @@ from __future__ import annotations
 
 import datetime
 import html
-import math
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from concurrent.futures import TimeoutError as FuturesTimeout
 from typing import Any
 
-from . import http, log, signals
+from . import dates, http, log, signals
 from .relevance import token_overlap_relevance
 
 # aid=2608 is the Juejin web client's app id; the API rejects calls without it.
@@ -85,9 +84,10 @@ def _post(url: str, body: dict[str, Any], deadline: float | None = None) -> dict
 
 
 def _int(value: Any) -> int:
+    """Parse a count or id, treating malformed or negative input as absent."""
     try:
-        return int(value or 0)
-    except (TypeError, ValueError):
+        return max(0, int(value or 0))
+    except (TypeError, ValueError, OverflowError):
         return 0
 
 
@@ -122,7 +122,7 @@ def _engagement_mix(row: dict[str, Any]) -> float:
     """
     engagement = _engagement(row)
     return sum(
-        weight * math.log1p(engagement.get(field, 0))
+        weight * signals.log1p_safe(engagement.get(field, 0))
         for field, weight in signals.ENGAGEMENT_WEIGHTS["juejin"]
     )
 
@@ -139,7 +139,7 @@ def search_juejin(
 
     Returns ``{"articles": [...]}``, plus ``"error"`` when the first page
     failed so the run reports a source failure instead of a quiet empty result.
-    A later page failing keeps the pages already fetched.
+    A later page failing keeps the pages already fetched and adds "partial_error".
     """
     # Planner queries quote phrases for engines with phrase syntax; Juejin
     # treats the quotes as literal characters.
@@ -151,6 +151,7 @@ def search_juejin(
     deadline = time.monotonic() + SEARCH_BUDGET_SECONDS
     pages = SEARCH_PAGES.get(depth, SEARCH_PAGES["default"])
     rows: list[dict[str, Any]] = []
+    partial_error = None
     cursor = "0"
     for page in range(1, pages + 1):
         if page > 1 and time.monotonic() >= deadline:
@@ -169,7 +170,8 @@ def search_juejin(
             if page == 1:
                 _log(f"search failed for '{query}': {exc}")
                 return {"articles": [], "error": f"search: {exc}"}
-            _log(f"search '{query}': page {page} failed ({exc}); keeping the {page - 1} pages fetched")
+            partial_error = f"search: page {page} failed ({exc})"
+            _log(f"{partial_error}; keeping the {page - 1} pages fetched")
             break
         batch = [
             r["result_model"] for r in data["data"]
@@ -181,7 +183,7 @@ def search_juejin(
         # Pages are only loosely date-ordered, so stop early only once a whole
         # page predates the window.
         if not data.get("has_more") or not data.get("cursor") or (
-            start is not None and created and max(created) < start
+            start is not None and created and all(created) and max(created) < start
         ):
             break
         cursor = str(data["cursor"])
@@ -202,6 +204,8 @@ def search_juejin(
     kept = sorted(articles.values(), key=_engagement_mix, reverse=True)
     kept = kept[: KEEP_LIMIT.get(depth, KEEP_LIMIT["default"])]
     _log(f"search '{query}': kept {len(kept)} of {len(rows)} rows, dropped {dropped} off-topic")
+    if partial_error is not None:
+        return {"articles": kept, "partial_error": partial_error}
     return {"articles": kept}
 
 
@@ -215,15 +219,19 @@ def parse_juejin_response(response: dict[str, Any], query: str = "") -> list[dic
         engagement = _engagement(row)
         likes, comments = engagement["likes"], engagement["comments"]
         content_score = token_overlap_relevance(query, _article_text(row)) if query else 0.5
-        relevance = min(1.0, 0.7 * content_score + min(0.3, (likes + comments) / 100))
-        created = datetime.datetime.fromtimestamp(_int(info.get("ctime")), datetime.timezone.utc)
+        # Cap each counter before adding: an extreme upstream int would overflow
+        # the division's float conversion, and the sum was capped at 0.3 anyway.
+        # A negative counter is no signal, not a reason to lower the score.
+        engagement_bonus = min(0.3, (min(likes, 100) + min(comments, 100)) / 100)
+        relevance = min(1.0, 0.7 * content_score + engagement_bonus)
+        created_at = dates.parse_date(_int(info.get("ctime")))
         text = _clean(info.get("brief_content"))
         items.append({
             "id": article_id,
             "title": _clean(info.get("title")),
             "url": ARTICLE_URL.format(id=article_id),
             "author": str(author.get("user_name") or ""),
-            "date": created.date().isoformat(),
+            "date": created_at.date().isoformat() if created_at else "",
             "text": text[:TEXT_LIMIT] + "..." if len(text) > TEXT_LIMIT else text,
             "engagement": engagement,
             "relevance": round(relevance, 2),
@@ -262,8 +270,10 @@ def _fetch_comments(article_id: str, author_id: str, deadline: float | None = No
     for row in data.get("data") or []:
         if not isinstance(row, dict):
             continue
-        info = row.get("comment_info") or {}
-        user = row.get("user_info") or {}
+        info = row.get("comment_info")
+        user = row.get("user_info")
+        if not isinstance(info, dict) or not isinstance(user, dict):
+            continue
         text = _clean(info.get("comment_content"))
         if not text or _int(info.get("bot_id")):
             continue

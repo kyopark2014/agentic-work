@@ -548,7 +548,7 @@ class LibraryEntry:
 
     @property
     def output_name(self) -> str:
-        return f"{self.slug}-{self.identity_hash}-{self.published_date.isoformat()}.html"
+        return f"{filename_slug(self.slug)}-{self.identity_hash}-{self.published_date.isoformat()}.html"
 
     @property
     def identity_hash(self) -> str:
@@ -562,6 +562,19 @@ class LibraryEntry:
 def slugify(value: str) -> str:
     slug = re.sub(r"[^a-z0-9]+", "-", value.lower()).strip("-")
     return slug or "last30days"
+
+
+def filename_slug(slug: str, max_length: int = 180) -> str:
+    """Shorten a slug for use in a filename.
+
+    Filenames built from long topics can exceed the OS 255-byte limit
+    (macOS errno 63). Truncate and append a hash of the full slug so distinct
+    long topics still get distinct, deterministic names.
+    """
+    if len(slug) <= max_length:
+        return slug
+    digest = hashlib.sha1(slug.encode("utf-8")).hexdigest()[:10]
+    return f"{slug[:max_length].rstrip('-')}-{digest}"
 
 
 @contextmanager
@@ -1106,7 +1119,14 @@ def _is_unsuffixed_raw_dump(stem: str) -> bool:
 
 def _keep_preferred(entries: dict[str, LibraryEntry], entry: LibraryEntry) -> None:
     existing = entries.get(entry.entry_id)
-    if existing is None or entry.source_updated_at > existing.source_updated_at:
+    if existing is None:
+        entries[entry.entry_id] = entry
+        return
+    if entry.source_mtime_ns is not None and existing.source_mtime_ns is not None:
+        newer = entry.source_mtime_ns > existing.source_mtime_ns
+    else:
+        newer = entry.source_updated_at > existing.source_updated_at
+    if newer:
         entries[entry.entry_id] = entry
 
 

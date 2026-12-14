@@ -162,12 +162,15 @@ class BackendResolution:
     tier: str = TIER_OK
     pinned: bool = False
     pin: Optional[str] = None
+    pin_origin: Optional[str] = None
     prescription: str = ""
     conditional: str = ""
 
     @property
     def summary(self) -> str:
         """One-line rendering: will-use prediction or conditional wording."""
+        if self.source == "web" and self.pin == "none":
+            return "web search disabled (pinned)"
         if self.mode == MODE_CONDITIONAL:
             return self.conditional
         if self.active_backend is None:
@@ -181,6 +184,8 @@ class BackendResolution:
         return line
 
     def _pin_origin(self) -> str:
+        if self.pin_origin:
+            return self.pin_origin
         d = DESCRIPTORS.get(self.source)
         if d is None:
             return "pin"
@@ -303,7 +308,7 @@ def _probe_grok(config: Dict[str, Any]) -> BackendFinding:
             requires=requires,
             detail="grok CLI not found on PATH",
             prescription=(
-                "install the Grok CLI: npm install -g @xai-official/grok (or the installer at https://x.ai/cli/install.sh), "
+                "install the Grok CLI: npm install -g @xai-official/grok (see https://docs.grok.com/ for other install options), "
                 "then run `grok login`"
             ),
         )
@@ -469,7 +474,7 @@ def _probe_ytdlp(config: Dict[str, Any]) -> BackendFinding:
 def _probe_web_keyless(config: Dict[str, Any]) -> BackendFinding:
     """The keyless web-search floor: works keyless, but degraded quality."""
     requires = "no key; suppressed on native-search hosts"
-    if env.keyless_web_allowed(config):
+    if env.web_backend(config) == "keyless" or env.keyless_web_allowed(config):
         return BackendFinding(
             name="keyless",
             status=health.DEGRADED,
@@ -542,6 +547,7 @@ _X_PROBES: Dict[str, Callable[[Dict[str, Any]], BackendFinding]] = {
     "bird": _probe_bird,
     "xurl": _probe_xurl,
     "xquik": _key_probe("xquik", "XQUIK_API_KEY", "XQUIK_API_KEY (xquik.com)"),
+    "monid": _key_probe("monid", "MONID_API_KEY", "MONID_API_KEY (monid.ai free tier)"),
     # Direct X API v2 with an app-only bearer: key presence only, no network.
     "xapi": _probe_xapi,
 }
@@ -585,6 +591,7 @@ _X_REQUIRES: Dict[str, str] = {
     "bird": "X browser cookies (AUTH_TOKEN/CT0) + node",
     "xurl": "xurl CLI installed + app-only bearer auth",
     "xquik": "XQUIK_API_KEY (xquik.com)",
+    "monid": "MONID_API_KEY (monid.ai free tier)",
     "xapi": "X_BEARER_TOKEN (X API v2)",
 }
 
@@ -635,7 +642,7 @@ DESCRIPTORS: Dict[str, ChainDescriptor] = {
             )
             for name in WEB_BACKEND_ORDER
         ),
-        pin_var=None,  # pinned per-run via --web-backend, not an env var
+        pin_var=env.WEB_BACKEND_PIN_VAR,
         pin_flag="--web-backend",
     ),
     "reddit": ChainDescriptor(
@@ -684,11 +691,21 @@ def resolve(
     """
     descriptor = get_descriptor(source)
     normalized_pin = pin.strip().lower() if isinstance(pin, str) and pin.strip() else None
+    if source == "web":
+        normalized_pin = env.web_backend(config, pin)
+        config = {**config, "_web_backend_override": normalized_pin}
     specs, auto_names = _specs_for_policy(descriptor, config, pin=normalized_pin)
     findings = [_run_probe(spec, config) for spec in specs]
+    if source == "web" and normalized_pin == "none":
+        return BackendResolution(source="web", mode=MODE_ALTERNATIVE,
+                                 chain=[f.name for f in findings], findings=findings,
+                                 pinned=True, pin="none")
     if descriptor.mode == MODE_CONDITIONAL:
         return _resolve_conditional(descriptor, config, findings, pin=normalized_pin)
-    return _resolve_alternative(descriptor, config, findings, normalized_pin, auto_names)
+    result = _resolve_alternative(descriptor, config, findings, normalized_pin, auto_names)
+    if source == "web" and result.pinned:
+        result.pin_origin = "--web-backend" if pin is not None else config.get("_web_backend_origin", env.WEB_BACKEND_PIN_VAR)
+    return result
 
 
 def _specs_for_policy(
@@ -800,7 +817,7 @@ def _resolve_alternative(
     norm_pin = pin.strip().lower() if isinstance(pin, str) else ""
     if norm_pin and norm_pin not in ("auto", "none") and norm_pin in by_name:
         pin_name = norm_pin
-    elif descriptor.pin_var:
+    elif descriptor.pin_var and not (descriptor.source == "web" and norm_pin == "auto"):
         if descriptor.pin_var == env.YOUTUBE_BACKEND_PIN_VAR:
             # Same spelling rules as the runtime gate (strip, "ytdlp" alias).
             raw = env.youtube_backend_pin(config)
