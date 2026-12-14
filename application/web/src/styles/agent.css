@@ -920,6 +920,23 @@ body.is-resizing-sidebar iframe {
   line-height: 1.6;
 }
 
+/* Shown while a chat's history is loading (same as aws-ops-agent). */
+.chat-messages-loading {
+  margin: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  color: var(--text-muted);
+  text-align: center;
+}
+
+.chat-messages-loading p {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.45;
+}
+
 .message-row {
   display: flex;
   flex-direction: column;

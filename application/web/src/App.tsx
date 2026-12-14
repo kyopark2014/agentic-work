@@ -1,11 +1,12 @@
-import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { uiError, uiLog } from "./debug";
 import { formatBrandTitle } from "./formatBrandTitle";
 import { useChatStream } from "./hooks/useChatStream";
 import { appDataService } from "./services/appDataService";
 import {
+  applyPatchToConfigDefaults,
   applyTaskTitleFromPrompt,
-  buildFallbackTaskDefaults,
+  buildDraftTask,
   buildNewTaskDefaults,
   mostRecentlyUpdatedTask,
   sortTasks,
@@ -57,7 +58,6 @@ const RUN_RECOVERY_MAX_ATTEMPTS = 1200;
 
 export default function App() {
   const [userId, setUserId] = useState<string | null>(null);
-  const [llmGatewayReady, setLlmGatewayReady] = useState(false);
   const [knowledgeGraphEnabled, setKnowledgeGraphEnabled] = useState(true);
   const [authReady, setAuthReady] = useState(false);
   const [bootError, setBootError] = useState<string | null>(null);
@@ -65,6 +65,7 @@ export default function App() {
   const [tasks, setTasks] = useState<Task[]>([]);
   const [activeTaskId, setActiveTaskId] = useState<string | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
+  const [messagesLoading, setMessagesLoading] = useState(false);
   const [drawer, setDrawer] = useState<DrawerKind>(null);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [sidebarWidth, setSidebarWidth] = useState(() => getSidebarWidth());
@@ -72,6 +73,7 @@ export default function App() {
   const sidebarWidthRef = useRef(sidebarWidth);
   sidebarWidthRef.current = sidebarWidth;
   const [view, setView] = useState<"chat" | "dashboard">("chat");
+  const [tasksReady, setTasksReady] = useState(false);
   const [queuedByTaskId, setQueuedByTaskId] = useState<
     Record<string, QueuedMessage[]>
   >({});
@@ -83,17 +85,37 @@ export default function App() {
   /** Stops re-polling a draft once /run says the agent is no longer active. */
   const [recoverySettledKey, setRecoverySettledKey] = useState<string | null>(null);
   const { getStreamForTask, sendMessage, stopMessage } = useChatStream();
-  const emptyTaskBootstrapRef = useRef<Promise<Task> | null>(null);
   const tasksBootstrappedForUserRef = useRef<string | null>(null);
   const activeTaskIdRef = useRef<string | null>(null);
   const queuedByTaskIdRef = useRef(queuedByTaskId);
+  const creatingTaskRef = useRef<Promise<Task> | null>(null);
+  /** Skip the activeTaskId→loadMessages effect after create-on-send (avoids wiping optimistic rows). */
+  const skipNextMessageLoadRef = useRef(false);
+  /** Latest task id requested for history load (ignore stale responses). */
+  const loadingTaskIdRef = useRef<string | null>(null);
   const pendingSteerRef = useRef<{
     taskId: string;
     text: string;
     files: string[];
   } | null>(null);
 
-  const activeTask = tasks.find((t) => t.id === activeTaskId) ?? null;
+  const selectedTask = tasks.find((t) => t.id === activeTaskId) ?? null;
+  const isComposingNewTask =
+    tasksReady && activeTaskId === null && hasAuthenticatedConfig(config);
+  const draftTask = useMemo(
+    () => (isComposingNewTask && config ? buildDraftTask(config) : null),
+    [
+      isComposingNewTask,
+      config,
+      config?.default_model,
+      config?.default_skills,
+      config?.default_mcp_servers,
+      config?.default_guardrail_enabled,
+      config?.default_memory_enabled,
+      config?.default_llm_gateway_enabled,
+    ],
+  );
+  const activeTask = selectedTask ?? draftTask;
   const activeStream = getStreamForTask(activeTaskId);
   const lastMessage = messages[messages.length - 1];
   const recoveryKey = lastMessage
@@ -239,7 +261,6 @@ export default function App() {
         setConfig(boot.config);
         if (boot.userId) {
           setUserId(boot.userId);
-          setLlmGatewayReady(boot.llmGatewayReady);
           setKnowledgeGraphEnabled(boot.knowledgeGraphEnabled);
         }
       } catch (err) {
@@ -267,40 +288,63 @@ export default function App() {
       if (cancelled) return;
 
       if (rows.length === 0) {
-        if (!emptyTaskBootstrapRef.current) {
-          emptyTaskBootstrapRef.current = appDataService.ensureInitialTask(
-            config,
-            sortTasks,
-            llmGatewayReady,
-          );
-        }
-        const task = await emptyTaskBootstrapRef.current;
-        if (cancelled) return;
-        setTasks([task]);
-        setActiveTaskId(task.id);
+        // Codex-style: empty composer, no sidebar placeholder until first send.
+        setActiveTaskId(null);
         setMessages([]);
+        setMessagesLoading(false);
       } else {
         const latest = mostRecentlyUpdatedTask(rows)!;
+        setMessages([]);
+        setMessagesLoading(true);
+        loadingTaskIdRef.current = latest.id;
         setActiveTaskId(latest.id);
-        await loadMessages(latest.id);
       }
       if (!cancelled) {
         tasksBootstrappedForUserRef.current = userId;
+        setTasksReady(true);
       }
     })();
 
     return () => {
       cancelled = true;
     };
-  }, [userId, config, refreshTasks, loadMessages, llmGatewayReady]);
+  }, [userId, config, refreshTasks]);
 
   useEffect(() => {
-    if (activeTaskId) {
-      loadMessages(activeTaskId).catch((err) => {
-        uiError("task:select failed", err);
-        setBootError(LOAD_MESSAGES_ERROR_MESSAGE);
-      });
+    if (!activeTaskId) {
+      setMessagesLoading(false);
+      return;
     }
+    if (skipNextMessageLoadRef.current) {
+      skipNextMessageLoadRef.current = false;
+      setMessagesLoading(false);
+      return;
+    }
+
+    const taskId = activeTaskId;
+    loadingTaskIdRef.current = taskId;
+    setMessagesLoading(true);
+    setMessages([]);
+
+    let cancelled = false;
+    (async () => {
+      try {
+        await loadMessages(taskId);
+      } catch (err) {
+        if (!cancelled) {
+          uiError("task:select failed", err);
+          setBootError(LOAD_MESSAGES_ERROR_MESSAGE);
+        }
+      } finally {
+        if (!cancelled && loadingTaskIdRef.current === taskId) {
+          setMessagesLoading(false);
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
   }, [activeTaskId, loadMessages]);
 
   useEffect(() => {
@@ -364,7 +408,6 @@ export default function App() {
         // Fetch full config while session cookie is set, before unlocking the app shell.
         await refreshConfig();
         setUserId(session.user_id.trim());
-        setLlmGatewayReady(Boolean(session.llm_gateway_ready));
         setKnowledgeGraphEnabled(session.knowledge_graph_enabled ?? true);
       } catch (err) {
         setBootError(err instanceof Error ? err.message : String(err));
@@ -381,7 +424,6 @@ export default function App() {
           await appDataService.setSessionWithAccessToken(accessToken);
         await refreshConfig();
         setUserId(session.user_id.trim());
-        setLlmGatewayReady(Boolean(session.llm_gateway_ready));
         setKnowledgeGraphEnabled(session.knowledge_graph_enabled ?? true);
       } catch (err) {
         setBootError(err instanceof Error ? err.message : String(err));
@@ -397,7 +439,6 @@ export default function App() {
         const session = await appDataService.setLocalSession(id.trim());
         await refreshConfig();
         setUserId(session.user_id.trim());
-        setLlmGatewayReady(Boolean(session.llm_gateway_ready));
         setKnowledgeGraphEnabled(session.knowledge_graph_enabled ?? true);
       } catch (err) {
         setBootError(err instanceof Error ? err.message : String(err));
@@ -420,10 +461,10 @@ export default function App() {
       // GSI may not be loaded yet
     }
     tasksBootstrappedForUserRef.current = null;
-    emptyTaskBootstrapRef.current = null;
+    creatingTaskRef.current = null;
     setUserId(null);
-    setLlmGatewayReady(false);
     setKnowledgeGraphEnabled(true);
+    setTasksReady(false);
     setTasks([]);
     setActiveTaskId(null);
     setMessages([]);
@@ -451,51 +492,45 @@ export default function App() {
     }
   }
 
-  async function handleNewTask() {
+  function handleNewTask() {
     if (!hasAuthenticatedConfig(config)) return;
     dismissMcpAppFullscreen();
-    try {
-      // Use per-user Settings defaults (shared across tasks), not activeTask.
-      const task = await appDataService.createTask(
-        buildNewTaskDefaults(config),
-      );
-      setTasks((prev) => [task, ...prev]);
-      setActiveTaskId(task.id);
-      setMessages([]);
-      setConfig((prev) =>
-        prev
-          ? {
-              ...prev,
-              default_model: task.model_name,
-              default_skills: task.skills,
-              default_mcp_servers: task.mcp_servers,
-              default_guardrail_enabled: task.guardrail_enabled,
-              default_memory_enabled: task.memory_enabled,
-              default_llm_gateway_enabled: task.llm_gateway_enabled,
-            }
-          : prev,
-      );
-    } catch (err) {
-      uiError("task:create failed", err);
-      setBootError(TASK_ERROR_MESSAGE);
-    }
+    // Codex-style: show the empty composer only — create the task on first send.
+    setView("chat");
+    loadingTaskIdRef.current = null;
+    setMessagesLoading(false);
+    setActiveTaskId(null);
+    setMessages([]);
+    setDrawer(null);
   }
 
-  async function handleSelectTask(id: string) {
+  function handleSelectTask(id: string) {
     // Leave vault / MCP App fullscreen so the task chat is visible again.
     dismissMcpAppFullscreen();
     setView("chat");
-    setActiveTaskId(id);
     setSidebarOpen(false);
-    try {
-      await loadMessages(id);
-    } catch (err) {
-      uiError("task:select failed", err);
-      setBootError(LOAD_MESSAGES_ERROR_MESSAGE);
+    if (id !== activeTaskId) {
+      loadingTaskIdRef.current = id;
+      setMessages([]);
+      setMessagesLoading(true);
     }
+    setActiveTaskId(id);
   }
 
   async function handlePatchTask(taskId: string, patch: Partial<Task>) {
+    // Draft composer (no sidebar row yet): update defaults locally, and persist
+    // through an existing task when one is available.
+    if (!taskId) {
+      setConfig((prev) =>
+        prev ? applyPatchToConfigDefaults(prev, patch) : prev,
+      );
+      const proxy = mostRecentlyUpdatedTask(tasks);
+      if (proxy) {
+        await handlePatchTask(proxy.id, patch);
+      }
+      return;
+    }
+
     const globalFields: Partial<
       Pick<
         Task,
@@ -684,30 +719,17 @@ export default function App() {
       if (activeTaskId !== taskId) return;
       if (rows.length > 0) {
         const latest = mostRecentlyUpdatedTask(rows)!;
+        loadingTaskIdRef.current = latest.id;
+        setMessages([]);
+        setMessagesLoading(true);
         setActiveTaskId(latest.id);
-        await loadMessages(latest.id);
         return;
       }
-      if (!config) return;
-      const task = await appDataService.createTask(
-        buildFallbackTaskDefaults(config),
-      );
-      setTasks([task]);
-      setActiveTaskId(task.id);
+      // Last task deleted — return to empty composer (no placeholder row).
+      loadingTaskIdRef.current = null;
+      setMessagesLoading(false);
+      setActiveTaskId(null);
       setMessages([]);
-      setConfig((prev) =>
-        prev
-          ? {
-              ...prev,
-              default_model: task.model_name,
-              default_skills: task.skills,
-              default_mcp_servers: task.mcp_servers,
-              default_guardrail_enabled: task.guardrail_enabled,
-              default_memory_enabled: task.memory_enabled,
-              default_llm_gateway_enabled: task.llm_gateway_enabled,
-            }
-          : prev,
-      );
     } catch (err) {
       uiError("task:delete failed", err);
       setBootError(TASK_ERROR_MESSAGE);
@@ -832,13 +854,53 @@ export default function App() {
     await dispatchSend(taskId, next.text, next.files);
   }
 
+  async function ensureTaskForSend(): Promise<string | null> {
+    if (activeTaskId) return activeTaskId;
+    if (!hasAuthenticatedConfig(config)) return null;
+
+    try {
+      if (!creatingTaskRef.current) {
+        creatingTaskRef.current = appDataService
+          .createTask(buildNewTaskDefaults(config))
+          .finally(() => {
+            creatingTaskRef.current = null;
+          });
+      }
+      const task = await creatingTaskRef.current;
+      setTasks((prev) => {
+        if (prev.some((t) => t.id === task.id)) return prev;
+        return sortTasks([task, ...prev]);
+      });
+      skipNextMessageLoadRef.current = true;
+      setActiveTaskId(task.id);
+      setConfig((prev) =>
+        prev
+          ? {
+              ...prev,
+              default_model: task.model_name,
+              default_skills: task.skills,
+              default_mcp_servers: task.mcp_servers,
+              default_guardrail_enabled: task.guardrail_enabled,
+              default_memory_enabled: task.memory_enabled,
+              default_llm_gateway_enabled: task.llm_gateway_enabled,
+            }
+          : prev,
+      );
+      return task.id;
+    } catch (err) {
+      uiError("task:create failed", err);
+      setBootError(TASK_ERROR_MESSAGE);
+      return null;
+    }
+  }
+
   async function handleSend(prompt: string, files: string[] = []) {
-    if (!activeTaskId) {
+    const taskId = await ensureTaskForSend();
+    if (!taskId) {
       uiError("chat:send skipped — no active task");
       return;
     }
 
-    const taskId = activeTaskId;
     if (getStreamForTask(taskId).streaming) {
       const item: QueuedMessage = {
         id: crypto.randomUUID(),
@@ -860,8 +922,8 @@ export default function App() {
     await dispatchSend(taskId, prompt, files);
   }
 
-  async function handleNewTaskAndCloseSidebar() {
-    await handleNewTask();
+  function handleNewTaskAndCloseSidebar() {
+    handleNewTask();
     setSidebarOpen(false);
   }
 
@@ -921,7 +983,7 @@ export default function App() {
             setKnowledgeGraphEnabled(session.knowledge_graph_enabled ?? enabled);
           } catch (err) {
             setKnowledgeGraphEnabled(!enabled);
-            uiError("knowledge graph setting failed", err);
+            uiError("conversation map setting failed", err);
             throw err;
           }
         }}
@@ -945,6 +1007,7 @@ export default function App() {
         ) : (
           <ChatThread
             messages={messages}
+            loading={messagesLoading}
             streaming={showWaiting}
             streamText={activeStream.streamText}
             streamEvents={activeStream.streamEvents}
@@ -952,7 +1015,7 @@ export default function App() {
             onMenuClick={() => setSidebarOpen(true)}
             footer={
               <ChatInput
-                disabled={!activeTask}
+                disabled={!activeTask || messagesLoading}
                 waiting={showWaiting}
                 streamEvents={activeStream.streamEvents}
                 streamText={activeStream.streamText}

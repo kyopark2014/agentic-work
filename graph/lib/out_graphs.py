@@ -34,11 +34,19 @@ def _load_graph(path: Path) -> nx.Graph:
 
 
 def _author_of(node_id: str, data: dict[str, Any]) -> str:
-    author = (data.get("author") or "").strip()
-    if author:
-        return author
+    # Extract often leaves author null and puts the session user in contributor.
+    for key in ("author", "contributor", "user_id"):
+        raw = data.get(key)
+        if isinstance(raw, str) and raw.strip():
+            return raw.strip()
     source = data.get("source_file") or ""
-    m = re.search(r"turn-\d+-([^-/]+)", source)
+    name = Path(source).name if source else ""
+    # Legacy corpus: turn-0001-{user}-{title}-{id}.md
+    m = re.search(r"turn-\d+-([^-/]+)", name)
+    if m:
+        return m.group(1)
+    # Current corpus: turn-{user}-{msg_id}.md
+    m = re.match(r"turn-([^-/]+)-", name)
     if m:
         return m.group(1)
     return "unknown"
@@ -110,7 +118,7 @@ def write_user_graph(
         H,
         communities,
         html_path,
-        title="Knowledge Graph",
+        title="Conversation Map",
         subtitle=(
             "지식 그래프 · 노드 클릭 시 출처·관계 상세를 볼 수 있습니다. "
             f"({H.number_of_nodes()} nodes / {H.number_of_edges()} edges)"
@@ -176,7 +184,7 @@ def republish_html_from_json(
     user_id: str | None = None,
     pattern: str | None = None,
     html_name: str = "graph.html",
-    title: str = "Knowledge Graph",
+    title: str = "Conversation Map",
     subtitle: str | None = None,
     query_url: str = "/api/graph/query",
 ) -> Path | None:
