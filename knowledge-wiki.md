@@ -90,7 +90,7 @@ flowchart TB
 [`knowledge_wiki/distill.py`](knowledge_wiki/distill.py)의 `distill()`이 네 단계를 순서대로 실행합니다. 역할마다 프롬프트가 따로 있고([`knowledge_wiki/prompts/`](knowledge_wiki/prompts/)), 쓰는 주체와 병렬성, 책임 범위를 나눠 서로의 결과를 덮어쓰지 않게 했습니다.
 
 ```text
-소스 준비   documents/markdown/*.md + documents/vault/**/*.md 를 sources/ 로 복사(내용 hash 중복 vault는 skip). 지워진 문서의 옛 사본은 정리
+소스 준비   documents/markdown/*.md + documents/vault/**/*.md 를 제자리에서 그대로 읽음(복사 없음, 내용 hash 중복 vault는 skip). 옛 버전이 남긴 sources/ 사본은 삭제
   → Extract   소스를 배치(약 120,000자)로 나눠 병렬 추출. 엔티티·관계·지표·open question 을 JSON 으로
   → Resolve   open_questions/ 에서 가치 높은 질문부터 최대 N개(기본 10) 해소
   → Analyze   배치별로 원문과 위키를 대조. 모순은 CONFLICT 로 양쪽 보존 (병렬)
@@ -103,6 +103,8 @@ flowchart TB
 | **Resolve** | open question을 위키와 소스로 해소 | 단일 | 지어내지 않음. 없음 주장은 "이 위키/소스에 없음"으로 범위를 한정 |
 | **Analyze** | 위키의 주장을 배치 원문과 대조 | 배치별 병렬 | 병합·삭제·이름 변경 금지. 모순은 양쪽을 남김 |
 | **Organize** | 구조 정리, 인덱스·가이드 작성 | **단독** | 사실 줄은 삭제하지 않고 재배치만. 시크릿·자격증명은 복사하지 않음 |
+
+배치 병렬 수(`max_concurrency`)의 기본값은 **4**입니다. `POST /api/knowledge-wiki/distill`과 MCP `distill`에서 바꿀 수 있습니다. 배치 하나는 약 120,000자라서, 문서가 적으면 배치가 1~2개뿐이고 병렬 효과가 작습니다.
 
 - 진행은 `extract → resolve → analyze → organize` 네 단계 표시와 퍼센트로 올라오고(`GET /api/knowledge-wiki/distill/status`), 끝나면 pages / filed / resolved / failures 요약을 줍니다.
 - 일부 단계가 실패해도 이미 만든 페이지가 있으면 결과를 살립니다. Extract가 전부 실패하면 중단합니다.
@@ -125,7 +127,6 @@ wiki/
 ├── relations/<doc>.md     # [[주어]] | 관계 | [[목적어]] | valid_from= | valid_to= | [source]
 ├── metrics/<doc>.md       # 이름 | 값 | 기준 | 기간 | [source]
 ├── open_questions/<doc>.md# 아직 모르는 것, 한 줄에 하나
-├── sources/<stem>.md      # 출처 헤더가 붙은 소스 markdown
 └── {stem}.md              # 변환된 문서 본문 (+ {stem}.md.metadata.json)
 ```
 
@@ -145,7 +146,6 @@ wiki/
 └── knowledge-wiki/            # Knowledge Wiki 결과 = 위키 페이지가 이 폴더에 바로 놓임
     ├── _index.md  _schema.md  SKILL.md  escalations.md
     ├── entities/  relations/  metrics/  open_questions/
-    ├── sources/               # Distill 때 documents/markdown 에서 복사한 입력 사본
     └── _legacy/               # /upload·/sync API의 작업 파일 (위키 페이지로 취급하지 않음)
 ```
 
@@ -193,7 +193,7 @@ s3://{bucket}/{user}/documents/markdown/*.md      ← Distill 입력 (Distill �
 
 위키 페이지 사이의 `[[wikilink]]`를 노드와 엣지로 바꿔 보여 줍니다. LLM이나 임베딩 없이 markdown에서 링크를 정규식으로 뽑는 것이 전부입니다.
 
-- `_schema.md`, `SKILL.md`, `sources/`는 제외하고, slug가 같은 파일은 한 노드로 합칩니다.
+- `_schema.md`, `SKILL.md`는 제외하고, slug가 같은 파일은 한 노드로 합칩니다.
 - 자기 링크, 중복 링크, 대상 페이지가 없는 링크는 버리고, 엣지가 `limit`에 닿으면 멈춥니다.
 - `_index`, `escalations`는 허브로 표시하고, 허브를 뺀 연결 덩어리마다 `group`을 붙입니다. 서로 무관한 문서를 함께 증류하면 다른 색 덩어리로 갈라집니다.
 - 연결 없는 점은 어떤 엔티티와도 링크되지 않은 문서라, 정리 후보를 찾는 데 씁니다.
@@ -353,3 +353,7 @@ cd MCP/knowledge-wiki && python3 installer.py
 - **Documents OCR이 먼저 끝나 있어야 합니다.** `documents/markdown/`에 `.md`가 없으면 Distill은 "증류할 markdown이 없습니다" 오류로 끝납니다.
 - **증류는 증분이 아닙니다.** 실행할 때마다 전체 소스를 다시 처리합니다. 문서가 많으면 LLM 호출이 그만큼 늘어납니다.
 - **기본 actor_id**는 원본의 `kyopark2014@gmail.com`이 그대로 남아 있습니다. 호스트가 로그인 id를 넘기지 않으면 이 사용자의 위키를 읽습니다.
+
+## Distill 입력은 복사하지 않습니다
+
+Distill은 `documents/markdown/*.md`와 `documents/vault/**/*.md`를 **원래 위치에서 그대로** 읽습니다. 예전처럼 `knowledge-wiki/sources/`로 사본을 만들지 않으므로 같은 내용이 두 벌 생기지 않고, 지워진 문서의 사본을 정리하는 코드도 없습니다. 위키 페이지의 `[source: <doc> | …]`에는 파일 이름이 적히고, vault 문서는 `vault/<상대경로>`로 구분합니다. 이전 실행이 남긴 `sources/` 폴더는 다음 Distill 때 삭제됩니다.

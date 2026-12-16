@@ -885,7 +885,7 @@ def start_sync(
     *,
     filenames: list[str] | None = None,
 ) -> dict[str, Any]:
-    """Enqueue markdown extraction sync (no knowledge graph)."""
+    """Enqueue markdown extraction sync (no conversation map)."""
     key = _user_key(user_id)
     with _sync_lock:
         if key in _sync_running:

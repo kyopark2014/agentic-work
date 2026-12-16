@@ -29,6 +29,9 @@
     html.fs canvas { height: 100%; }
     .legend { position: absolute; left: 10px; bottom: 8px; right: 10px; display: flex; flex-wrap: wrap; gap: 2px 12px; font-size: 11px; color: var(--muted); pointer-events: none; }
     .legend i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 4px; }
+    .zoom { position: absolute; top: 8px; right: 8px; display: flex; gap: 4px; }
+    .zoom button { width: 28px; height: 28px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--fg); font: 600 14px/1 ui-sans-serif, system-ui, sans-serif; cursor: pointer; }
+    .zoom button:hover { background: var(--bg); }
     .tip { position: absolute; display: none; pointer-events: none; background: var(--fg); color: var(--bg); font-size: 11px; padding: 3px 7px; border-radius: 5px; white-space: nowrap; }
     #info { padding: 8px 14px; border-top: 1px solid var(--line); min-height: 34px; overflow-wrap: anywhere; }
     #info b { color: var(--fg); }
@@ -40,13 +43,15 @@
   <div id="empty">그래프로 표시할 위키링크가 없습니다. 먼저 Knowledge Wiki → Sync로 위키를 생성하세요.</div>
   <div class="stage" id="stage">
     <canvas id="c" aria-label="위키링크 그래프"></canvas>
+    <div class="zoom"><button id="zin" title="확대">+</button><button id="zout" title="축소">−</button><button id="zfit" title="전체 보기">⤢</button></div>
     <div class="legend" id="legend"></div>
     <div class="tip" id="tip"></div>
   </div>
-  <div id="info">노드를 클릭하면 연결 정보가 표시됩니다.</div>
+  <div id="info">노드를 클릭하면 연결 정보가 표시됩니다. 휠로 확대/축소, 빈 곳을 드래그해 이동합니다.</div>
   <script>
     const cv = document.getElementById("c"), ctx = cv.getContext("2d");
     const tip = document.getElementById("tip"), info = document.getElementById("info");
+    let view = { k: 1, x: 0, y: 0 }, pan = null;
     let nodes = [], edges = [], W = 0, H = 0, alpha = 1, drag = null, hover = null, sel = null, ready = false;
     const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
 
@@ -88,6 +93,20 @@
         + (nodes.some(n => n.gi < 0 && n.kind !== "hub") ? `<span><i style="background:var(--lone)"></i>연결 없음</span>` : "");
       alpha = 1; ready = true;
       for (let i = 0; i < 250; i++) step();
+      fit();
+    }
+    // Fit all nodes into the viewport (leaves room for the legend at the bottom).
+    function fit() {
+      if (!nodes.length) return;
+      let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+      nodes.forEach(n => { x0 = Math.min(x0, n.x); y0 = Math.min(y0, n.y); x1 = Math.max(x1, n.x); y1 = Math.max(y1, n.y); });
+      const m = 40, bw = Math.max(x1 - x0, 1), bh = Math.max(y1 - y0, 1), availH = H - 30;
+      const k = Math.min(4, Math.max(.1, Math.min((W - 2 * m) / bw, (availH - 2 * m) / bh)));
+      view = { k, x: W / 2 - (x0 + x1) / 2 * k, y: availH / 2 - (y0 + y1) / 2 * k };
+    }
+    function zoomAt(sx, sy, f) {
+      const k = Math.min(6, Math.max(.1, view.k * f)), r = k / view.k;
+      view = { k, x: sx - (sx - view.x) * r, y: sy - (sy - view.y) * r };
     }
     const color = n => n.kind === "hub" ? css("--hub") : n.gi >= 0 ? css("--c" + (n.gi % 5)) : css("--lone");
     const rad = n => 5 + Math.min(n.deg, 12) * .9;
@@ -111,51 +130,61 @@
         n.vx += (W / 2 - n.x) * .004 * k; n.vy += (H / 2 - n.y) * .004 * k;
         if (n !== drag) { n.x += n.vx; n.y += n.vy; }
         n.vx *= .6; n.vy *= .6;
-        n.x = Math.min(W - 20, Math.max(20, n.x)); n.y = Math.min(H - 34, Math.max(20, n.y));
       });
       alpha = Math.max(.02, alpha * .985);
     }
     function draw() {
       ctx.clearRect(0, 0, W, H);
+      ctx.save(); ctx.translate(view.x, view.y); ctx.scale(view.k, view.k);
       const focus = sel || hover, nb = new Set();
       if (focus) { nb.add(focus.id); edges.forEach(e => { if (e.a === focus) nb.add(e.b.id); if (e.b === focus) nb.add(e.a.id); }); }
-      ctx.lineWidth = 1; ctx.strokeStyle = css("--edge");
+      ctx.lineWidth = 1 / view.k; ctx.strokeStyle = css("--edge");
       edges.forEach(e => {
         ctx.globalAlpha = focus ? (e.a === focus || e.b === focus ? 1 : .12) : .65;
         ctx.beginPath(); ctx.moveTo(e.a.x, e.a.y); ctx.lineTo(e.b.x, e.b.y); ctx.stroke();
       });
-      ctx.font = "11px ui-sans-serif, system-ui, sans-serif"; ctx.textAlign = "center";
+      ctx.font = (11 / view.k) + "px ui-sans-serif, system-ui, sans-serif"; ctx.textAlign = "center";
       nodes.forEach(n => {
         const dim = focus && !nb.has(n.id);
         ctx.globalAlpha = dim ? .2 : 1;
         ctx.fillStyle = color(n); ctx.beginPath(); ctx.arc(n.x, n.y, rad(n), 0, 7); ctx.fill();
-        if (n === focus) { ctx.strokeStyle = css("--fg"); ctx.lineWidth = 2; ctx.stroke(); ctx.lineWidth = 1; ctx.strokeStyle = css("--edge"); }
+        if (n === focus) { ctx.strokeStyle = css("--fg"); ctx.lineWidth = 2 / view.k; ctx.stroke(); ctx.lineWidth = 1 / view.k; ctx.strokeStyle = css("--edge"); }
         if (!dim && (n.deg >= 3 || (focus && nb.has(n.id)))) {
-          ctx.fillStyle = css("--fg"); ctx.fillText(n.id.length > 26 ? n.id.slice(0, 25) + "…" : n.id, n.x, n.y + rad(n) + 12);
+          ctx.fillStyle = css("--fg"); ctx.fillText(n.id.length > 26 ? n.id.slice(0, 25) + "…" : n.id, n.x, n.y + rad(n) + 12 / view.k);
         }
       });
       ctx.globalAlpha = 1;
+      ctx.restore();
     }
     (function loop() { if (ready) { step(); draw(); } requestAnimationFrame(loop); })();
 
-    const pos = ev => { const r = cv.getBoundingClientRect(); return [ev.clientX - r.left, ev.clientY - r.top]; };
-    const pick = (x, y) => { let best = null, bd = 1e9; nodes.forEach(n => { const d = Math.hypot(n.x - x, n.y - y); if (d < rad(n) + 6 && d < bd) { best = n; bd = d; } }); return best; };
+    const spos = ev => { const r = cv.getBoundingClientRect(); return [ev.clientX - r.left, ev.clientY - r.top]; };
+    const pos = ev => { const [sx, sy] = spos(ev); return [(sx - view.x) / view.k, (sy - view.y) / view.k]; };
+    const pick = (x, y) => { let best = null, bd = 1e9; nodes.forEach(n => { const d = Math.hypot(n.x - x, n.y - y); if (d < rad(n) + 6 / view.k && d < bd) { best = n; bd = d; } }); return best; };
     cv.addEventListener("pointerdown", ev => {
       const [x, y] = pos(ev), n = pick(x, y);
       if (n) { drag = n; cv.setPointerCapture(ev.pointerId); alpha = Math.max(alpha, .3); }
+      else { const [sx, sy] = spos(ev); pan = { sx, sy, vx: view.x, vy: view.y }; cv.setPointerCapture(ev.pointerId); }
       sel = n; showInfo(n);
     });
     cv.addEventListener("pointermove", ev => {
-      const [x, y] = pos(ev);
+      const [x, y] = pos(ev), [sx, sy] = spos(ev);
+      if (pan) { view.x = pan.vx + sx - pan.sx; view.y = pan.vy + sy - pan.sy; cv.style.cursor = "grabbing"; tip.style.display = "none"; return; }
       if (drag) { drag.x = x; drag.y = y; alpha = Math.max(alpha, .2); }
-      hover = pick(x, y); cv.style.cursor = hover ? "pointer" : "default";
-      if (hover) { tip.style.display = "block"; tip.textContent = (hover.paths || [hover.path]).join("  ·  "); tip.style.left = Math.min(x + 12, W - 160) + "px"; tip.style.top = (y + 14) + "px"; }
+      hover = pick(x, y); cv.style.cursor = hover ? "pointer" : "grab";
+      if (hover) { tip.style.display = "block"; tip.textContent = (hover.paths || [hover.path]).join("  ·  "); tip.style.left = Math.min(sx + 12, W - 160) + "px"; tip.style.top = (sy + 14) + "px"; }
       else tip.style.display = "none";
     });
-    cv.addEventListener("pointerup", () => { drag = null; });
+    cv.addEventListener("pointerup", () => { drag = null; pan = null; });
+    cv.addEventListener("pointercancel", () => { drag = null; pan = null; });
+    cv.addEventListener("wheel", ev => { ev.preventDefault(); const [sx, sy] = spos(ev); zoomAt(sx, sy, Math.exp(-ev.deltaY * (ev.ctrlKey ? .01 : .0015))); }, { passive: false });
+    cv.addEventListener("dblclick", ev => { if (!pick(...pos(ev))) { const [sx, sy] = spos(ev); zoomAt(sx, sy, 1.6); } });
+    document.getElementById("zin").onclick = () => zoomAt(W / 2, H / 2, 1.3);
+    document.getElementById("zout").onclick = () => zoomAt(W / 2, H / 2, 1 / 1.3);
+    document.getElementById("zfit").onclick = fit;
     cv.addEventListener("pointerleave", () => { hover = null; tip.style.display = "none"; });
     function showInfo(n) {
-      if (!n) { info.textContent = "노드를 클릭하면 연결 정보가 표시됩니다."; return; }
+      if (!n) { info.textContent = "노드를 클릭하면 연결 정보가 표시됩니다. 휠로 확대/축소, 빈 곳을 드래그해 이동합니다."; return; }
       const out = edges.filter(e => e.a === n).length, inn = edges.filter(e => e.b === n).length;
       info.innerHTML = `<b>${n.id}</b> · ${(n.paths || [n.path]).join(", ")} · 나가는 링크 ${out} · 들어오는 링크 ${inn}`;
     }

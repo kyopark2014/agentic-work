@@ -15,7 +15,7 @@
 - [Agent 연동 (MCP `llm-wiki`)](#agent-연동-mcp-llm-wiki)
 - [API](#api)
 - [현재 구현](#현재-구현)
-- [Knowledge Graph · knowledge-wiki와의 차이](#knowledge-graph--knowledge-wiki와의-차이)
+- [Conversation Map · knowledge-wiki와의 차이](#conversation-map--knowledge-wiki와의-차이)
 - [제약과 주의](#제약과-주의)
 
 ---
@@ -29,7 +29,7 @@
 3. 그래프를 클러스터링해 **시각화 HTML**을 만들고, 질문하면 **그래프를 따라가며 관련 원문 발췌**를 돌려줍니다.
 4. 채팅에서 MCP `llm-wiki`를 켜면 Agent가 같은 검색(`recall_wiki`)을 Runtime MCP 도구로 호출합니다.
 
-핵심은 **문서 → 그래프 → 질문 시 순회**입니다. 답을 미리 써 두지 않고, 질문이 올 때마다 그래프로 시작 노드를 찾고 원문을 읽어 옵니다. 사용자마다 그래프를 따로 만들고, 채팅 기록으로 만드는 Knowledge Graph와도 분리됩니다.
+핵심은 **문서 → 그래프 → 질문 시 순회**입니다. 답을 미리 써 두지 않고, 질문이 올 때마다 그래프로 시작 노드를 찾고 원문을 읽어 옵니다. 사용자마다 그래프를 따로 만들고, 채팅 기록으로 만드는 Conversation Map과도 분리됩니다.
 
 ---
 
@@ -268,8 +268,8 @@ cd MCP/llm-wiki && python3 uninstaller.py --yes
 
 | 대상 | 이유 |
 |------|------|
-| `graph/lib/`, `graph/pdf2text.py` | Knowledge Graph(채팅 그래프)도 함께 쓰는 공용 라이브러리입니다. |
-| `application/graph_query.py`, `graph_embeddings.py` | Knowledge Graph와 공유합니다. (MCP는 `MCP/llm-wiki/`에 자체 사본을 둡니다.) |
+| `graph/lib/`, `graph/pdf2text.py` | Conversation Map(채팅 그래프)도 함께 쓰는 공용 라이브러리입니다. |
+| `application/graph_query.py`, `graph_embeddings.py` | Conversation Map과 공유합니다. (MCP는 `MCP/llm-wiki/`에 자체 사본을 둡니다.) |
 | `application/utils.py`의 `wiki_*` 함수 | 경로·S3 미러 헬퍼가 `utils`에 있습니다. (`get_user_wiki_dir`이 `documents/llm-wiki`를 가리킵니다.) |
 
 ### 바뀐 것 (Documents 연동)
@@ -295,22 +295,22 @@ cd MCP/llm-wiki && python3 uninstaller.py --yes
 
 ---
 
-## Knowledge Graph · knowledge-wiki와의 차이
+## Conversation Map · knowledge-wiki와의 차이
 
 agentic-work에는 "그래프/위키" 계열 기능이 세 개 있습니다.
 
-| | **LLM Wiki** (이 문서) | **Knowledge Graph** | **knowledge-wiki** |
+| | **LLM Wiki** (이 문서) | **Conversation Map** | **knowledge-wiki** |
 |---|---|---|---|
 | 입력 | Documents의 OCR markdown | 채팅 기록(`tasks.db`) | 업로드한 문서 |
 | 결과물 | 노드·엣지 그래프 | 채팅 지식 그래프 | markdown 페이지 (entities/relations/sources…) |
 | 만드는 방식 | graphify 추출 + 클러스터링 | graph 파이프라인 | extract → resolve → analyze → organize 증류 |
 | 저장 위치 | `{user}/documents/llm-wiki/` | `{user}/graph/` | `{user}/documents/knowledge-wiki/{docs,wiki,json}/` |
-| 갱신 | Settings → **Wiki → LLM Wiki** → Sync | Settings → **Knowledge** → Sync | Settings → **Wiki → Knowledge Wiki** → Distill |
+| 갱신 | Settings → **Wiki → LLM Wiki** → Sync | Settings → **Conversation Map** → Sync | Settings → **Wiki → Knowledge Wiki** → Distill |
 | API | `/api/wiki/*` | `/api/graph/*` | `/api/knowledge-wiki/*` |
 | Agent MCP | `llm-wiki` Runtime MCP → `recall_wiki` | `graph memory` → `recall_graph_memory` | `knowledge-wiki` → `wiki_read`/`wiki_search`/`wiki_grep`/`wiki_distill` |
 | 소스 폴더 | `llm-wiki/`, `MCP/llm-wiki/` | `graph/` | `knowledge_wiki/`, `MCP/knowledge-wiki/` |
 
-LLM Wiki와 Knowledge Graph는 시각화(패턴 3종)와 검색 코드(`query_user_graph`)를 공유하지만, 데이터와 저장 위치가 완전히 분리돼 있습니다.
+LLM Wiki와 Conversation Map은 시각화(패턴 3종)와 검색 코드(`query_user_graph`)를 공유하지만, 데이터와 저장 위치가 완전히 분리돼 있습니다.
 
 ---
 

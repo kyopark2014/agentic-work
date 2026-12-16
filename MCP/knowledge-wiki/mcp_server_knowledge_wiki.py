@@ -146,7 +146,7 @@ def wiki_grep(
 def wiki_distill(
     actor_id: str = wiki.DEFAULT_ACTOR_ID,
     resolve_limit: int = 10,
-    max_concurrency: int = 2,
+    max_concurrency: int = 4,
 ) -> str:
     """
     Run extract → resolve → analyze → organize distill on the user's wiki sources.

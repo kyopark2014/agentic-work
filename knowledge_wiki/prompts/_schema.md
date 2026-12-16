@@ -11,7 +11,6 @@ entities/<slug>.md
 relations/<doc-slug>.md
 metrics/<doc-slug>.md
 open_questions/<doc-slug>.md
-sources/<doc-stem>.md   # provenance-stamped source markdown (optional)
 ```
 
 ## Entity nodes (`entities/<slug>.md`)

@@ -54,7 +54,7 @@ def get_status(request: Request):
 
 @router.post("/sync")
 def sync_documents(request: Request):
-    """Start markdown extraction sync (no knowledge graph)."""
+    """Start markdown extraction sync (no conversation map)."""
     user_id = require_user_id(request)
     return docs.start_sync(user_id)
 

@@ -147,7 +147,7 @@ def load_user_settings(user_id: str | None) -> dict[str, object]:
 
 
 def is_knowledge_graph_enabled(user_id: str | None) -> bool:
-    """True when Knowledge Graph feature is on (default)."""
+    """True when Conversation Map feature is on (default)."""
     return bool(load_user_settings(user_id).get("knowledge_graph_enabled", True))
 
 

@@ -157,7 +157,7 @@ export function Sidebar({
   const [knowledgeSyncBusy, setKnowledgeSyncBusy] = useState(false);
   const [knowledgeSyncMessage, setKnowledgeSyncMessage] = useState<string | null>(null);
   const [knowledgeSyncPopupOpen, setKnowledgeSyncPopupOpen] = useState(false);
-  const [knowledgeSyncTitle, setKnowledgeSyncTitle] = useState("Knowledge Sync");
+  const [knowledgeSyncTitle, setKnowledgeSyncTitle] = useState("Conversation Map Sync");
   const { theme, setTheme } = useTheme();
   const skills = activeTask?.skills ?? config?.default_skills ?? [];
   const mcpServers = activeTask?.mcp_servers ?? config?.default_mcp_servers ?? [];
@@ -354,13 +354,13 @@ export function Sidebar({
     if (choice !== "Sync" && choice !== "Rebuild") return;
     const force = choice === "Rebuild";
     const label = force ? "Rebuild" : "동기화";
-    setKnowledgeSyncTitle(force ? "Knowledge Rebuild" : "Knowledge Sync");
+    setKnowledgeSyncTitle(force ? "Conversation Map Rebuild" : "Conversation Map Sync");
     setKnowledgeSyncPopupOpen(true);
     setKnowledgeSyncBusy(true);
     setKnowledgeSyncMessage(
       force
-        ? "Knowledge 전체 재빌드를 시작합니다…"
-        : "Knowledge 동기화를 시작합니다…",
+        ? "Conversation Map 전체 재빌드를 시작합니다…"
+        : "Conversation Map 동기화를 시작합니다…",
     );
     try {
       const result = await api.rebuildGraph(force);
@@ -368,7 +368,7 @@ export function Sidebar({
       if (status === "error") {
         setKnowledgeSyncBusy(false);
         setKnowledgeSyncMessage(
-          result.error || `Knowledge ${label}에 실패했습니다.`,
+          result.error || `Conversation Map ${label}에 실패했습니다.`,
         );
       } else if (status === "skipped_cooldown") {
         setKnowledgeSyncBusy(false);
@@ -380,28 +380,28 @@ export function Sidebar({
       } else if (status === "disabled") {
         setKnowledgeSyncBusy(false);
         setKnowledgeSyncMessage(
-          "Knowledge가 Off 상태입니다. On으로 켠 뒤 다시 시도하세요.",
+          "Conversation Map이 Off 상태입니다. On으로 켠 뒤 다시 시도하세요.",
         );
       } else if (status === "queued" || status === "running") {
         setKnowledgeSyncBusy(true);
         setKnowledgeSyncMessage(
           result.message ||
             (force
-              ? "Knowledge 전체 재빌드를 백그라운드에서 실행 중입니다."
-              : "Knowledge 동기화를 백그라운드에서 실행 중입니다."),
+              ? "Conversation Map 전체 재빌드를 백그라운드에서 실행 중입니다."
+              : "Conversation Map 동기화를 백그라운드에서 실행 중입니다."),
         );
       } else {
         setKnowledgeSyncBusy(false);
         setKnowledgeSyncMessage(
           force
-            ? "Knowledge 재빌드가 완료되었습니다."
-            : "Knowledge 동기화가 완료되었습니다.",
+            ? "Conversation Map 재빌드가 완료되었습니다."
+            : "Conversation Map 동기화가 완료되었습니다.",
         );
       }
     } catch (err) {
       setKnowledgeSyncBusy(false);
       setKnowledgeSyncMessage(
-        err instanceof Error ? err.message : `Knowledge ${label}에 실패했습니다.`,
+        err instanceof Error ? err.message : `Conversation Map ${label}에 실패했습니다.`,
       );
     } finally {
       handleSettingApplied();
@@ -497,15 +497,15 @@ export function Sidebar({
         setKnowledgeSyncBusy(busy);
         if (busy) {
           setKnowledgeSyncMessage(
-            next.message || "Knowledge 동기화를 백그라운드에서 실행 중입니다.",
+            next.message || "Conversation Map 동기화를 백그라운드에서 실행 중입니다.",
           );
           timer = setTimeout(pollKnowledgeSync, 2500);
           return;
         }
         if (next.status === "ready") {
-          setKnowledgeSyncMessage("Knowledge 동기화가 완료되었습니다.");
+          setKnowledgeSyncMessage("Conversation Map 동기화가 완료되었습니다.");
         } else if (next.status === "error") {
-          setKnowledgeSyncMessage(next.error || "Knowledge 동기화에 실패했습니다.");
+          setKnowledgeSyncMessage(next.error || "Conversation Map 동기화에 실패했습니다.");
         }
       } catch {
         if (cancelled) return;
@@ -563,12 +563,12 @@ export function Sidebar({
               className={`brand brand-graph-btn${knowledgeGraphEnabled ? "" : " is-disabled"}`}
               title={
                 knowledgeGraphEnabled
-                  ? "Knowledge Graph 보기"
-                  : "Knowledge Graph가 꺼져 있습니다"
+                  ? "Conversation Map 보기"
+                  : "Conversation Map이 꺼져 있습니다"
               }
               aria-label={
                 knowledgeGraphEnabled
-                  ? `${brandTitle} Knowledge Graph 보기`
+                  ? `${brandTitle} Conversation Map 보기`
                   : brandTitle
               }
               aria-disabled={!knowledgeGraphEnabled}
@@ -746,11 +746,11 @@ export function Sidebar({
                 className={`sidebar-menu-btn${drawer === "knowledge" || knowledgeSyncBusy ? " is-active" : ""}`}
                 aria-expanded={drawer === "knowledge"}
                 aria-haspopup="dialog"
-                title={knowledgeSyncMessage ?? "Knowledge"}
+                title={knowledgeSyncMessage ?? "Conversation Map"}
                 onClick={() => toggleDrawer("knowledge")}
               >
                 <KnowledgeGraphIcon className="sidebar-icon" />
-                <span>{knowledgeSyncBusy ? "Knowledge (Syncing…)" : "Knowledge"}</span>
+                <span>{knowledgeSyncBusy ? "Conversation Map (Syncing…)" : "Conversation Map"}</span>
               </button>
               <label className="sidebar-menu-btn settings-toggle">
                 <GuardrailIcon className="sidebar-icon" />
@@ -1085,7 +1085,7 @@ export function Sidebar({
       )}
       {drawer === "knowledge" && (
         <ConfigDrawer
-          title="Knowledge"
+          title="Conversation Map"
           options={[
             ...KNOWLEDGE_ACTIONS,
             knowledgeGraphEnabled ? "On" : "Off",
@@ -1130,7 +1130,7 @@ export function Sidebar({
       {knowledgeGraphOpen && (
         <KnowledgeGraphModal
           userId={userId}
-          title={`${brandTitle} Knowledge Graph`}
+          title={`${brandTitle} Conversation Map`}
           onClose={() => setKnowledgeGraphOpen(false)}
         />
       )}

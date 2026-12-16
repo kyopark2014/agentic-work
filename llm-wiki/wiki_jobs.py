@@ -22,7 +22,7 @@ logger = logging.getLogger("wiki_jobs")
 
 _LLM_WIKI_DIR = Path(__file__).resolve().parent
 _REPO_ROOT = _LLM_WIKI_DIR.parent
-_GRAPH_DIR = _REPO_ROOT / "graph"  # shared lib/ (also used by Knowledge Graph)
+_GRAPH_DIR = _REPO_ROOT / "graph"  # shared lib/ (also used by Conversation Map)
 _SYNC_SCRIPT = _LLM_WIKI_DIR / "sync_wiki.py"
 
 _lock = threading.Lock()

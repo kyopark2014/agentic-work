@@ -26,7 +26,7 @@ class KnowledgeWikiConfigPut(BaseModel):
 class DistillBody(BaseModel):
     filenames: list[str] | None = None
     resolve_limit: int | None = 10
-    max_concurrency: int | None = 2
+    max_concurrency: int | None = 4
 
 
 def _svc():
@@ -122,7 +122,7 @@ def distill_wiki(request: Request, body: DistillBody | None = None):
             user_id,
             filenames=payload.filenames,
             resolve_limit=int(payload.resolve_limit or 10),
-            max_concurrency=int(payload.max_concurrency or 2),
+            max_concurrency=int(payload.max_concurrency or 4),
         )
     except Exception as exc:
         logger.exception("distill failed to start")

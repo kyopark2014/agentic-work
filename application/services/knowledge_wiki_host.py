@@ -336,7 +336,7 @@ def run_distill(
     *,
     filenames: list[str] | None = None,
     resolve_limit: int = 10,
-    max_concurrency: int = 2,
+    max_concurrency: int = 4,
     on_progress=None,
 ):
     ensure_configured()
@@ -500,7 +500,7 @@ def start_distill(
     *,
     filenames: list[str] | None = None,
     resolve_limit: int = 10,
-    max_concurrency: int = 2,
+    max_concurrency: int = 4,
 ) -> dict[str, Any]:
     """Queue extract→resolve→analyze→organize in a background thread."""
     ensure_configured()

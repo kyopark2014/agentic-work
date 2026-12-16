@@ -229,13 +229,22 @@ def graph(user_id: str | None, *, limit: int = 200) -> dict[str, Any]:
     return {"nodes": list(nodes.values()), "edges": edges}
 
 
+def _source_count(user_id: str | None) -> int:
+    from knowledge_wiki.distill import list_sources
+
+    try:
+        return len(list_sources(user_id, wiki_dir(user_id)))
+    except Exception:  # noqa: BLE001
+        return 0
+
+
 def health(user_id: str | None) -> dict[str, Any]:
     root = wiki_dir(user_id)
     return {
         "ok": True,
         "wiki_dir": str(root),
         "exists": root.is_dir(),
-        "source_count": len(wiki_fs.source_documents(root)) if root.is_dir() else 0,
+        "source_count": _source_count(user_id),
         "entity_count": len(list((root / "entities").glob("*.md")))
         if (root / "entities").is_dir()
         else 0,

@@ -22,6 +22,7 @@ export function KnowledgeWikiGraphModal({
     () => `/api/knowledge-wiki/graph?t=${Date.now()}`,
   );
   const [error, setError] = useState<string | null>(null);
+  const [frameLoading, setFrameLoading] = useState(true);
   const busyRef = useRef(false);
 
   useEffect(() => {
@@ -45,11 +46,13 @@ export function KnowledgeWikiGraphModal({
       if (!["pattern1", "pattern2", "pattern3"].includes(pattern)) return;
       if (busyRef.current) return;
       busyRef.current = true;
+      setFrameLoading(true);
       try {
         await api.setKnowledgeWikiGraphPattern(pattern);
         setFrameSrc(`/api/knowledge-wiki/graph?t=${Date.now()}`);
       } catch (err) {
         setError(err instanceof Error ? err.message : String(err));
+        setFrameLoading(false);
       } finally {
         busyRef.current = false;
       }
@@ -81,8 +84,15 @@ export function KnowledgeWikiGraphModal({
           className="knowledge-graph-frame"
           title="Knowledge Wiki graph"
           src={frameSrc}
+          onLoad={() => setFrameLoading(false)}
           sandbox="allow-scripts allow-same-origin allow-popups allow-forms"
         />
+        {frameLoading ? (
+          <div className="knowledge-graph-loading" role="status" aria-live="polite">
+            <div className="sync-progress-spinner" aria-hidden="true" />
+            <p>그래프를 불러오는 중입니다…</p>
+          </div>
+        ) : null}
         {error ? <div className="knowledge-graph-banner">{error}</div> : null}
       </div>
     </div>,

@@ -298,7 +298,7 @@ def call(
                 body={
                     "filenames": kwargs.get("filenames"),
                     "resolve_limit": kwargs.get("resolve_limit") or 10,
-                    "max_concurrency": kwargs.get("max_concurrency") or 2,
+                    "max_concurrency": kwargs.get("max_concurrency") or 4,
                 },
             )
             deadline = time.time() + float(

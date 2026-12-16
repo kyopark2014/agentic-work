@@ -92,20 +92,21 @@ def _batch_docs(docs: list[Path], batch_chars: int) -> list[list[Path]]:
     return batches or [[]]
 
 
-def _prepare_sources(user_id: str, root: Path) -> list[Path]:
-    """Copy Distill inputs into ``sources/``.
+def list_sources(user_id: str, root: Path) -> list[Path]:
+    """List Distill inputs in place (no copy).
 
     Corpus:
 
-    - ``{user}/documents/markdown/*.md`` (Documents OCR) → ``sources/{name}.md``
-    - ``{user}/documents/vault/**/*.md`` (Note Sync vault mirror) →
-      ``sources/vault/{relative}.md``
+    - ``{user}/documents/markdown/*.md`` (Documents OCR)
+    - ``{user}/documents/vault/**/*.md`` (Note Sync vault mirror)
 
     Vault files whose content hash already matches an OCR markdown file are
-    skipped to avoid feeding identical text twice. Existing ``sources/`` copies
-    that are no longer in the corpus are removed. Sidecars are ignored.
+    skipped to avoid feeding identical text twice. Sidecars and dot-files are
+    ignored. ``root`` is only used to drop the legacy ``sources/`` copies that
+    older Distill runs left behind.
     """
     import hashlib
+    import shutil
     import unicodedata
 
     from knowledge_wiki.paths import documents_markdown_dir, documents_vault_dir
@@ -123,12 +124,11 @@ def _prepare_sources(user_id: str, root: Path) -> list[Path]:
         except OSError:
             return None
 
-    sources = root / "sources"
-    sources.mkdir(parents=True, exist_ok=True)
-    vault_dest_root = sources / "vault"
+    legacy = root / "sources"
+    if legacy.is_dir():
+        shutil.rmtree(legacy, ignore_errors=True)
 
-    promoted: list[Path] = []
-    wanted: set[str] = set()
+    inputs: list[Path] = []
     seen_hashes: set[str] = set()
 
     md_dir = documents_markdown_dir(user_id)
@@ -136,13 +136,10 @@ def _prepare_sources(user_id: str, root: Path) -> list[Path]:
         for path in sorted(md_dir.glob("*.md")):
             if not path.is_file() or path.name.startswith("."):
                 continue
-            dest = sources / path.name
-            body = path.read_bytes()
-            dest.write_bytes(body)
-            promoted.append(dest)
-            wanted.add(path.name)
-            digest = hashlib.sha256(body).hexdigest()
-            seen_hashes.add(digest)
+            inputs.append(path)
+            digest = _sha256(path)
+            if digest:
+                seen_hashes.add(digest)
 
     vault_dir = documents_vault_dir(user_id)
     if vault_dir.is_dir():
@@ -160,38 +157,11 @@ def _prepare_sources(user_id: str, root: Path) -> list[Path]:
             digest = _sha256(path)
             if digest and digest in seen_hashes:
                 continue
-            dest = vault_dest_root / rel
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            dest.write_bytes(path.read_bytes())
-            promoted.append(dest)
-            wanted.add(f"vault/{rel}")
+            inputs.append(path)
             if digest:
                 seen_hashes.add(digest)
 
-    # Prune stale copies (top-level OCR mirrors + vault tree).
-    for stale in sources.rglob("*.md"):
-        if not stale.is_file():
-            continue
-        try:
-            rel = stale.relative_to(sources).as_posix()
-        except ValueError:
-            continue
-        if rel not in wanted:
-            try:
-                stale.unlink()
-            except OSError:
-                pass
-
-    # Drop empty dirs left under sources/vault/.
-    if vault_dest_root.is_dir():
-        for dirpath in sorted(vault_dest_root.rglob("*"), reverse=True):
-            if dirpath.is_dir():
-                try:
-                    dirpath.rmdir()
-                except OSError:
-                    pass
-
-    return promoted
+    return inputs
 
 
 def _apply_extractor(root: Path, payload: dict[str, Any]) -> list[str]:
@@ -328,11 +298,21 @@ def _apply_organizer(root: Path, payload: dict[str, Any]) -> list[str]:
     return written
 
 
+def _doc_label(path: Path) -> str:
+    """``vault/<rel>`` for vault mirror files, else the bare file name."""
+    parts = path.parts
+    if "vault" in parts:
+        i = len(parts) - 1 - parts[::-1].index("vault")
+        if i >= 1 and parts[i - 1] == "documents":
+            return "vault/" + "/".join(parts[i + 1:])
+    return path.name
+
+
 def _docs_blob(paths: list[Path]) -> str:
     parts: list[str] = []
     for path in paths:
         text = wiki_fs.read_text(path)
-        parts.append(f"===== FILE: {path.name} =====\n{text}\n")
+        parts.append(f"===== FILE: {_doc_label(path)} =====\n{text}\n")
     return "\n".join(parts)
 
 
@@ -359,7 +339,7 @@ def distill(
     root = wiki_fs.ensure_graph_layout(user_id)
     result = DistillResult(wiki_dir=root)
 
-    sources = _prepare_sources(user_id, root)
+    sources = list_sources(user_id, root)
     if filenames:
         wanted = {Path(f).stem for f in filenames}
         sources = [p for p in sources if p.stem in wanted or p.name in filenames]

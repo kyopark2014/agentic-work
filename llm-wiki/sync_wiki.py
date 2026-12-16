@@ -34,7 +34,7 @@ from typing import Any
 
 _LLM_WIKI_DIR = Path(__file__).resolve().parent
 _REPO_ROOT = _LLM_WIKI_DIR.parent
-_GRAPH_DIR = _REPO_ROOT / "graph"  # shared lib/ + pdf2text (Knowledge Graph too)
+_GRAPH_DIR = _REPO_ROOT / "graph"  # shared lib/ + pdf2text (Conversation Map too)
 _APPLICATION_DIR = _REPO_ROOT / "application"
 
 if str(_GRAPH_DIR) not in sys.path:

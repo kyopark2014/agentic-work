@@ -13,5 +13,5 @@ Note Sync로 가져온 ob-note vault 미러(`{user}/documents/vault/**/*.md`)를
 | `sync_wiki.py` | detect → 시맨틱 → cluster → HTML 파이프라인 (Sync) |
 
 - 폴더명에 하이픈이 있어 `application/llm_wiki_loader.py`가 `llm_wiki` 패키지로 로드합니다.
-- `graph/lib/`, `graph/pdf2text.py`는 Knowledge Graph와 **공유**하므로 `graph/`에 남아 있습니다.
+- `graph/lib/`, `graph/pdf2text.py`는 Conversation Map과 **공유**하므로 `graph/`에 남아 있습니다.
 - 작업·출력 폴더는 `{user}/documents/llm-wiki/`입니다(입력은 `{user}/documents/markdown/` + Note Sync `{user}/documents/vault/`). API 경로(`/api/wiki/*`), MCP 이름(`llm-wiki`)은 Settings → MCP에서 켭니다.

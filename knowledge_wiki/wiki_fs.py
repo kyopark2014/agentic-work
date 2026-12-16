@@ -8,7 +8,7 @@ from pathlib import Path
 
 from knowledge_wiki.paths import LEGACY_SUBDIR, ensure_layout, wiki_dir
 
-_GRAPH_DIRS = ("entities", "relations", "metrics", "open_questions", "sources")
+_GRAPH_DIRS = ("entities", "relations", "metrics", "open_questions")
 _ROOT_FILES = ("_schema.md", "_index.md", "SKILL.md", "escalations.md")
 _file_locks: dict[str, threading.Lock] = {}
 _locks_guard = threading.Lock()
@@ -219,19 +219,3 @@ def sweep_stubs(root: Path) -> list[str]:
             path.unlink()
             removed.append(f"entities/{old}.md")
     return removed
-
-
-def source_documents(root: Path) -> list[Path]:
-    """Return distill input markdown: sources/ (incl. vault/) first, else top-level."""
-    sources = root / "sources"
-    if sources.is_dir():
-        files = [p for p in sorted(sources.rglob("*.md")) if p.is_file()]
-        if files:
-            return files
-    skip = set(_ROOT_FILES) | {f"{d}" for d in _GRAPH_DIRS} | {LEGACY_SUBDIR}
-    out: list[Path] = []
-    for path in sorted(root.glob("*.md")):
-        if path.name in skip or path.name.startswith("_"):
-            continue
-        out.append(path)
-    return out

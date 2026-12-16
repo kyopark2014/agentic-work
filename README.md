@@ -1884,9 +1884,9 @@ owner 스코프와 함께 쓰려면 `andAll`로 조합합니다.
 ```
 
 
-## Knowledge Graph
+## Conversation Map
 
-대화·코퍼스에서 엔티티·관계를 추출해 사용자별 지식 그래프를 만들고, Web UI의 Knowledge Graph 모달에서 탐색합니다. 파이프라인·용어 상세는 [graph/README.md](./graph/README.md)를 참고하세요.
+대화·코퍼스에서 엔티티·관계를 추출해 사용자별 지식 그래프를 만들고, Web UI의 Conversation Map 모달에서 탐색합니다. 파이프라인·용어 상세는 [graph/README.md](./graph/README.md)를 참고하세요.
 
 ### Graph Extraction
 
@@ -1907,21 +1907,21 @@ owner 스코프와 함께 쓰려면 `andAll`로 조합합니다.
 
 ## Wiki (LLM Wiki)
 
-**Documents의 OCR markdown**을 Sync해 만드는 그래프입니다. 채팅 Knowledge Graph(`.session_storage/{user}/graph/`)와 완전히 분리됩니다. 오케스트레이터는 [sync_wiki.py](./llm-wiki/sync_wiki.py), 트리거는 Settings → Wiki → LLM Wiki → **Sync** ([`llm-wiki/wiki_jobs.py`](./llm-wiki/wiki_jobs.py))입니다. 자세한 설명은 [llm-wiki.md](./llm-wiki.md)를 보세요.
+**Documents의 OCR markdown**을 Sync해 만드는 그래프입니다. 채팅 Conversation Map(`.session_storage/{user}/graph/`)과 완전히 분리됩니다. 오케스트레이터는 [sync_wiki.py](./llm-wiki/sync_wiki.py), 트리거는 Settings → Wiki → LLM Wiki → **Sync** ([`llm-wiki/wiki_jobs.py`](./llm-wiki/wiki_jobs.py))입니다. 자세한 설명은 [llm-wiki.md](./llm-wiki.md)를 보세요.
 
-### Knowledge Graph와의 차이
+### Conversation Map과의 차이
 
-| | **Knowledge Graph** | **LLM Wiki** |
+| | **Conversation Map** | **LLM Wiki** |
 |--|---------------------|----------|
 | 원본 | Agent 대화 (`tasks.db`) | Documents OCR markdown (`documents/markdown/*.md`) |
 | 루트 | `.session_storage/{user}/graph/` | `.session_storage/{user}/documents/llm-wiki/` |
 | 산출 | `out/graph.html` · `graph.json` | `llm-wiki/graphify-out/app-graph.html` · `graph.json` |
 | API | `GET /api/graph`, `POST /api/graph/query` | `GET /api/wiki/graph`, `POST /api/wiki/query` |
-| 갱신 | Settings → **Knowledge** → Sync | Settings → Wiki → LLM Wiki → **Sync** |
-| 보기 | Settings → Knowledge → **Graph** / 브랜드 클릭 | Settings → Wiki → LLM Wiki → **Graph** |
+| 갱신 | Settings → **Conversation Map** → Sync | Settings → Wiki → LLM Wiki → **Sync** |
+| 보기 | Settings → Conversation Map → **Graph** / 브랜드 클릭 | Settings → Wiki → LLM Wiki → **Graph** |
 | Agent MCP | **`graph memory`** → `recall_graph_memory` | **`wiki`** → `recall_wiki` |
 
-시각화 패턴(Force Atlas / Neo4j Explore / Holistic View)과 문서검색 UI는 Knowledge Graph와 공통입니다. LLM Wiki 패턴은 `graphify-out/.wiki_graph_pattern`에 저장되며, 패턴 전환 시 **재추출 없이 HTML만** 다시 생성합니다.
+시각화 패턴(Force Atlas / Neo4j Explore / Holistic View)과 문서검색 UI는 Conversation Map과 공통입니다. LLM Wiki 패턴은 `graphify-out/.wiki_graph_pattern`에 저장되며, 패턴 전환 시 **재추출 없이 HTML만** 다시 생성합니다.
 
 ### 폴더 위치
 
@@ -1963,7 +1963,7 @@ LLM Wiki에는 별도 입력 화면이 없습니다(예전 Configure·URL·Sourc
 
 ### Wiki 검색
 
-그래프 HTML 좌상단 `Search entities...`에서 Enter → 관련 노드 + **소스 본문 excerpt**. Wiki는 `POST /api/wiki/query`, Knowledge Graph는 `POST /api/graph/query`이며 둘 다 [graph_query.py](./application/graph_query.py)의 `query_user_graph()`를 사용합니다.
+그래프 HTML 좌상단 `Search entities...`에서 Enter → 관련 노드 + **소스 본문 excerpt**. Wiki는 `POST /api/wiki/query`, Conversation Map은 `POST /api/graph/query`이며 둘 다 [graph_query.py](./application/graph_query.py)의 `query_user_graph()`를 사용합니다.
 
 1. **시작 노드** — lexical(label/본문) ∪ 임베딩 hybrid(`hybrid_graph_search: "enable"`일 때 Titan embed)
 2. **순회** — BFS(깊이 3) 또는 DFS(깊이 6), `budget`으로 truncate
