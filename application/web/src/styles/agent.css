@@ -1046,19 +1046,19 @@ body.is-resizing-sidebar iframe {
   overflow-x: auto;
 }
 
-/* GFM tables: match ob-note preview-pane (GitHub-like borders, zebra, scroll). */
+/* GFM tables: ob-note look, but wrap in-bubble (no horizontal scroll). */
 .message-bubble .md-table-wrap {
   display: block;
+  width: 100%;
   max-width: 100%;
-  overflow-x: auto;
+  overflow-x: hidden;
   margin: 0.75em 0;
 }
 
 .message-bubble table {
-  width: max-content;
-  min-width: 100%;
-  max-width: none;
-  table-layout: auto;
+  width: 100%;
+  max-width: 100%;
+  table-layout: fixed;
   border-collapse: collapse;
   border-spacing: 0;
   margin: 0;
@@ -1072,8 +1072,8 @@ body.is-resizing-sidebar iframe {
   text-align: left;
   vertical-align: top;
   white-space: normal;
-  word-break: keep-all;
-  overflow-wrap: break-word;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .message-bubble th {
