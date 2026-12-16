@@ -108,6 +108,7 @@ export function ChatThread({
               role="assistant"
               content={streamText}
               toolEvents={streamEvents}
+              live
             />
           )}
           {!loading &&
