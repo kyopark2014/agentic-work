@@ -297,6 +297,11 @@ function MarkdownText({ content }: { content: string }) {
             </a>
           );
         },
+        table: ({ children, ...props }) => (
+          <div className="md-table-wrap">
+            <table {...props}>{children}</table>
+          </div>
+        ),
       }}
     >
       {content}
