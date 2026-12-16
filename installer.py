@@ -958,7 +958,7 @@ def ensure_alb_listener_origin_protection(
             if rule.get("Priority") == "default":
                 continue
             conditions = rule.get("Conditions") or []
-            # Never rewrite path-scoped rules (e.g. ob-note /vault* → TG-for-ob-docs).
+            # Never rewrite path-scoped rules (e.g. ob-note /vault* → TG-for-ob-note).
             if any(c.get("Field") == "path-pattern" for c in conditions):
                 continue
             for condition in conditions:
@@ -1773,6 +1773,41 @@ def _get_ecs_task_inline_policies() -> List[Dict]:
                         "Resource": [
                             f"arn:aws:s3:::storage-for-ob-note-{account_id}-{region}/*/vault/*"
                         ],
+                    },
+                ],
+            },
+        },
+        {
+            # App reads litellmmapikey at login (virtual-key provisioning) and may
+            # fall back to project secrets if ECS-injected env is missing. Login
+            # metrics use PutMetricData into AgenticWork/Application.
+            "name": f"ecs-task-secrets-metrics-policy-for-{project_name}",
+            "document": {
+                "Version": "2012-10-17",
+                "Statement": [
+                    {
+                        "Sid": "ReadAppSecrets",
+                        "Effect": "Allow",
+                        "Action": ["secretsmanager:GetSecretValue"],
+                        "Resource": [
+                            f"arn:aws:secretsmanager:{region}:{account_id}:secret:litellmmapikey*",
+                            f"arn:aws:secretsmanager:{region}:{account_id}:secret:{project_name}/session-signing-key*",
+                            f"arn:aws:secretsmanager:{region}:{account_id}:secret:{project_name}/cloudfront-signing-key*",
+                            f"arn:aws:secretsmanager:{region}:{account_id}:secret:{project_name}/llm-gateway-key*",
+                            f"arn:aws:secretsmanager:{region}:{account_id}:secret:{project_name}/schedule-agent-token*",
+                            f"arn:aws:secretsmanager:{region}:{account_id}:secret:{project_name}/vault-agent-token*",
+                        ],
+                    },
+                    {
+                        "Sid": "PublishUserAccessMetrics",
+                        "Effect": "Allow",
+                        "Action": ["cloudwatch:PutMetricData"],
+                        "Resource": ["*"],
+                        "Condition": {
+                            "StringEquals": {
+                                "cloudwatch:namespace": "AgenticWork/Application"
+                            }
+                        },
                     },
                 ],
             },

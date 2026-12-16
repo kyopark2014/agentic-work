@@ -99,7 +99,7 @@ aws secretsmanager put-secret-value \
 
 - Application만 Master Key를 사용합니다 (Virtual Key 발급 API).
 - AgentCore Runtime에는 **유저 Virtual Key**(또는 fallback용 config 키)만 전달합니다. Runtime IAM에 `litellmmapikey`를 넣을 필요는 없습니다.
-- ECS Task Role은 `secretsmanager:GetSecretValue` on `*` 이므로 Application에서 secret 읽기가 가능합니다.
+- ECS Task Role에 `secretsmanager:GetSecretValue` on `litellmmapikey*`가 필요합니다 (installer `ecs-task-secrets-metrics-policy-for-{project}`).
 
 ### 3.4 Uninstall
 
