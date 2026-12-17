@@ -2732,16 +2732,24 @@ def get_tool_info(tool_name, tool_content):
     return content, urls, tool_references
 
 
-def append_tool_guidance_to_prompt(system_prompt: str, mcp_servers: list) -> str:
-    """Append tool-specific usage guidance to the system prompt based on selected MCP servers.
+def append_tool_guidance_to_prompt(
+    system_prompt: str,
+    mcp_servers: list,
+    skill_list: list | None = None,
+) -> str:
+    """Append tool/skill usage guidance based on selected MCP servers and skills.
 
-    Add new guidance rules here as MCP servers are introduced.
+    Add new guidance rules here as MCP servers or always-on style skills are introduced.
     """
-    if not mcp_servers:
+    extras: list[str] = []
+    selected_skills = {str(name).lower() for name in (skill_list or []) if name}
+    if "diagram-style" in selected_skills:
+        extras.append(skill.DIAGRAM_STYLE_GUIDANCE)
+
+    if not mcp_servers and not extras:
         return system_prompt
 
-    selected = {name.lower() for name in mcp_servers}
-    extras: list[str] = []
+    selected = {name.lower() for name in (mcp_servers or [])}
 
     if "memory" in selected:
         extras.append(skill.MEMORY_RECALL_GUIDANCE)
@@ -3046,7 +3054,9 @@ async def create_agent(
 
     tool_list = [tool.name for tool in tools] if tools else []
     logger.info(f"tool_list: {tool_list}")
-    system_prompt = append_tool_guidance_to_prompt(system_prompt, mcp_servers)
+    system_prompt = append_tool_guidance_to_prompt(
+        system_prompt, mcp_servers, skill_list=skill_list
+    )
 
     if not tools:
         logger.warning("No tools available, using general conversation mode")

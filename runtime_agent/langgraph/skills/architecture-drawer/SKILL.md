@@ -200,7 +200,9 @@ python skills/architecture-drawer/scripts/export_png.py \
 ```
 
 규칙:
-- PNG URL은 `![...](url)` 형식 (링크 텍스트만 있는 `[...](url)` 금지 — 이미지가 안 보임)
+- PNG는 `![...](url)` 이고, url은 `upload_file_to_s3`가 돌려준 **Download(presigned https)** URL이다
+- View URL(`https://…/{user}/artifacts/file.png`)과 로컬 경로 `artifacts/file.png`는 `<img>`에서 깨진다. 쓰지 말 것
+- 링크 텍스트만 있는 `[...](url)` 금지 — 이미지가 안 보임
 - PNG export 실패 시 원인과 함께 `.drawio` 다운로드 링크만 제공하고, 사용자에게 draw.io에서 열라고 안내
 
 ## Quick example — VPC + EC2 + RDS

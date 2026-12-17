@@ -494,7 +494,12 @@ SKILL_SYSTEM_PROMPT = (
     "4. 결과 파일이 있으면 upload_file_to_s3로 업로드하여 URL을 제공한다 "
     "(filepath는 'artifacts/파일명' 또는 ARTIFACTS_DIR 절대경로; "
     "S3 키는 {user_id}/artifacts/... 로 저장된다. "
-    ".md/.json/.csv는 View URL을 답변에 쓰고, 직접 저장은 Download URL을 쓴다)\n"
+    ".md/.json/.csv는 View URL. "
+    "채팅에 보이는 이미지(.png/.jpg/.gif/.webp)는 "
+    "upload_file_to_s3가 돌려준 Download(presigned https) URL을 "
+    "![설명](url)에 넣는다. "
+    "View URL(https://…/user/artifacts/file.png)과 로컬 경로 "
+    "artifacts/file.png 는 브라우저 <img>에서 깨지므로 쓰지 않는다.)\n"
     "5. 최종 결과를 사용자에게 전달한다\n\n"
 )
 
@@ -507,6 +512,16 @@ MEMORY_RECALL_GUIDANCE = (
     "(execute_code 환경에는 정의되어 있지 않습니다).\n"
     "skill 지침이 없는 질문이더라도 사용자 맥락이 필요하면 recall_memory로 "
     "먼저 조회한 뒤 답변하세요. 개인 정보·선호·위치는 추측하지 마세요.\n"
+)
+
+# Injected when skill "diagram-style" is selected (see chat.append_tool_guidance_to_prompt).
+# Rules and examples live in skills/diagram-style/SKILL.md.
+DIAGRAM_STYLE_GUIDANCE = (
+    "## Diagram style\n"
+    "구조·계층·흐름·파이프라인·시퀀스를 그릴 때는 diagram-style을 사용하세요. "
+    'get_skill_instructions(plugin_name="base", skill_name="diagram-style")로 로드하세요. '
+    "ASCII 박스 대신 ```mermaid 를 씁니다. "
+    "AWS 아이콘 구성도는 architecture-drawer, 발표는 myslide.\n"
 )
 
 SKILL_USAGE_GUIDE = (
