@@ -1030,10 +1030,10 @@ def ensure_alb_listener_origin_protection(
 
 
 def create_secrets() -> Dict[str, str]:
-    """Create shared Secrets Manager secrets for Tavily, Notion, LiteLLM, ScrapeCreators.
+    """Create shared Secrets Manager secrets for Tavily, Notion, LiteLLM, ScrapeCreators, Monid.
 
     Secret names are project-agnostic (tavilyapikey / notionapikey / litellmmapikey /
-    scrapecreatorsapikey) so they can be reused across projects in the same AWS
+    scrapecreatorsapikey / monidapikey) so they can be reused across projects in the same AWS
     account/region. Existing secrets are skipped (no overwrite, no re-prompt).
     """
     logger.info("Creating Secrets Manager secrets (shared across projects)")
@@ -1068,6 +1068,13 @@ def create_secrets() -> Dict[str, str]:
                 "scrapecreators_api_key": "",
             }
         },
+        "monid": {
+            "name": "monidapikey",
+            "description": "shared secret for Monid API key (last30days X/Twitter)",
+            "secret_value": {
+                "monid_api_key": "",
+            }
+        },
     }
 
     secret_arns = {}
@@ -1095,6 +1102,10 @@ def create_secrets() -> Dict[str, str]:
                     logger.info(f"Enter credential of {secret_config['name']} (ScrapeCreators API Key):")
                     api_key = input(f"Creating {secret_config['name']} - ScrapeCreators API Key: ").strip()
                     secret_config["secret_value"]["scrapecreators_api_key"] = api_key
+                elif key == "monid":
+                    logger.info(f"Enter credential of {secret_config['name']} (Monid API Key):")
+                    api_key = input(f"Creating {secret_config['name']} - Monid API Key: ").strip()
+                    secret_config["secret_value"]["monid_api_key"] = api_key
 
                 try:
                     response = secrets_client.create_secret(

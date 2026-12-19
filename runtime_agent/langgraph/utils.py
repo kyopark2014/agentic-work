@@ -416,3 +416,44 @@ if scrapecreators_key:
 else:
     logger.info("scrapecreators_api_key is not set.")
 
+
+def _load_monid_api_key(app_config: dict) -> str:
+    """Load Monid API key from env, config.json, or Secrets Manager.
+
+    Used by the last30days skill for X/Twitter search. Process env wins so
+    local overrides work without Secrets Manager.
+    """
+    key = (os.environ.get("MONID_API_KEY") or "").strip()
+    if key:
+        return key
+
+    key = (app_config.get("monid_api_key") or "").strip()
+    if key:
+        return key
+
+    region = app_config.get("region", "us-west-2")
+    secret_name = "monidapikey"
+    secrets_client = boto3.client("secretsmanager", region_name=region)
+    try:
+        response = secrets_client.get_secret_value(SecretId=secret_name)
+        secret_data = json.loads(response["SecretString"])
+        key = (
+            secret_data.get("monid_api_key")
+            or secret_data.get("MONID_API_KEY")
+            or ""
+        ).strip()
+        if key:
+            logger.info(f"monid_api_key loaded from Secrets Manager: {secret_name}")
+            return key
+    except Exception as e:
+        logger.debug(f"Could not load Monid secret {secret_name}: {e}")
+    return ""
+
+
+monid_key = _load_monid_api_key(config)
+if monid_key:
+    os.environ["MONID_API_KEY"] = monid_key
+    logger.info("monid_api_key is configured")
+else:
+    logger.info("monid_api_key is not set.")
+

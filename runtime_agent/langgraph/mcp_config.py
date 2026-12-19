@@ -37,6 +37,21 @@ logger.info(f"workingDir: {workingDir}")
 logger.info(f"contents_dir: {contents_dir}")
 logger.info(f"aws_context_dir: {aws_context_dir}")
 
+# AgentCore forwards this header to the last30days MCP container.
+LAST30DAYS_SCRAPECREATORS_HEADER = (
+    "X-Amzn-Bedrock-AgentCore-Runtime-Custom-Scrapecreators-Api-Key"
+)
+
+
+def last30days_mcp_headers() -> dict[str, str]:
+    """Forward host-loaded SCRAPECREATORS_API_KEY to the last30days MCP runtime."""
+    key = (os.environ.get("SCRAPECREATORS_API_KEY") or "").strip()
+    if not key:
+        logger.info("last30days MCP: SCRAPECREATORS_API_KEY is not set on host")
+        return {}
+    logger.info("last30days MCP: forwarding host SCRAPECREATORS_API_KEY")
+    return {LAST30DAYS_SCRAPECREATORS_HEADER: key}
+
 
 def _resolve_aws_context_config_path() -> str | None:
     """Prefer a real Agent Context config.json for local stdio aws-context."""
@@ -902,6 +917,7 @@ def load_config(mcp_type):
                     "auth_type": "aws_sigv4",
                     "auth_region": auth_region,
                     "auth_service": "bedrock-agentcore",
+                    "headers": last30days_mcp_headers(),
                 }
             }
         }

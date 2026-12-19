@@ -2407,6 +2407,7 @@ def delete_secrets(skip_confirmation: bool = False) -> bool:
         "notionapikey",
         "litellmmapikey",
         "scrapecreatorsapikey",
+        "monidapikey",
     ]
 
     if not skip_confirmation:
@@ -2416,7 +2417,7 @@ def delete_secrets(skip_confirmation: bool = False) -> bool:
             print(f"  - {secret_name}")
         print("=" * 60)
         response = input(
-            "\nDelete shared Tavily/Notion/LiteLLM/ScrapeCreators API key secrets? (yes/no) [no]: "
+            "\nDelete shared Tavily/Notion/LiteLLM/ScrapeCreators/Monid API key secrets? (yes/no) [no]: "
         ).strip().lower()
         if response != "yes":
             logger.info(

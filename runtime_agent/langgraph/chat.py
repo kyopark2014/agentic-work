@@ -2746,7 +2746,11 @@ def append_tool_guidance_to_prompt(
     if "diagram-style" in selected_skills:
         extras.append(skill.DIAGRAM_STYLE_GUIDANCE)
 
-    if not mcp_servers and not extras:
+    last30days_selected = "last30days" in selected_skills or bool(
+        {str(name).lower() for name in (mcp_servers or []) if name}
+        & {"last30days", "last-30-days", "last_30_days"}
+    )
+    if not mcp_servers and not extras and not last30days_selected:
         return system_prompt
 
     selected = {name.lower() for name in (mcp_servers or [])}
@@ -2852,15 +2856,39 @@ def append_tool_guidance_to_prompt(
             "로드하세요. Bash/execute_code로 대체하지 마세요."
         )
 
-    if selected & {"last30days", "last-30-days", "last_30_days"}:
+    if last30days_selected:
         # Keep short: workflow lives in last30days skill (Skills over MCP).
-        extras.append(
-            "최근 30일 커뮤니티 리서치는 last30days MCP의 research 도구를 사용하세요 "
-            "(emit='compact' 권장). doctor/diagnose/preflight로 소스 상태를 점검할 수 있습니다. "
-            "상세 규칙은 "
-            'get_skill_instructions(plugin_name="base", skill_name="last30days")로 '
-            "로드하세요. scripts/last30days.py나 Bash로 대체하지 마세요."
-        )
+        if selected & {"last30days", "last-30-days", "last_30_days"}:
+            extras.append(
+                "최근 30일 커뮤니티 리서치는 last30days MCP의 research 도구를 사용하세요 "
+                "(emit='compact' 권장). doctor/diagnose/preflight로 소스 상태를 점검할 수 있습니다. "
+                "상세 규칙은 "
+                'get_skill_instructions(plugin_name="base", skill_name="last30days")로 '
+                "로드하세요. scripts/last30days.py나 Bash로 대체하지 마세요."
+            )
+        else:
+            extras.append(
+                "최근 30일 커뮤니티 리서치는 last30days 스킬을 "
+                'get_skill_instructions(plugin_name="base", skill_name="last30days")로 '
+                "로드한 뒤 그 지침을 따르세요."
+            )
+        web_tools: list[str] = []
+        if "tavily" in selected:
+            web_tools.append("tavily_web_search")
+        if "websearch" in selected:
+            web_tools.append("websearch")
+        if web_tools:
+            extras.append(
+                "last30days 조사에서는 커뮤니티 결과만으로 끝내지 말고 "
+                f"{'와 '.join(web_tools)}로 일반 웹을 반드시 검색하세요. "
+                "조사 전 핸들·서브레딧·뉴스 해석과 조사 후 공식 발표·원문 수치 교차확인에 사용하세요. "
+                "GitHub 이슈 같은 2차 출처의 제품명·배수·벤치마크 수치는 공식 페이지로 다시 확인하세요."
+            )
+        else:
+            extras.append(
+                "last30days 조사에서 tavily 또는 websearch가 연결되어 있으면 "
+                "일반 웹 검색을 함께 수행하세요."
+            )
 
     if selected & {"drive", "google-drive", "google drive", "google_drive"}:
         extras.append(

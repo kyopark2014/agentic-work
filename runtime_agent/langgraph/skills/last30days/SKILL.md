@@ -72,12 +72,14 @@ metadata:
 ---
 
 
-## Host notes (ai-portal app)
+## Host notes (agentic-work langgraph)
 
 - `SKILL_DIR` is `skills/last30days` relative to the application working directory. Use the full path `skills/last30days/...` for every script and reference; read each reference with `read_file` and run engine commands with the `bash` tool. Python 3.12+ is already the default `python3`.
 - Setup is already complete (`SETUP_COMPLETE=true` in `~/.config/last30days/.env`); take the first-run gate's `1` route and skip onboarding questions.
-- No host web-search tool is wired to the engine here: leave `LAST30DAYS_NATIVE_SEARCH` unset, skip Steps 0.55 and 0.75, and add `--auto-resolve`.
-- X search runs through the `monid` backend (`MONID_API_KEY`, Monid free tier: 10 posts per call, 200 calls/day shared with other free tools, Google-backed so coverage is partial). A 404 or empty X result means no match, not an outage.
+- Host web search is available on this agent. Use `tavily_web_search` and `websearch` (both when present; otherwise whichever is connected). Treat those tools as WebSearch for Steps 0.5, 0.55, 0.75, and the post-engine supplements in the research runbook. Search official announcements, primary docs, and news, then cite those URLs. Community posts alone are not enough when a claim quotes product names, scores, or release numbers.
+- When running the local engine and host web search is available, export `LAST30DAYS_NATIVE_SEARCH=1` in the same shell, run Steps 0.55 and 0.75, and pass `--plan`. Do not skip those steps and do not leave native search unset.
+- When last30days MCP `research` is the community probe, still run the same `tavily_web_search` / `websearch` supplements before synthesis. MCP `research` does not call the host search tools.
+- X/Twitter uses `MONID_API_KEY` from the shared Secrets Manager secret `monidapikey` when the process env is empty. Other X backends still work with `XAI_API_KEY`, `X_BEARER_TOKEN`, or `AUTH_TOKEN`+`CT0`. If the engine emits `Optional source omitted: X/Twitter was not enabled`, relay that note once. A missing X result is a missing credential, not proof that nobody posted.
 
 # last30days v4.10.0: Research Any Topic from the Last 30 Days
 
