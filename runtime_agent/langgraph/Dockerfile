@@ -29,7 +29,7 @@ RUN pip install langchain_aws "langchain[mcp]>=1.4.0" langchain_community "langg
 RUN pip install langgraph-checkpoint-sqlite aiosqlite
 RUN pip install "mcp>=2.1.1" httpx2 awslabs.aws-documentation-mcp-server
 RUN pip install "bedrock-agentcore>=1.18.1" uv
-RUN pip install Pillow pytz tavily-python langchain-text-splitters
+RUN pip install Pillow pytz tavily-python langchain-text-splitters "youtube-transcript-api>=1.2.4"
 RUN pip install networkx
 RUN pip install requests beautifulsoup4
 RUN pip install python-docx openpyxl reportlab matplotlib pandas finance-datareader pypdf pdfplumber pymupdf pyyaml defusedxml lxml

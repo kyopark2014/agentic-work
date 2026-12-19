@@ -16,6 +16,7 @@ boto3>=1.43.32
 langchain_aws
 langchain[mcp]>=1.4.0
 tavily-python==0.5.0
+youtube-transcript-api>=1.2.4
 yfinance==0.2.52
 finance-datareader
 rizaio==0.8.0
