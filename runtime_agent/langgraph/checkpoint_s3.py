@@ -17,6 +17,7 @@ grow to hundreds of MB.
 from __future__ import annotations
 
 import logging
+import hashlib
 import os
 import re
 import shutil
@@ -33,12 +34,30 @@ _SESSION_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
 MAX_UPLOAD_BYTES = 512 * 1024 * 1024
 
 
-def s3_key(session_id: str) -> str | None:
-    """Object key for a session, or None when the id is not a safe single segment."""
+_UNBOUND_USERS = {"", "agent", "default"}
+
+
+def user_segment(user_id: str | None) -> str | None:
+    """Opaque, path-safe segment for a user (None when no real user is bound)."""
+    uid = (user_id or "").strip()
+    if uid.lower() in _UNBOUND_USERS:
+        return None
+    return hashlib.sha256(uid.encode("utf-8")).hexdigest()[:32]
+
+
+def s3_key(session_id: str, user_id: str | None = None) -> str | None:
+    """Object key ``checkpoints/{user}/{session}/...`` bound to the owner.
+
+    None when the session id is not a safe single segment or no user is bound,
+    so a session id alone never addresses another user's checkpoint.
+    """
     sid = (session_id or "").strip()
     if not _SESSION_ID_RE.match(sid) or ".." in sid:
         return None
-    return f"{KEY_PREFIX}/{sid}/{DB_NAME}"
+    user = user_segment(user_id)
+    if not user:
+        return None
+    return f"{KEY_PREFIX}/{user}/{sid}/{DB_NAME}"
 
 
 def _client(region: str | None):
@@ -51,7 +70,14 @@ def db_ready(path: str) -> bool:
     return os.path.isfile(path) and os.path.getsize(path) > 0
 
 
-def restore(session_id: str, local_db: str, *, bucket: str | None, region: str | None) -> bool:
+def restore(
+    session_id: str,
+    local_db: str,
+    *,
+    bucket: str | None,
+    region: str | None,
+    user_id: str | None = None,
+) -> bool:
     """Download the session checkpoint when there is no usable local DB.
 
     Returns True when ``local_db`` is usable afterwards. A local DB always wins:
@@ -59,7 +85,7 @@ def restore(session_id: str, local_db: str, *, bucket: str | None, region: str |
     """
     if db_ready(local_db):
         return True
-    key = s3_key(session_id)
+    key = s3_key(session_id, user_id)
     if not bucket or not key:
         return False
     os.makedirs(os.path.dirname(local_db), exist_ok=True)
@@ -133,9 +159,16 @@ def prune_copy(src_db: str, dst_db: str) -> dict[str, Any]:
     }
 
 
-def upload(session_id: str, local_db: str, *, bucket: str | None, region: str | None) -> bool:
+def upload(
+    session_id: str,
+    local_db: str,
+    *,
+    bucket: str | None,
+    region: str | None,
+    user_id: str | None = None,
+) -> bool:
     """Upload a pruned copy of the (already flushed) local DB. Never raises."""
-    key = s3_key(session_id)
+    key = s3_key(session_id, user_id)
     if not bucket or not key or not db_ready(local_db):
         return False
     tmp_dir = tempfile.mkdtemp(prefix="cp-upload-")

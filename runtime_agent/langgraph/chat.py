@@ -333,6 +333,7 @@ def _restore_from_session_storage(working_db: str) -> None:
         return
     checkpoint_s3.restore(
         session_id,
+        user_id=user_id,
         working_db,
         bucket=config.get("s3_bucket"),
         region=config.get("region"),
@@ -355,6 +356,7 @@ async def persist_checkpoint_to_session_storage() -> None:
         await asyncio.to_thread(
             checkpoint_s3.upload,
             session_id,
+            user_id=user_id,
             working_db,
             bucket=config.get("s3_bucket"),
             region=config.get("region"),

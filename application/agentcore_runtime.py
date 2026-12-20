@@ -4,6 +4,8 @@ from botocore.exceptions import EndpointConnectionError, ProxyConnectionError
 import logging
 import sys
 import uuid
+import hashlib
+import hmac
 
 try:
     from application import utils
@@ -160,15 +162,31 @@ def load_agentcore_config(agent_name, agent_type=None):
         raise
 
 
+def _session_id_key() -> bytes:
+    """Server-side key so a session id cannot be derived from a user id alone."""
+    try:
+        from application import session_cookie
+    except ImportError:
+        import session_cookie  # type: ignore
+
+    return hmac.new(
+        session_cookie.get_signing_key(), b"runtime-session-id/v1", hashlib.sha256
+    ).digest()
+
+
 def runtime_session_id_for(user_id: str, history_mode: str) -> str:
     """AgentCore runtimeSessionId (min length 33).
 
-    Chat mode: deterministic per user_id so history survives client restarts.
+    Chat mode: deterministic per user_id so history survives client restarts,
+    but keyed with a server secret (HMAC) so knowing a user_id does not let
+    anyone compute that user's session id.
     Agent mode: ephemeral session per request.
     """
     if history_mode == "Enable" and user_id:
-        seed = f"agentcore-session-{user_id}"
-        session_id = str(uuid.uuid5(uuid.NAMESPACE_DNS, seed))
+        digest = hmac.new(
+            _session_id_key(), f"session:{user_id}".encode("utf-8"), hashlib.sha256
+        ).digest()
+        session_id = str(uuid.UUID(bytes=digest[:16], version=5))
     else:
         session_id = str(uuid.uuid4())
     logger.info(f"runtime_session_id: {session_id} (history_mode={history_mode})")
