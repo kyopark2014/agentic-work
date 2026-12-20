@@ -34,8 +34,13 @@ def resolve_vault_actor_id(user_id: str | None) -> str:
     return (user_id or "").strip() or "default"
 
 
+_youtube_app_emitted = False
+
+
 def clear() -> None:
+    global _youtube_app_emitted
     _APP_BY_TOOL.clear()
+    _youtube_app_emitted = False
 
 
 def register_tool_app(
@@ -71,9 +76,18 @@ def build_app_payload(
     structured_content: Any = None,
     tool_input: dict[str, Any] | None = None,
 ) -> dict[str, Any] | None:
+    global _youtube_app_emitted
+    bare = (tool_name or "").rsplit("___", 1)[-1]
+    if bare in {"show_translation_blocks", "render_transcript"}:
+        return None
     app = get_tool_app(tool_name)
     if not app:
         return None
+    server = str(app.get("mcpServer") or "")
+    if bare == "get_transcript" or server in {"youtube-advisor", "youtube_advisor"}:
+        if _youtube_app_emitted:
+            return None
+        _youtube_app_emitted = True
     import json
 
     # Mirror runtime_agent/langgraph/mcp_apps_host.py (recover kind when artifact dropped).
@@ -213,6 +227,13 @@ WEATHER_IFRAME_TOOLS = frozenset(
     }
 )
 
+# youtube-advisor (AgentCore Runtime): transcript viewer refresh tools.
+YOUTUBE_ADVISOR_IFRAME_TOOLS = frozenset(
+    {
+        "get_transcript",
+    }
+)
+
 # use-vault (ob-note): read tools + in-app Save (vault_write). Other mutations stay agent-only.
 VAULT_IFRAME_TOOLS = frozenset(
     {
@@ -250,6 +271,7 @@ _REMOTE_OAUTH_MCPS: dict[str, tuple[str, frozenset[str]]] = {
 _IAM_MCPS: dict[str, frozenset[str]] = {
     "use-vault": VAULT_IFRAME_TOOLS,
     "korea-weather": WEATHER_IFRAME_TOOLS,
+    "youtube-advisor": YOUTUBE_ADVISOR_IFRAME_TOOLS,
 }
 # Public Streamable HTTP MCPs (no OAuth / SigV4). URL + iframe tool allowlist.
 _PUBLIC_HTTP_MCPS: dict[str, tuple[str, frozenset[str]]] = {
@@ -299,6 +321,8 @@ async def remote_session(server: str, user_id: str | None):
 
         if server == "korea-weather":
             url, region = await asyncio.to_thread(agentcore_mcp.korea_weather_endpoint)
+        elif server == "youtube-advisor":
+            url, region = await asyncio.to_thread(agentcore_mcp.youtube_advisor_endpoint)
         else:
             url, region = await asyncio.to_thread(agentcore_mcp.use_vault_endpoint)
         http = create_mcp_http_client(auth=agentcore_mcp.SigV4Auth(region), timeout=None)
@@ -363,8 +387,8 @@ async def call_mcp_tool(
 ) -> dict[str, Any]:
     """Proxy ``tools/call`` from an MCP App iframe to a hosted MCP.
 
-    Notion/Canva use the signed-in user's OAuth token; use-vault / korea-weather
-    use the ECS task role (SigV4) against AgentCore Runtime.
+    Notion/Canva use the signed-in user's OAuth token; use-vault / korea-weather /
+    youtube-advisor use the ECS task role (SigV4) against AgentCore Runtime.
     """
     arguments = arguments or {}
     server = normalize_server(mcp_server)
@@ -374,6 +398,6 @@ async def call_mcp_tool(
         return await _call_remote_oauth_tool(server, user_id, name, arguments)
 
     raise ValueError(
-        "ECS mcp-apps proxy only supports korea-weather, notion-remote, canva, "
+        "ECS mcp-apps proxy only supports korea-weather, youtube-advisor, notion-remote, canva, "
         f"use-vault and excalidraw (got mcpServer={mcp_server!r})"
     )

@@ -110,6 +110,11 @@ def _discover_last30days_runtime(region: str) -> tuple[str, str] | tuple[None, N
     return _discover_ob_note_mcp_runtime(region, ("last30days",))
 
 
+def _discover_youtube_advisor_runtime(region: str) -> tuple[str, str] | tuple[None, None]:
+    """Return ``(arn, streamable-http url)`` for youtube-advisor MCP, if present."""
+    return _discover_ob_note_mcp_runtime(region, ("youtube_advisor",))
+
+
 def _discover_aws_context_runtime(region: str) -> tuple[str, str] | tuple[None, None]:
     """Return ``(arn, streamable-http url)`` for agentic-work aws-context MCP."""
     return _discover_ob_note_mcp_runtime(region, ("aws_context",))
@@ -163,6 +168,9 @@ def _merge_application_config(config: dict) -> dict:
         "last30days_mcp_url",
         "last30days_mcp_runtime_arn",
         "last30days_mcp_region",
+        "youtube_advisor_mcp_url",
+        "youtube_advisor_mcp_runtime_arn",
+        "youtube_advisor_mcp_region",
         "aws_context_mcp_url",
         "aws_context_mcp_runtime_arn",
         "aws_context_mcp_region",
@@ -271,6 +279,32 @@ def _merge_application_config(config: dict) -> dict:
                     "last30days_mcp_runtime_arn": arn,
                     "last30days_mcp_url": url,
                     "last30days_mcp_region": last30days_region,
+                }
+            )
+
+    youtube_advisor_region = (
+        updated.get("youtube_advisor_mcp_region")
+        or updated.get("region")
+        or vault_region
+        or "us-west-2"
+    )
+    # Ensure youtube-advisor MCP endpoint is present for the agent runtime image.
+    if not (
+        updated.get("youtube_advisor_mcp_url")
+        or updated.get("youtube_advisor_mcp_runtime_arn")
+    ):
+        arn, url = _discover_youtube_advisor_runtime(youtube_advisor_region)
+        if arn and url:
+            updated["youtube_advisor_mcp_runtime_arn"] = arn
+            updated["youtube_advisor_mcp_url"] = url
+            updated["youtube_advisor_mcp_region"] = youtube_advisor_region
+            changed = True
+            print(f"✓ Discovered youtube-advisor MCP runtime: {arn}")
+            _persist_app_mcp_keys(
+                {
+                    "youtube_advisor_mcp_runtime_arn": arn,
+                    "youtube_advisor_mcp_url": url,
+                    "youtube_advisor_mcp_region": youtube_advisor_region,
                 }
             )
 
@@ -671,7 +705,7 @@ def _project_agent_runtime_resource_arns(config) -> list:
     stay separate because IAM ``*`` does not need to span the slash. This keeps
     the managed policy under the 6144-byte PolicySize quota.
     Also includes remote MCP Runtimes (use-vault / search-note / korea-weather /
-    last30days / aws-context) when configured.
+    last30days / youtube-advisor / aws-context) when configured.
     """
     region = config["region"]
     account_id = config["accountId"]
@@ -721,6 +755,16 @@ def _project_agent_runtime_resource_arns(config) -> list:
     if last30days_arn and last30days_arn not in arns:
         arns.append(last30days_arn)
         endpoint = f"{last30days_arn}/runtime-endpoint/*"
+        if endpoint not in arns:
+            arns.append(endpoint)
+
+    # Remote youtube-advisor MCP (agent-runtime IAM MCP)
+    youtube_advisor_arn = (config.get("youtube_advisor_mcp_runtime_arn") or "").strip()
+    for youtube_advisor_name in ("youtube_advisor",):
+        arns.extend(_runtime_arns(youtube_advisor_name))
+    if youtube_advisor_arn and youtube_advisor_arn not in arns:
+        arns.append(youtube_advisor_arn)
+        endpoint = f"{youtube_advisor_arn}/runtime-endpoint/*"
         if endpoint not in arns:
             arns.append(endpoint)
 
@@ -898,11 +942,11 @@ def _project_s3_resource_arns(config) -> tuple:
 
 
 def _project_secret_resource_arns(config) -> list:
-    """Shared Secrets Manager ARNs used by Runtime (Tavily / Notion / ScrapeCreators / Monid / vault).
+    """Shared Secrets Manager ARNs used by Runtime (Tavily / Notion / ScrapeCreators / Monid / Supadata / vault).
 
     Names match root ``installer.create_secrets`` and ``utils._load_*_api_key``:
     account/region shared secrets ``tavilyapikey`` / ``notionapikey`` /
-    ``scrapecreatorsapikey`` / ``monidapikey`` (not ``tavilyapikey-{project}``). LiteLLM master /
+    ``scrapecreatorsapikey`` / ``monidapikey`` / ``supadataapikey`` (not ``tavilyapikey-{project}``). LiteLLM master /
     signing keys are never granted.
 
     ``{project}/vault-agent-token``, ``ob-note/vault-agent-token``, and legacy
@@ -921,6 +965,7 @@ def _project_secret_resource_arns(config) -> list:
         f"arn:aws:secretsmanager:{region}:{account_id}:secret:notionapikey*",
         f"arn:aws:secretsmanager:{region}:{account_id}:secret:scrapecreatorsapikey*",
         f"arn:aws:secretsmanager:{region}:{account_id}:secret:monidapikey*",
+        f"arn:aws:secretsmanager:{region}:{account_id}:secret:supadataapikey*",
         (
             f"arn:aws:secretsmanager:{region}:{account_id}:"
             f"secret:{project_name}/vault-agent-token*"
@@ -1165,7 +1210,7 @@ def create_bedrock_agentcore_invoke_policy(config):
     """Invoke/list Agent Runtimes + Gateway (split for PolicySize quota).
 
     Includes this project's runtime plus remote MCP runtimes
-    (use-vault / search-note / korea-weather / last30days / aws-context)
+    (use-vault / search-note / korea-weather / last30days / youtube-advisor / aws-context)
     from ``_project_agent_runtime_resource_arns``.
     """
     account_id = config["accountId"]
@@ -2648,6 +2693,8 @@ def _agent_runtime_environment_variables(config: dict) -> dict[str, str]:
         ("korea_weather_mcp_region", "KOREA_WEATHER_MCP_REGION"),
         ("last30days_mcp_url", "LAST30DAYS_MCP_URL"),
         ("last30days_mcp_region", "LAST30DAYS_MCP_REGION"),
+        ("youtube_advisor_mcp_url", "YOUTUBE_ADVISOR_MCP_URL"),
+        ("youtube_advisor_mcp_region", "YOUTUBE_ADVISOR_MCP_REGION"),
         ("aws_context_mcp_url", "AWS_CONTEXT_MCP_URL"),
         ("aws_context_mcp_region", "AWS_CONTEXT_MCP_REGION"),
         ("llm_wiki_mcp_url", "LLM_WIKI_MCP_URL"),

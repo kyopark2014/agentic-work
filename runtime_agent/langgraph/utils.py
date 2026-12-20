@@ -457,3 +457,44 @@ if monid_key:
 else:
     logger.info("monid_api_key is not set.")
 
+
+def _load_supadata_api_key(app_config: dict) -> str:
+    """Load Supadata API key from env, config.json, or Secrets Manager.
+
+    Used by youtube-advisor when YouTube blocks the runtime IP. Process env
+    wins so local overrides work without Secrets Manager.
+    """
+    key = (os.environ.get("SUPADATA_API_KEY") or "").strip()
+    if key:
+        return key
+
+    key = (app_config.get("supadata_api_key") or "").strip()
+    if key:
+        return key
+
+    region = app_config.get("region", "us-west-2")
+    secret_name = "supadataapikey"
+    secrets_client = boto3.client("secretsmanager", region_name=region)
+    try:
+        response = secrets_client.get_secret_value(SecretId=secret_name)
+        secret_data = json.loads(response["SecretString"])
+        key = (
+            secret_data.get("supadata_api_key")
+            or secret_data.get("SUPADATA_API_KEY")
+            or ""
+        ).strip()
+        if key:
+            logger.info(f"supadata_api_key loaded from Secrets Manager: {secret_name}")
+            return key
+    except Exception as e:
+        logger.debug(f"Could not load Supadata secret {secret_name}: {e}")
+    return ""
+
+
+supadata_key = _load_supadata_api_key(config)
+if supadata_key:
+    os.environ["SUPADATA_API_KEY"] = supadata_key
+    logger.info("supadata_api_key is configured")
+else:
+    logger.info("supadata_api_key is not set.")
+

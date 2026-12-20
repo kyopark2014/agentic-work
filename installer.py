@@ -1030,10 +1030,10 @@ def ensure_alb_listener_origin_protection(
 
 
 def create_secrets() -> Dict[str, str]:
-    """Create shared Secrets Manager secrets for Tavily, Notion, LiteLLM, ScrapeCreators, Monid.
+    """Create shared Secrets Manager secrets for Tavily, Notion, LiteLLM, ScrapeCreators, Monid, Supadata.
 
     Secret names are project-agnostic (tavilyapikey / notionapikey / litellmmapikey /
-    scrapecreatorsapikey / monidapikey) so they can be reused across projects in the same AWS
+    scrapecreatorsapikey / monidapikey / supadataapikey) so they can be reused across projects in the same AWS
     account/region. Existing secrets are skipped (no overwrite, no re-prompt).
     """
     logger.info("Creating Secrets Manager secrets (shared across projects)")
@@ -1075,6 +1075,13 @@ def create_secrets() -> Dict[str, str]:
                 "monid_api_key": "",
             }
         },
+        "supadata": {
+            "name": "supadataapikey",
+            "description": "shared secret for Supadata API key (youtube-advisor transcripts)",
+            "secret_value": {
+                "supadata_api_key": "",
+            }
+        },
     }
 
     secret_arns = {}
@@ -1106,6 +1113,10 @@ def create_secrets() -> Dict[str, str]:
                     logger.info(f"Enter credential of {secret_config['name']} (Monid API Key):")
                     api_key = input(f"Creating {secret_config['name']} - Monid API Key: ").strip()
                     secret_config["secret_value"]["monid_api_key"] = api_key
+                elif key == "supadata":
+                    logger.info(f"Enter credential of {secret_config['name']} (Supadata API Key):")
+                    api_key = input(f"Creating {secret_config['name']} - Supadata API Key: ").strip()
+                    secret_config["secret_value"]["supadata_api_key"] = api_key
 
                 try:
                     response = secrets_client.create_secret(
@@ -1558,8 +1569,17 @@ def _ecs_agent_runtime_resource_arns() -> List[str]:
                 seen.add(last30days_endpoint)
                 arns.append(last30days_endpoint)
 
+        youtube_advisor_runtime_arn = (config.get("youtube_advisor_mcp_runtime_arn") or "").strip()
+        if youtube_advisor_runtime_arn and youtube_advisor_runtime_arn not in seen:
+            seen.add(youtube_advisor_runtime_arn)
+            arns.append(youtube_advisor_runtime_arn)
+            youtube_advisor_endpoint = f"{youtube_advisor_runtime_arn}/runtime-endpoint/*"
+            if youtube_advisor_endpoint not in seen:
+                seen.add(youtube_advisor_endpoint)
+                arns.append(youtube_advisor_endpoint)
+
     # Always allow ob-note (and legacy names) use-vault / search-note /
-    # korea-weather / last30days MCP by name.
+    # korea-weather / last30days / youtube-advisor MCP by name.
     for pattern_arn in (
         f"arn:aws:bedrock-agentcore:{region}:{account_id}:runtime/use_vault",
         f"arn:aws:bedrock-agentcore:{region}:{account_id}:runtime/use_vault-*",
@@ -1640,6 +1660,16 @@ def _ecs_agent_runtime_resource_arns() -> List[str]:
         (
             f"arn:aws:bedrock-agentcore:{region}:{account_id}:"
             f"runtime/last30days-*/runtime-endpoint/*"
+        ),
+        f"arn:aws:bedrock-agentcore:{region}:{account_id}:runtime/youtube_advisor",
+        f"arn:aws:bedrock-agentcore:{region}:{account_id}:runtime/youtube_advisor-*",
+        (
+            f"arn:aws:bedrock-agentcore:{region}:{account_id}:"
+            f"runtime/youtube_advisor/runtime-endpoint/*"
+        ),
+        (
+            f"arn:aws:bedrock-agentcore:{region}:{account_id}:"
+            f"runtime/youtube_advisor-*/runtime-endpoint/*"
         ),
     ):
         if pattern_arn not in seen:

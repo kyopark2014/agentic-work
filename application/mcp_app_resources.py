@@ -7,6 +7,7 @@ created.
 
 Sources, per server:
   korea-weather  read from the korea-weather MCP runtime (SigV4, ECS task role)
+  youtube-advisor  read from the youtube-advisor MCP runtime (SigV4, ECS task role)
   notion-remote  viewer shipped with this app (application/mcp_app_views/)
   canva          read from mcp.canva.com with the user's OAuth token
   use-vault      read from the use-vault MCP runtime (SigV4, ECS task role)
@@ -39,6 +40,7 @@ _REMOTE_URI_PREFIX = {
     "canva": "ui://canva/",
     "use-vault": "ui://vault/",
     "korea-weather": ("ui://korea-weather/", "ui://kma-short-term/"),
+    "youtube-advisor": "ui://youtube-advisor/",
     "excalidraw": "ui://excalidraw/",
 }
 

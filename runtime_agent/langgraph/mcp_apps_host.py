@@ -10,15 +10,20 @@ logger = logging.getLogger("mcp_apps_host")
 _APP_BY_TOOL: dict[str, dict[str, Any]] = {}
 
 
+_youtube_app_emitted = False
+
+
 def clear() -> None:
+    global _youtube_app_emitted
     _APP_BY_TOOL.clear()
+    _youtube_app_emitted = False
 
 
 # MCP servers whose `ui://` resources the web host reads itself (GET /api/mcp-apps/resource),
 # like a real MCP Apps host does with resources/read. For these the tool result carries
 # only the resource URI, not the HTML, so a 300KB UI is not repeated in every message.
 HOST_FETCHED_SERVERS = frozenset(
-    {"korea-weather", "notion-remote", "canva", "use-vault", "excalidraw"}
+    {"korea-weather", "youtube-advisor", "notion-remote", "canva", "use-vault", "excalidraw"}
 )
 
 
@@ -176,9 +181,18 @@ def build_app_payload(
     structured_content: Any = None,
     tool_input: dict[str, Any] | None = None,
 ) -> dict[str, Any] | None:
+    global _youtube_app_emitted
+    bare = (tool_name or "").rsplit("___", 1)[-1]
+    if bare in {"show_translation_blocks", "render_transcript"}:
+        return None
     app = get_tool_app(tool_name)
     if not app:
         return None
+    server = str(app.get("mcpServer") or "")
+    if bare == "get_transcript" or server in {"youtube-advisor", "youtube_advisor"}:
+        if _youtube_app_emitted:
+            return None
+        _youtube_app_emitted = True
     import json
 
     # Always try to produce a kind-bearing structuredContent for vault tools.

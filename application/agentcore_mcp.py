@@ -1,7 +1,7 @@
 """IAM (SigV4) access from ECS to MCP servers hosted on AgentCore Runtime.
 
 The ECS task role allows ``InvokeAgentRuntime`` on configured runtimes
-(``use_vault*``, ``korea_weather*``, ``last30days*``, …) and ``ListAgentRuntimes``,
+(``use_vault*``, ``korea_weather*``, ``last30days*``, ``youtube_advisor*``, …) and ``ListAgentRuntimes``,
 so the runtime ARN can be discovered by name when it is not configured.
 """
 
@@ -19,6 +19,7 @@ logger = logging.getLogger("agentcore_mcp")
 VAULT_RUNTIME_NAMES = ("use_vault",)
 KOREA_WEATHER_RUNTIME_NAMES = ("korea_weather",)
 LAST30DAYS_RUNTIME_NAMES = ("last30days",)
+YOUTUBE_ADVISOR_RUNTIME_NAMES = ("youtube_advisor",)
 _lock = threading.Lock()
 _resolved: dict[str, tuple[str, str]] = {}  # key -> (url, region)
 
@@ -166,5 +167,20 @@ def last30days_endpoint() -> tuple[str, str]:
         missing_hint=(
             "last30days MCP runtime was not found "
             "(set last30days_mcp_runtime_arn)"
+        ),
+    )
+
+
+def youtube_advisor_endpoint() -> tuple[str, str]:
+    """``(streamable-http URL, region)`` of the youtube-advisor MCP runtime (cached)."""
+    return _endpoint(
+        "youtube-advisor",
+        url_keys=("youtube_advisor_mcp_url", "YOUTUBE_ADVISOR_MCP_URL"),
+        arn_keys=("youtube_advisor_mcp_runtime_arn", "YOUTUBE_ADVISOR_MCP_RUNTIME_ARN"),
+        region_keys=("youtube_advisor_mcp_region",),
+        runtime_names=YOUTUBE_ADVISOR_RUNTIME_NAMES,
+        missing_hint=(
+            "youtube-advisor MCP runtime was not found "
+            "(set youtube_advisor_mcp_runtime_arn)"
         ),
     )

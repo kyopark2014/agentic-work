@@ -107,6 +107,7 @@ _SEARCH_NOTE_RUNTIME_NAMES = ("search_note",)
 _AWS_CONTEXT_RUNTIME_NAMES = ("aws_context",)
 _KOREA_WEATHER_RUNTIME_NAMES = ("korea_weather",)
 _LAST30DAYS_RUNTIME_NAMES = ("last30days",)
+_YOUTUBE_ADVISOR_RUNTIME_NAMES = ("youtube_advisor",)
 
 
 def _find_agent_runtime_arn(vault_region: str, names: tuple[str, ...]) -> str | None:
@@ -441,6 +442,49 @@ def get_last30days_mcp_url() -> str | None:
             logger.info(f"Discovered last30days runtime: {arn}")
             config["last30days_mcp_runtime_arn"] = arn
             config["last30days_mcp_region"] = r
+    if not arn:
+        return None
+    return _runtime_mcp_url_from_arn(arn, r)
+
+
+def _find_youtube_advisor_runtime_arn(mcp_region: str) -> str | None:
+    """Discover the youtube-advisor AgentCore Runtime ARN by name prefix."""
+    return _find_agent_runtime_arn(mcp_region, _YOUTUBE_ADVISOR_RUNTIME_NAMES)
+
+
+def get_youtube_advisor_mcp_url() -> str | None:
+    """Streamable-HTTP URL for youtube-advisor AgentCore Runtime MCP (IAM SigV4).
+
+    Resolution order: config/env URL → config/env ARN → ListAgentRuntimes discovery
+    (agent-runtime/runtime_mcp/iam_auth/youtube-advisor).
+    """
+    configured = (
+        config.get("youtube_advisor_mcp_url")
+        or os.environ.get("youtube_advisor_mcp_url")
+        or os.environ.get("YOUTUBE_ADVISOR_MCP_URL")
+        or ""
+    ).strip()
+    if configured:
+        return configured
+
+    r = (
+        config.get("youtube_advisor_mcp_region")
+        or config.get("region")
+        or region
+        or "us-west-2"
+    )
+    arn = (
+        config.get("youtube_advisor_mcp_runtime_arn")
+        or os.environ.get("youtube_advisor_mcp_runtime_arn")
+        or os.environ.get("YOUTUBE_ADVISOR_MCP_RUNTIME_ARN")
+        or ""
+    ).strip()
+    if not arn:
+        arn = _find_youtube_advisor_runtime_arn(r) or ""
+        if arn:
+            logger.info(f"Discovered youtube-advisor runtime: {arn}")
+            config["youtube_advisor_mcp_runtime_arn"] = arn
+            config["youtube_advisor_mcp_region"] = r
     if not arn:
         return None
     return _runtime_mcp_url_from_arn(arn, r)
@@ -885,6 +929,33 @@ def load_config(mcp_type):
         return {
             "mcpServers": {
                 "korea-weather": {
+                    "type": "streamable_http",
+                    "url": mcp_url,
+                    "auth_type": "aws_sigv4",
+                    "auth_region": auth_region,
+                    "auth_service": "bedrock-agentcore",
+                }
+            }
+        }
+
+    elif mcp_type in ("youtube-advisor", "youtube_advisor"):
+        # Remote AgentCore Runtime (agent-runtime/.../youtube-advisor).
+        mcp_url = get_youtube_advisor_mcp_url()
+        if not mcp_url:
+            logger.info(
+                "youtube-advisor MCP skipped: could not resolve youtube_advisor_mcp_url "
+                "(config/env ARN/URL missing and ListAgentRuntimes discovery failed)."
+            )
+            return {}
+        auth_region = (
+            config.get("youtube_advisor_mcp_region")
+            or config.get("region")
+            or region
+            or "us-west-2"
+        )
+        return {
+            "mcpServers": {
+                "youtube-advisor": {
                     "type": "streamable_http",
                     "url": mcp_url,
                     "auth_type": "aws_sigv4",
