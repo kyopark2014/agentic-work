@@ -7,6 +7,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 
+from application.api.routes_auth import assert_local_auth_bypass_safe
 from application.api.routes_auth import router as auth_router
 from application.api.routes_config import router as config_router
 from application.api.routes_tasks import router as tasks_router
@@ -56,6 +57,7 @@ _ENABLE_API_DOCS = os.environ.get("ENABLE_API_DOCS", "").strip().lower() in {
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    assert_local_auth_bypass_safe()
     # Load virtual keys (S3-only when local + s3_bucket; no local file created).
     try:
         location = litellm_virtual_key.restore_virtual_key_store()

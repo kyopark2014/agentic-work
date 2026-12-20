@@ -99,16 +99,31 @@ def is_loopback_request(request: Request) -> bool:
     return hostname in {"localhost", "127.0.0.1", "::1"}
 
 
+def _running_on_ecs() -> bool:
+    """True inside an ECS task (the agent sets these metadata URI variables)."""
+    return bool(
+        os.environ.get("ECS_CONTAINER_METADATA_URI_V4")
+        or os.environ.get("ECS_CONTAINER_METADATA_URI")
+    )
+
+
+def assert_local_auth_bypass_safe() -> None:
+    """Fail closed: refuse to start on ECS with the local auth bypass enabled."""
+    if _env_bypass_flag() and _running_on_ecs():
+        raise RuntimeError(
+            "ALLOW_LOCAL_AUTH_BYPASS must not be set when running on ECS; "
+            "refusing to start."
+        )
+
+
 def local_auth_bypass_enabled(request: Request) -> bool:
     """Dev-only bypass for local development.
 
-    True when:
-    - ALLOW_LOCAL_AUTH_BYPASS is set (./run_local.sh), or
-    - the request Host is loopback (localhost / 127.0.0.1)
-
-    ECS/production must not set ALLOW_LOCAL_AUTH_BYPASS.
+    Enabled only by the ALLOW_LOCAL_AUTH_BYPASS env flag (./run_local.sh).
+    The request Host header is client-controlled and is never consulted.
+    ECS/production must not set ALLOW_LOCAL_AUTH_BYPASS (startup refuses).
     """
-    return _env_bypass_flag() or is_loopback_request(request)
+    return _env_bypass_flag()
 
 
 def verify_google_token(token: str, client_id: str) -> dict:
