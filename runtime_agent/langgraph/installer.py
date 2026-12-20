@@ -954,8 +954,10 @@ def _project_secret_resource_arns(config) -> list:
     vault HTTP clients) can call standalone ob-note without reading
     session-signing-key (still denied below).
 
-    ``{project}/schedule-agent-token`` is allowed so my-schedule can call the
-    ECS schedule API without reading session-signing-key.
+    ``{project}/schedule-agent-token`` is NOT allowed: it is the shared HMAC that
+    could mint a ScheduleAgent credential for any user. my-schedule instead
+    uses the per-user token the ECS app passes in the invoke payload, and the
+    secret is explicitly denied below.
     """
     region = config["region"]
     account_id = config["accountId"]
@@ -978,10 +980,6 @@ def _project_secret_resource_arns(config) -> list:
             f"arn:aws:secretsmanager:{region}:{account_id}:"
             f"secret:ob-docs/vault-agent-token*"
         ),
-        (
-            f"arn:aws:secretsmanager:{region}:{account_id}:"
-            f"secret:{project_name}/schedule-agent-token*"
-        ),
     ]
 
 
@@ -1003,6 +1001,10 @@ def _runtime_denied_secret_resource_arns(config) -> list:
         (
             f"arn:aws:secretsmanager:{region}:{account_id}:"
             f"secret:{project_name}/cloudfront-signing-key*"
+        ),
+        (
+            f"arn:aws:secretsmanager:{region}:{account_id}:"
+            f"secret:{project_name}/schedule-agent-token*"
         ),
     ]
 
