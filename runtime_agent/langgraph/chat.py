@@ -38,6 +38,7 @@ from langchain_core.messages import HumanMessage, AIMessage, ToolMessage, AIMess
 from langchain.mcp import MCPAdapter
 from fastmcp import Client as FastMCPClient
 from mcp.client import advertise as mcp_advertise
+import checkpoint_s3
 import file_ref_guard
 import identity_tool_interceptor
 from tool_interceptor import wrap_mcp_tools
@@ -266,7 +267,9 @@ SESSION_STORAGE_DIR = os.environ.get(
     "SESSION_STORAGE_DIR",
     "/mnt/workspace" if os.path.isdir("/mnt/workspace") else os.path.join(workingDir, ".session_storage"),
 )
-LEGACY_CHECKPOINT_DB = os.path.join(SESSION_STORAGE_DIR, "langgraph_checkpoints.sqlite")
+# Checkpoints no longer live on the shared mount: the working DB is on local disk
+# (/tmp) and a pruned copy is stored in S3 (see checkpoint_s3).
+LEGACY_CHECKPOINT_DB = os.path.join("/tmp", "langgraph-checkpoints", "default", "langgraph_checkpoints.sqlite")
 
 checkpointer = MemorySaver()
 _sqlite_checkpointer = None
@@ -311,91 +314,47 @@ def get_checkpoint_db_path() -> str:
     return LEGACY_CHECKPOINT_DB
 
 
-def get_persistent_checkpoint_db_path() -> str:
-    """Durable checkpoint path on AgentCore session storage (/mnt/workspace), per task."""
-    session_id = _checkpoint_session_id()
-    if session_id:
-        checkpoint_dir = os.path.join(SESSION_STORAGE_DIR, "checkpoints", session_id)
-        os.makedirs(checkpoint_dir, exist_ok=True)
-        return os.path.join(checkpoint_dir, "langgraph_checkpoints.sqlite")
-    return LEGACY_CHECKPOINT_DB
-
-
 def _restore_from_session_storage(working_db: str) -> None:
-    """Copy durable checkpoint from session storage into the local working DB."""
-    persistent = get_persistent_checkpoint_db_path()
-    if working_db == persistent:
-        return
+    """Fetch the session checkpoint from S3 only when there is no local DB.
 
-    if not _checkpoint_db_ready(persistent):
-        if os.path.isfile(persistent):
-            logger.warning(
-                f"Persistent checkpoint empty, skip restore: {persistent} "
-                f"(size={os.path.getsize(persistent)})"
-            )
-        elif os.path.isdir(SESSION_STORAGE_DIR):
-            try:
-                entries = os.listdir(SESSION_STORAGE_DIR)
-            except OSError as exc:
-                entries = [f"<listdir failed: {exc}>"]
-            logger.warning(
-                f"No persistent checkpoint at {persistent}; "
-                f"session storage dir {SESSION_STORAGE_DIR} contents={entries}"
-            )
-        else:
-            logger.warning(
-                f"Session storage unavailable, skip restore: {SESSION_STORAGE_DIR} "
-                f"(expected {persistent})"
-            )
-        return
-
+    While the microVM lives, the local working DB is newer than S3, so it always
+    wins. After a cold start (no local file) the last uploaded copy is restored.
+    """
     if _checkpoint_db_ready(working_db):
-        if os.path.getmtime(persistent) <= os.path.getmtime(working_db):
-            logger.info(
-                f"Working checkpoint is newer, skip restore: working={working_db}, "
-                f"persistent={persistent}"
-            )
-            return
-
-    os.makedirs(os.path.dirname(working_db), exist_ok=True)
-    shutil.copy2(persistent, working_db)
-    for suffix in ("-wal", "-shm"):
-        src = persistent + suffix
-        if os.path.isfile(src):
-            shutil.copy2(src, working_db + suffix)
-    logger.info(f"Restored checkpoint DB from session storage: {persistent} -> {working_db}")
+        return
+    session_id = _checkpoint_session_id()
+    if not session_id:
+        return
+    checkpoint_s3.restore(
+        session_id,
+        working_db,
+        bucket=config.get("s3_bucket"),
+        region=config.get("region"),
+    )
 
 
 async def persist_checkpoint_to_session_storage() -> None:
-    """Flush working checkpoint to session storage so history survives microVM stop/resume."""
+    """Upload a pruned copy of the working checkpoint to S3 (never raises)."""
     if _sqlite_checkpointer is None:
         return
 
+    session_id = _checkpoint_session_id()
     working_db = get_checkpoint_db_path()
-    persistent = get_persistent_checkpoint_db_path()
-    if working_db == persistent or not _checkpoint_db_ready(working_db):
+    if not session_id or not _checkpoint_db_ready(working_db):
         return
-
-    os.makedirs(SESSION_STORAGE_DIR, exist_ok=True)
 
     try:
         await _sqlite_checkpointer.conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
         await _sqlite_checkpointer.conn.commit()
-
-        def _copy_checkpoint_files():
-            shutil.copy2(working_db, persistent)
-            for suffix in ("-wal", "-shm"):
-                src = working_db + suffix
-                dst = persistent + suffix
-                if os.path.isfile(src):
-                    shutil.copy2(src, dst)
-                elif os.path.isfile(dst):
-                    os.remove(dst)
-
-        await asyncio.to_thread(_copy_checkpoint_files)
-        logger.info(f"Checkpoint persisted to session storage: {persistent}")
+        await asyncio.to_thread(
+            checkpoint_s3.upload,
+            session_id,
+            working_db,
+            bucket=config.get("s3_bucket"),
+            region=config.get("region"),
+        )
     except Exception as exc:
-        logger.warning(f"Failed to persist checkpoint to session storage: {exc}")
+        logger.warning(f"Failed to persist checkpoint to S3: {exc}")
 
 
 def _is_sqlite_locked_error(exc: BaseException) -> bool:
