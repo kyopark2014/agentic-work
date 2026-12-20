@@ -190,6 +190,7 @@ async def agent_langgraph(payload):
         googleDriveAccessToken=payload.get("google_drive_access_token"),
         notionAccessToken=payload.get("notion_access_token"),
         mcpOauthTokens=payload.get("mcp_oauth_tokens"),
+        knowledgeGraphEnabled=payload.get("knowledge_graph_enabled"),
     )
 
     logger.info(f"guardrail_enabled: {chat.guardrail_enabled}")

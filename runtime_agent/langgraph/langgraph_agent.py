@@ -125,11 +125,10 @@ def set_user_artifacts(user_id: str | None) -> str:
 
 
 def set_user_skills(user_id: str | None) -> str:
-    """Point USER_SKILLS_DIR and ensure per-user skills.list exists."""
+    """Point USER_SKILLS_DIR at the user's skills directory."""
     global USER_SKILLS_DIR
     skills_dir = utils.ensure_user_skills_dir(user_id)
     USER_SKILLS_DIR = skills_dir
-    utils.ensure_user_skills_list(user_id)
     os.environ["USER_SKILLS_DIR"] = skills_dir
     exec_globals = globals().get("_exec_globals")
     if isinstance(exec_globals, dict):
@@ -139,7 +138,7 @@ def set_user_skills(user_id: str | None) -> str:
 
 
 def set_user_workspace(user_id: str | None) -> tuple[str, str]:
-    """Configure per-user artifacts + skills dirs; create skills.list if missing."""
+    """Configure per-user artifacts + skills dirs."""
     artifacts_dir = set_user_artifacts(user_id)
     skills_dir = set_user_skills(user_id)
     return artifacts_dir, skills_dir

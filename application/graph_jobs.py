@@ -282,6 +282,15 @@ def _run_pipeline(user_id: str, force: bool = False) -> None:
                 cmd.append("--full")
             env = os.environ.copy()
             try:
+                # The pipeline cannot read per-user settings (they live in
+                # DynamoDB, reachable only from this process), so pass the
+                # chosen pattern down through the environment.
+                from application import utils as _settings_utils
+
+                env["GRAPH_PATTERN"] = _settings_utils.get_graph_pattern(user_id)
+            except Exception:
+                logger.exception("Could not resolve graph pattern for %s", user_id)
+            try:
                 from application import task_store
 
                 export_path = os.path.join(

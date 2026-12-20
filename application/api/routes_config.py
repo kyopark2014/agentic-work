@@ -264,14 +264,13 @@ def get_config(request: Request):
     if not session_user:
         return public
 
-    # Sync skills.list from builtins + S3 {user}/skills/ on the bucket root.
-    skills_path = utils.ensure_user_skills_list(session_user)
+    # Builtins + the user's own skills (S3 {user}/skills/), computed per request.
     skill_options = [
         s
-        for s in load_capability_list_from_path(skills_path)
+        for s in utils.list_user_skills(session_user)
         if not str(s).strip().lower().startswith("canva-")
     ]
-    logger.info("Loaded skills from %s (%d)", skills_path, len(skill_options))
+    logger.info("Loaded skills (%d)", len(skill_options))
     # Canva MCP is disabled (see canva_auth.DISABLED / canva-mcp.md).
     mcp_options = [m for m in load_capability_list("mcp.list") if str(m).strip().lower() != "canva"]
     mcp_options = restrict_admin_only_mcp(mcp_options, session_user)

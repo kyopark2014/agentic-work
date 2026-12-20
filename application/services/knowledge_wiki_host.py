@@ -153,27 +153,11 @@ def _content_type(file_name: str) -> str | None:
 
 
 def _read_settings(user_id: str | None) -> dict[str, Any]:
-    path = utils.get_user_settings_path(user_id)
-    if not os.path.isfile(path):
-        return {}
-    try:
-        with open(path, "r", encoding="utf-8") as f:
-            loaded = json.load(f)
-        return loaded if isinstance(loaded, dict) else {}
-    except (OSError, json.JSONDecodeError):
-        return {}
+    return utils.read_raw_user_settings(user_id)
 
 
 def _write_settings(user_id: str | None, data: dict[str, Any]) -> None:
-    segment = utils.sanitize_user_path_segment(user_id)
-    if not segment:
-        raise ValueError("Invalid user_id for settings path")
-    user_dir = os.path.join(utils.SESSION_STORAGE_DIR, segment)
-    os.makedirs(user_dir, exist_ok=True)
-    path = utils.get_user_settings_path(user_id)
-    with open(path, "w", encoding="utf-8") as f:
-        json.dump(data, f, indent=2, ensure_ascii=False)
-        f.write("\n")
+    utils.write_raw_user_settings(user_id, data)
 
 
 def _s3_put(

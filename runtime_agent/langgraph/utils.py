@@ -103,50 +103,12 @@ def ensure_user_skills_dir(user_id: str | None) -> str:
     return skills_dir
 
 
-def get_user_skills_list_path(user_id: str | None) -> str:
-    """Absolute path to {SESSION_STORAGE_DIR}/{user_id}/skills.list (does not create)."""
-    segment = sanitize_user_path_segment(user_id) or "default"
-    return os.path.join(SESSION_STORAGE_DIR, segment, "skills.list")
-
-
 def get_user_graph_dir(user_id: str | None) -> str:
     """Absolute path to {SESSION_STORAGE_DIR}/{user_id}/graph (does not create)."""
     segment = sanitize_user_path_segment(user_id)
     if not segment:
         segment = "default"
     return os.path.join(SESSION_STORAGE_DIR, segment, "graph")
-
-
-_DEFAULT_USER_SETTINGS: dict[str, object] = {
-    "knowledge_graph_enabled": True,
-}
-
-
-def get_user_settings_path(user_id: str | None) -> str:
-    """Absolute path to {SESSION_STORAGE_DIR}/{user_id}/settings.json (does not create)."""
-    segment = sanitize_user_path_segment(user_id) or "default"
-    return os.path.join(SESSION_STORAGE_DIR, segment, "settings.json")
-
-
-def load_user_settings(user_id: str | None) -> dict[str, object]:
-    """Load per-user UI/feature settings. Missing file → defaults (KG on)."""
-    settings = dict(_DEFAULT_USER_SETTINGS)
-    path = get_user_settings_path(user_id)
-    if not os.path.isfile(path):
-        return settings
-    try:
-        with open(path, "r", encoding="utf-8") as f:
-            raw = json.load(f)
-        if isinstance(raw, dict) and "knowledge_graph_enabled" in raw:
-            settings["knowledge_graph_enabled"] = bool(raw["knowledge_graph_enabled"])
-    except (OSError, json.JSONDecodeError) as e:
-        logger.warning("Failed to load user settings %s: %s", path, e)
-    return settings
-
-
-def is_knowledge_graph_enabled(user_id: str | None) -> bool:
-    """True when Conversation Map feature is on (default)."""
-    return bool(load_user_settings(user_id).get("knowledge_graph_enabled", True))
 
 
 def is_hybrid_graph_search_enabled() -> bool:
@@ -172,73 +134,9 @@ def list_skill_dir_names(skills_dir: str) -> list[str]:
     return names
 
 
-def load_skills_list_file(path: str) -> list[str]:
-    """Load skill names from a skills.list file (ignore blanks/comments)."""
-    try:
-        with open(path, "r", encoding="utf-8") as f:
-            return [
-                line.strip()
-                for line in f
-                if line.strip() and not line.strip().startswith("#")
-            ]
-    except FileNotFoundError:
-        return []
-    except OSError as e:
-        logger.warning("Failed to read skills.list %s: %s", path, e)
-        return []
-
-
 def builtin_skill_names() -> list[str]:
     """Builtin skill names discovered by scanning SKILLS_DIR for SKILL.md."""
     return list_skill_dir_names(SKILLS_DIR)
-
-
-def _merged_skill_names(user_id: str | None) -> list[str]:
-    """Builtin skills/ dirs + per-user skill-creator skills (deduped, stable order)."""
-    merged: list[str] = []
-    seen: set[str] = set()
-    for name in builtin_skill_names() + list_skill_dir_names(get_user_skills_dir(user_id)):
-        if name not in seen:
-            merged.append(name)
-            seen.add(name)
-    return merged
-
-
-def write_user_skills_list(user_id: str | None, names: list[str] | None = None) -> str:
-    """Write {SESSION_STORAGE_DIR}/{user_id}/skills.list and return its path."""
-    ensure_user_skills_dir(user_id)
-    path = get_user_skills_list_path(user_id)
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    merged = names if names is not None else _merged_skill_names(user_id)
-    with open(path, "w", encoding="utf-8") as f:
-        f.write("\n".join(merged) + ("\n" if merged else ""))
-    logger.info("wrote user skills.list (%d skills) -> %s", len(merged), path)
-    return path
-
-
-def ensure_user_skills_list(user_id: str | None) -> str:
-    """Sync {SESSION_STORAGE_DIR}/{user_id}/skills.list to builtin + user skills.
-
-    Builtin names come from scanning ``skills/`` (SKILL.md dirs). User-created
-    skills come from ``{user_id}/skills/``. Rewrite when the list drifts.
-    """
-    ensure_user_skills_dir(user_id)
-    path = get_user_skills_list_path(user_id)
-    desired = _merged_skill_names(user_id)
-    existing = load_skills_list_file(path) if os.path.isfile(path) else []
-    if existing == desired:
-        logger.info(
-            "user skills.list up to date (%d skills) -> %s",
-            len(existing),
-            path,
-        )
-        return path
-    return write_user_skills_list(user_id, desired)
-
-
-def update_user_skills_list(user_id: str | None) -> str:
-    """Refresh {SESSION_STORAGE_DIR}/{user_id}/skills.list from skills dirs."""
-    return write_user_skills_list(user_id)
 
 
 def load_config():

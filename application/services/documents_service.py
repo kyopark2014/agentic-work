@@ -339,15 +339,7 @@ def _remove_entry(user_id: str | None, filename: str) -> bool:
 
 
 def _read_raw_user_settings(user_id: str | None) -> dict[str, Any]:
-    path = utils.get_user_settings_path(user_id)
-    if not os.path.isfile(path):
-        return {}
-    try:
-        with open(path, "r", encoding="utf-8") as f:
-            loaded = json.load(f)
-        return loaded if isinstance(loaded, dict) else {}
-    except (OSError, json.JSONDecodeError):
-        return {}
+    return utils.read_raw_user_settings(user_id)
 
 
 def get_documents_config(user_id: str | None) -> dict[str, Any]:
@@ -374,20 +366,14 @@ def put_documents_config(
     foundation_model_parser_enabled: bool | None = None,
     parallel_processing_enabled: bool | None = None,
 ) -> dict[str, Any]:
-    path = utils.get_user_settings_path(user_id)
-    segment = utils.sanitize_user_path_segment(user_id)
-    if not segment:
+    if not utils.sanitize_user_path_segment(user_id):
         raise DocumentsServiceError("Invalid user_id", 400)
-    user_dir = os.path.join(utils.SESSION_STORAGE_DIR, segment)
-    os.makedirs(user_dir, exist_ok=True)
     raw = _read_raw_user_settings(user_id)
     if foundation_model_parser_enabled is not None:
         raw[_SETTINGS_FMP] = bool(foundation_model_parser_enabled)
     if parallel_processing_enabled is not None:
         raw[_SETTINGS_PARALLEL] = bool(parallel_processing_enabled)
-    with open(path, "w", encoding="utf-8") as f:
-        json.dump(raw, f, indent=2, ensure_ascii=False)
-        f.write("\n")
+    utils.write_raw_user_settings(user_id, raw)
     return get_documents_config(user_id)
 
 

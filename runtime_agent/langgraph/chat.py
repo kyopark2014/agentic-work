@@ -103,6 +103,7 @@ debug_mode = "Enable"
 user_id = "agent"
 guardrail_enabled = True
 memory_enabled = False
+knowledge_graph_enabled = True  # set per request from the payload
 llm_gateway_enabled = False
 llm_gateway_url: str | None = None
 llm_gateway_key: str | None = None
@@ -125,9 +126,11 @@ def update(
     googleDriveAccessToken=None,
     notionAccessToken=None,
     mcpOauthTokens=None,
+    knowledgeGraphEnabled=None,
 ):
     global model_name, model_id, model_type, debug_mode, reasoning_mode
     global models, user_id, guardrail_enabled, memory_enabled
+    global knowledge_graph_enabled
     global llm_gateway_enabled, llm_gateway_url, llm_gateway_key
     global google_drive_access_token, notion_access_token, mcp_oauth_tokens
 
@@ -137,8 +140,11 @@ def update(
     if userId != user_id:
         user_id = userId
         logger.info(f"user_id: {user_id}")
-    # Isolate artifacts + user skills under {SESSION_STORAGE_DIR}/{user_id}/
-    # and ensure {user_id}/skills.list exists (create if missing).
+    # Per-user settings live in DynamoDB (ECS only); the flag arrives in the payload.
+    knowledge_graph_enabled = (
+        True if knowledgeGraphEnabled is None else bool(knowledgeGraphEnabled)
+    )
+    # Isolate artifacts + user skills under {SESSION_STORAGE_DIR}/{user_id}/.
     langgraph_agent.set_user_workspace(user_id)
     skill.set_user_workspace(user_id)
 
@@ -2958,6 +2964,7 @@ async def create_agent(
         if params and params.get("transport") == "stdio":
             env = dict(params.get("env") or {})
             env["AGENTCORE_USER_ID"] = scoped_user_id
+            env["KNOWLEDGE_GRAPH_ENABLED"] = "1" if knowledge_graph_enabled else "0"
             params["env"] = env
             logger.info(f"{server_name} MCP AGENTCORE_USER_ID={scoped_user_id}")
 

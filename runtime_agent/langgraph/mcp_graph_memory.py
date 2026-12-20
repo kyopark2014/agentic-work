@@ -37,6 +37,11 @@ def _current_user_id() -> str:
     return (os.environ.get("AGENTCORE_USER_ID") or "").strip()
 
 
+def _knowledge_graph_enabled() -> bool:
+    """Conversation Map flag injected by chat.create_agent() (from the payload)."""
+    return (os.environ.get("KNOWLEDGE_GRAPH_ENABLED") or "1").strip() != "0"
+
+
 def _error(message: str) -> Dict[str, Any]:
     return {"status": "error", "content": [{"text": message}]}
 
@@ -115,7 +120,7 @@ def recall_graph_memory(
         budget,
     )
 
-    if not utils.is_knowledge_graph_enabled(user_id):
+    if not _knowledge_graph_enabled():
         return _error(
             "Conversation Map is disabled in Settings. "
             "Enable it to search past conversation history."

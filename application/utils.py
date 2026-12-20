@@ -1013,6 +1013,48 @@ def _normalize_string_list(value: object) -> list[str]:
     return out
 
 
+def _settings_store():
+    try:
+        from application import user_settings_store
+    except ImportError:  # pragma: no cover
+        import user_settings_store  # type: ignore
+    return user_settings_store
+
+
+def read_raw_user_settings(user_id: str | None) -> dict[str, object]:
+    """Raw per-user settings dict from DynamoDB ({} when none).
+
+    A legacy ``settings.json`` on the shared mount is migrated into the table
+    on first read. Store errors are logged and read as empty so a table
+    problem degrades to defaults instead of breaking the UI.
+    """
+    segment = sanitize_user_path_segment(user_id)
+    uid = (str(user_id).strip() if user_id else "")
+    if not segment or not uid:
+        return {}
+    store = _settings_store()
+    try:
+        data = store.get(uid)
+        if data is None:
+            data = store.migrate_legacy_file(uid, get_user_settings_path(user_id))
+    except Exception as e:
+        logger.warning("Failed to read user settings for %s: %s", uid, e)
+        return {}
+    return dict(data) if isinstance(data, dict) else {}
+
+
+def write_raw_user_settings(user_id: str | None, data: dict[str, object]) -> None:
+    """Replace the per-user settings record in DynamoDB."""
+    segment = sanitize_user_path_segment(user_id)
+    uid = (str(user_id).strip() if user_id else "")
+    if not segment or not uid:
+        raise ValueError(
+            "Invalid user_id for settings; expected a plain user id, "
+            "not a signed session cookie"
+        )
+    _settings_store().put(uid, dict(data))
+
+
 def load_user_settings(user_id: str | None) -> dict[str, object]:
     """Load per-user UI/feature settings. Missing file → defaults (KG on).
 
@@ -1021,12 +1063,9 @@ def load_user_settings(user_id: str | None) -> dict[str, object]:
     """
     settings = dict(_DEFAULT_USER_SETTINGS)
     path = get_user_settings_path(user_id)
-    if not os.path.isfile(path):
-        return settings
+    raw = read_raw_user_settings(user_id)
     try:
-        with open(path, "r", encoding="utf-8") as f:
-            raw = json.load(f)
-        if isinstance(raw, dict):
+        if isinstance(raw, dict) and raw:
             if "knowledge_graph_enabled" in raw:
                 settings["knowledge_graph_enabled"] = bool(raw["knowledge_graph_enabled"])
             if "graph_pattern" in raw:
@@ -1062,21 +1101,19 @@ def load_user_settings(user_id: str | None) -> dict[str, object]:
                 name = raw["model_name"].strip()
                 if name:
                     settings["model_name"] = name
-    except (OSError, json.JSONDecodeError) as e:
-        logger.warning("Failed to load user settings %s: %s", path, e)
+    except (TypeError, ValueError) as e:
+        logger.warning("Failed to parse user settings for %s: %s", user_id, e)
     return settings
 
 
 def save_user_settings(user_id: str | None, **updates: object) -> dict[str, object]:
-    """Merge updates into per-user settings.json and return the full settings."""
+    """Merge updates into the per-user settings record and return the full settings."""
     segment = sanitize_user_path_segment(user_id)
     if not segment:
         raise ValueError(
             "Invalid user_id for settings path; expected a plain user id, "
             "not a signed session cookie"
         )
-    user_dir = os.path.join(SESSION_STORAGE_DIR, segment)
-    os.makedirs(user_dir, exist_ok=True)
     settings = load_user_settings(user_id)
     for key, value in updates.items():
         if key == "knowledge_graph_enabled":
@@ -1105,11 +1142,8 @@ def save_user_settings(user_id: str | None, **updates: object) -> dict[str, obje
             settings[key] = _normalize_string_list(value)
         elif key == "mcp_servers":
             settings[key] = _normalize_mcp_list(value)
-    path = get_user_settings_path(user_id)
-    with open(path, "w", encoding="utf-8") as f:
-        json.dump(settings, f, indent=2, ensure_ascii=False)
-        f.write("\n")
-    logger.info("user settings saved: %s -> %s", path, settings)
+    write_raw_user_settings(user_id, settings)
+    logger.info("user settings saved for %s: %s", user_id, settings)
     return settings
 
 
@@ -1270,43 +1304,13 @@ def _seed_skill_names(user_id: str | None) -> list[str]:
     return merged
 
 
-def write_user_skills_list(user_id: str | None, names: list[str] | None = None) -> str:
-    """Write {SESSION_STORAGE_DIR}/{user_id}/skills.list and return its path."""
-    path = get_user_skills_list_path(user_id)
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    merged = names if names is not None else _seed_skill_names(user_id)
-    with open(path, "w", encoding="utf-8") as f:
-        f.write("\n".join(merged) + ("\n" if merged else ""))
-    logger.info(
-        "wrote user skills.list (%d skills) -> %s",
-        len(merged),
-        path,
-    )
-    return path
+def list_user_skills(user_id: str | None) -> list[str]:
+    """Builtin skills plus the user's own skills, computed on demand.
 
-
-def update_user_skills_list(user_id: str | None) -> str:
-    """Rewrite per-user skills.list from application/skills.list + S3 user skills."""
-    return write_user_skills_list(user_id)
-
-
-def ensure_user_skills_list(user_id: str | None) -> str:
-    """Sync skills.list to builtins + S3 ``{user}/skills/`` on the bucket root.
-
-    User-created skills are listed via S3 API. Builtin names come from
-    ``application/skills.list``.
+    This used to be cached in ``{user}/skills.list`` on the shared mount, which
+    other users' code could rewrite. Nothing is stored now.
     """
-    path = get_user_skills_list_path(user_id)
-    desired = _seed_skill_names(user_id)
-    existing = _load_skills_list_file(path) if os.path.isfile(path) else []
-    if existing == desired:
-        logger.info(
-            "user skills.list up to date (%d skills) -> %s",
-            len(existing),
-            path,
-        )
-        return path
-    return write_user_skills_list(user_id, desired)
+    return _seed_skill_names(user_id)
 
 
 def _account_id_from_config(config: dict) -> str | None:
@@ -1389,7 +1393,7 @@ def get_initial_tool_defaults() -> tuple[list[str], list[str]]:
 
 
 def get_user_tool_defaults(user_id: str | None) -> tuple[list[str], list[str]]:
-    """Per-user skill/MCP defaults from settings.json, else favorite_tools.json."""
+    """Per-user skill/MCP defaults from stored settings, else favorite_tools.json."""
     fav_skills, fav_mcp = get_initial_tool_defaults()
     settings = load_user_settings(user_id)
     skills = settings.get("skills")

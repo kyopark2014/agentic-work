@@ -128,9 +128,18 @@ class AgentCoreService:
         files=None,
         task_id=None,
     ) -> str:
+        # The runtime cannot read per-user settings (they live in DynamoDB and
+        # only the ECS task role reaches them), so send the flag it needs.
+        try:
+            from application import utils as _utils
+
+            knowledge_graph_enabled = _utils.is_knowledge_graph_enabled(user_id)
+        except Exception:
+            knowledge_graph_enabled = True
         return json.dumps(
             {
                 "prompt": prompt,
+                "knowledge_graph_enabled": bool(knowledge_graph_enabled),
                 "mcp_servers": mcp_servers,
                 "model_name": model_name,
                 "user_id": user_id,

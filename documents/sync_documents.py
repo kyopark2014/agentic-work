@@ -130,24 +130,19 @@ def _file_key(path: Path) -> str:
 
 
 def _load_settings(user_id: str) -> dict:
-    path = _session_storage() / _safe_user(user_id) / "settings.json"
-    if not path.is_file():
-        return {
-            "documents_foundation_model_parser_enabled": True,
-            "documents_parallel_processing_enabled": True,
-        }
+    # Settings live in DynamoDB (ECS task role only), not on the shared mount.
+    defaults = {
+        "documents_foundation_model_parser_enabled": True,
+        "documents_parallel_processing_enabled": True,
+    }
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return {
-            "documents_foundation_model_parser_enabled": True,
-            "documents_parallel_processing_enabled": True,
-        }
-    if not isinstance(data, dict):
-        return {
-            "documents_foundation_model_parser_enabled": True,
-            "documents_parallel_processing_enabled": True,
-        }
+        from application import utils as app_utils
+
+        data = app_utils.read_raw_user_settings(user_id)
+    except Exception:
+        return defaults
+    if not isinstance(data, dict) or not data:
+        return defaults
     return data
 
 

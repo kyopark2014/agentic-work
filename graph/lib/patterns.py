@@ -43,27 +43,14 @@ def _sanitize_user_segment(user_id: str) -> str:
 
 
 def resolve_graph_pattern(*, user_id: str | None = None) -> str:
-    """Resolve pattern: GRAPH_PATTERN env → user settings.json → default."""
+    """Resolve pattern: GRAPH_PATTERN env → default.
+
+    Per-user settings are stored in DynamoDB and are not readable from this
+    process; the application passes the user's pattern in ``GRAPH_PATTERN``.
+    """
     env_raw = os.getenv("GRAPH_PATTERN", "").strip()
     if env_raw:
         return normalize_graph_pattern(env_raw)
-
-    if user_id:
-        try:
-            from lib.config import session_storage_dir
-
-            path = (
-                session_storage_dir()
-                / _sanitize_user_segment(user_id)
-                / "settings.json"
-            )
-            if path.is_file():
-                raw = json.loads(path.read_text(encoding="utf-8"))
-                if isinstance(raw, dict) and "graph_pattern" in raw:
-                    return normalize_graph_pattern(raw.get("graph_pattern"))
-        except (OSError, json.JSONDecodeError, ImportError):
-            pass
-
     return DEFAULT_GRAPH_PATTERN
 
 
