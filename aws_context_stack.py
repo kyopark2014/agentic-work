@@ -19,6 +19,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import subprocess
 import sys
 import time
@@ -155,10 +156,33 @@ def acl_object_key_legacy_keys() -> List[str]:
     ]
 
 
+def data_source_user_token(user_id: str = CONTEXT_ACL_USER) -> str:
+    """Login id as a Bedrock data-source name fragment.
+
+    Names must match ``([0-9a-zA-Z][_-]?){1,100}``, so ``@`` and ``.`` cannot
+    appear. They are spelled out (``alice@a.com`` → ``alice-at-a-dot-com``) rather
+    than dropped, so ``alice@a.com`` and ``alice@b.com`` stay distinct.
+    """
+    out: List[str] = []
+    for ch in storage_user_id(user_id):
+        if ch.isascii() and ch.isalnum():
+            out.append(ch)
+        elif ch in "-_":
+            out.append(ch)
+        elif ch == "@":
+            out.append("-at-")
+        elif ch == ".":
+            out.append("-dot-")
+        else:
+            out.append("-%x-" % ord(ch))
+    return re.sub(r"-{2,}", "-", "".join(out))
+
+
 def documents_data_source_name(user_id: str = CONTEXT_ACL_USER) -> str:
-    """Per-user Managed KB DS name: ``agentic-work-kyopark2014-s3``."""
-    segment = storage_user_id(user_id)
-    return f"{project_name}-{segment}-s3"
+    """Per-user Managed KB DS name: ``agentic-work-kyopark2014-at-gmail-dot-com-s3``."""
+    name = f"{project_name}-{data_source_user_token(user_id)}-s3"
+    name = re.sub(r"[_-]{2,}", "-", name)[:100].rstrip("_-")
+    return name
 
 
 def _parse_bool(value: Any, default: bool = False) -> bool:
@@ -724,6 +748,12 @@ def ensure_acl_s3_data_source(
         f"{MANAGED_KB_NAME}-s3-acl",
         *(f"{name}-s3-acl" for name in MANAGED_KB_NAME_LEGACY_NAMES),
     }
+    # Before the full-email segment the DS was named after the email local-part
+    # (``agentic-work-kyopark2014-s3``). Adopt it so it is renamed/recreated for
+    # the new prefixes instead of being left behind next to the new one.
+    _login = (user_id or "").strip().lower()
+    if "@" in _login:
+        legacy_ds_names.add(f"{project_name}-{_login.split('@', 1)[0]}-s3")
     primary_prefix = docs_prefixes(user_id)[0] if prefixes else ""
     desired_cfg = _managed_ds_config(
         bucket,

@@ -42,9 +42,16 @@ def documents_markdown_prefix(user_id: str | None) -> str:
 
 
 def documents_data_source_name(user_id: str | None) -> str:
-    segment = utils.sanitize_user_path_segment(user_id) or "default"
-    raw = f"{context_project_name()}-{segment}-s3"
-    return utils.sanitize_data_source_name(raw)
+    """Must match ``aws_context_stack.documents_data_source_name`` so the app finds
+    the data source the installer created."""
+    try:
+        import aws_context_stack as stack
+
+        return stack.documents_data_source_name(user_id or stack.CONTEXT_ACL_USER)
+    except ImportError:
+        segment = utils.sanitize_user_path_segment(user_id) or "default"
+        raw = f"{context_project_name()}-{segment}-s3"
+        return utils.sanitize_data_source_name(raw)
 
 
 def documents_inclusion_prefixes(user_id: str | None) -> list[str]:
