@@ -9,6 +9,7 @@ from __future__ import annotations
 import logging
 import sys
 
+import caller_identity
 import context_client as ctx
 from context_skills import skills
 from mcp.server.mcpserver import MCPServer
@@ -36,11 +37,19 @@ Do not invent table rows or document quotes. Use tool JSON only.
 Managed KB is ACL-enabled: without user_id (email) KB docs are empty.
 """
 
+async def _bind_caller_identity(ctx_, call_next):
+    """Verify the forwarded user token for this request before any tool runs."""
+    request = getattr(ctx_, "request", None)
+    caller_identity.set_from_headers(getattr(request, "headers", None))
+    return await call_next(ctx_)
+
+
 try:
     mcp = MCPServer(
         name="aws-context",
         instructions=INSTRUCTIONS,
         extensions=[skills],
+        middleware=[_bind_caller_identity],
     )
     logger.info("MCP server initialized (skills extension)")
 except Exception as e:
@@ -95,7 +104,8 @@ def context_search(
     try:
         if not (query or "").strip():
             raise ValueError("query is required")
-        logger.info("context_search query=%r type=%s user=%r", query, search_type, user_id)
+        user_id = caller_identity.bind_actor(user_id)
+        logger.info("context_search query=%r type=%s", query, search_type)
         return _ok(
             ctx.search(
                 query.strip(),
@@ -128,7 +138,8 @@ def context_kb_retrieve(
     try:
         if not (query or "").strip():
             raise ValueError("query is required")
-        logger.info("context_kb_retrieve query=%r user=%r", query, user_id)
+        user_id = caller_identity.bind_actor(user_id)
+        logger.info("context_kb_retrieve query=%r", query)
         return _ok(
             ctx.kb_retrieve(
                 query.strip(),
@@ -225,11 +236,8 @@ def context_agentic_retrieve(
     try:
         if not (message or "").strip():
             raise ValueError("message is required")
-        logger.info(
-            "context_agentic_retrieve bytes=%s user=%r",
-            len(message),
-            user_id,
-        )
+        user_id = caller_identity.bind_actor(user_id)
+        logger.info("context_agentic_retrieve bytes=%s", len(message))
         return _ok(
             ctx.agentic_retrieve(
                 message.strip(),

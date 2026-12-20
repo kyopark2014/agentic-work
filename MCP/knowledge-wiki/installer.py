@@ -212,6 +212,48 @@ def knowledge_wiki_api_url(config: dict[str, Any]) -> str:
     )
 
 
+def user_token_public_key(config: dict[str, Any]) -> str:
+    """Ed25519 PUBLIC key that verifies the ECS-minted per-user token.
+
+    Derived exactly like application/runtime_identity.py; only the public half
+    reaches this runtime, so it can verify but never mint a token.
+    """
+    import base64
+    import hashlib
+    import hmac
+
+    try:
+        from cryptography.hazmat.primitives import serialization
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+        project = config.get("projectName") or "agentcore"
+        secret = boto3.client(
+            "secretsmanager", region_name=config["region"]
+        ).get_secret_value(SecretId=f"{project}/session-signing-key")["SecretString"]
+        seed = hmac.new(
+            secret.strip().encode("utf-8"),
+            b"runtime-identity/ed25519/v1",
+            hashlib.sha256,
+        ).digest()
+        raw = Ed25519PrivateKey.from_private_bytes(seed).public_key().public_bytes(
+            serialization.Encoding.Raw, serialization.PublicFormat.Raw
+        )
+        return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+    except Exception as exc:
+        print(f"Warning: user token public key not derived: {exc}")
+        return ""
+
+
+USER_TOKEN_HEADER = "X-Amzn-Bedrock-AgentCore-Runtime-Custom-Vault-Token"
+REQUEST_HEADER_CONFIGURATION = {"requestHeaderAllowlist": [USER_TOKEN_HEADER]}
+
+
+def _user_token_env(config: dict[str, Any]) -> dict[str, str]:
+    pub = user_token_public_key(config)
+    # No key -> the server stays in observe mode (it cannot verify anything).
+    return {"USER_TOKEN_PUBKEY": pub} if pub else {}
+
+
 def runtime_environment_variables(config: dict[str, Any]) -> dict[str, str]:
     """AgentCore Runtime env: S3-backed wiki reads (no public FastAPI required)."""
     aws_region = config["region"]
@@ -220,10 +262,6 @@ def runtime_environment_variables(config: dict[str, Any]) -> dict[str, str]:
         "AWS_REGION": aws_region,
         "AWS_DEFAULT_REGION": aws_region,
         "PROJECT_NAME": config.get("projectName") or "knowledge-wiki",
-        "KNOWLEDGE_WIKI_DEFAULT_ACTOR_ID": (
-            config.get("knowledge_wiki_default_actor_id")
-            or "kyopark2014@gmail.com"
-        ),
         "SESSION_STORAGE_DIR": "/tmp/knowledge-wiki-session",
     }
     if s3_bucket:
@@ -234,6 +272,7 @@ def runtime_environment_variables(config: dict[str, Any]) -> dict[str, str]:
         # CloudFront/static CDN is not a wiki API — skip unless clearly an app URL.
         if "cloudfront.net" not in api.lower():
             env_vars["KNOWLEDGE_WIKI_API_URL"] = api
+    env_vars.update(_user_token_env(config))
     return env_vars
 
 
@@ -688,6 +727,7 @@ def create_agent_runtime_func(
             networkConfiguration={"networkMode": "PUBLIC"},
             roleArn=agent_runtime_role,
             protocolConfiguration={"serverProtocol": "MCP"},
+            requestHeaderConfiguration=REQUEST_HEADER_CONFIGURATION,
             environmentVariables=env_vars,
             platformVersion="V2",
         )
@@ -735,6 +775,7 @@ def update_agent_runtime_func(
             roleArn=agent_runtime_role,
             networkConfiguration={"networkMode": "PUBLIC"},
             protocolConfiguration={"serverProtocol": "MCP"},
+            requestHeaderConfiguration=REQUEST_HEADER_CONFIGURATION,
             environmentVariables=env_vars,
             platformVersion="V2",
         )

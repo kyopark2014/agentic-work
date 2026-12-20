@@ -4,3 +4,4 @@ mcp>=2.1.1
 PyYAML>=6.0
 httpx
 requests
+cryptography>=42.0.0

@@ -34,7 +34,7 @@ def _mint(priv, uid, **over):
     return f"v1.{p}.{_b64(priv.sign(p.encode()))}"
 
 
-@pytest.fixture(params=["llm-wiki", "knowledge-wiki"])
+@pytest.fixture(params=["llm-wiki", "knowledge-wiki", "aws-context"])
 def ci(request, monkeypatch):
     priv = Ed25519PrivateKey.generate()
     pub = priv.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
