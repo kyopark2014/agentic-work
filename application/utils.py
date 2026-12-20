@@ -985,14 +985,21 @@ def get_user_settings_path(user_id: str | None) -> str:
 
 # MCP names that were renamed; saved selections are migrated on load.
 _MCP_RENAMES = {"wiki": "llm-wiki"}
+# Removed MCPs are dropped from saved selections.
+_MCP_REMOVED = {"knowledge base", "kb-retriever", "kb_retriever"}
 
 
 def _normalize_mcp_list(value: object) -> list[str]:
     """Normalize a saved MCP selection, mapping renamed MCPs to their new names."""
-    renamed = [
-        _MCP_RENAMES.get(item.strip(), item) if isinstance(item, str) else item
-        for item in (value if isinstance(value, list) else [])
-    ]
+    renamed = []
+    for item in value if isinstance(value, list) else []:
+        if not isinstance(item, str):
+            renamed.append(item)
+            continue
+        name = item.strip()
+        if name.lower() in _MCP_REMOVED:
+            continue
+        renamed.append(_MCP_RENAMES.get(name, name))
     return _normalize_string_list(renamed)
 
 
@@ -1716,83 +1723,6 @@ def upload_to_s3(
         return None
 
 
-def rag_docs_s3_key(file_name: str, user_id: str | None = None) -> str:
-    """Build ``docs/{user}/{file}`` key used by Knowledge Base ingest."""
-    safe_name = nfc_filename(file_name, default="upload.bin")
-    user_segment = _sanitize_s3_user_segment(user_id)
-    if user_segment:
-        return f"{s3_prefix}/{user_segment}/{safe_name}"
-    return f"{s3_prefix}/{safe_name}"
-
-
-def rag_docs_public_url(file_name: str, user_id: str | None = None) -> str | None:
-    """CloudFront/sharing URL for a docs/ object, if configured."""
-    if not sharing_url:
-        return None
-    safe_name = nfc_filename(file_name, default="upload.bin")
-    user_segment = _sanitize_s3_user_segment(user_id)
-    if user_segment:
-        relative = f"{s3_prefix}/{parse.quote(user_segment)}/{parse.quote(safe_name)}"
-    else:
-        relative = f"{s3_prefix}/{parse.quote(safe_name)}"
-    return f"{sharing_url.rstrip('/')}/{relative}"
-
-
-def generate_rag_upload_presigned_put(
-    file_name: str,
-    user_id: str | None = None,
-    *,
-    expires_in: int = 900,
-) -> dict | None:
-    """Return a browser-usable presigned PUT URL for RAG docs uploads.
-
-    Only ``Content-Type`` is signed (same as Load-files / Wiki) so browser PUT
-    matches CORS/signature.
-    """
-    if not s3_bucket:
-        logger.error("s3_bucket is not configured")
-        return None
-
-    safe_name = nfc_filename(file_name, default="upload.bin")
-    s3_key = rag_docs_s3_key(safe_name, user_id=user_id)
-    content_type = _session_upload_content_type(safe_name)
-    headers = {"Content-Type": content_type}
-    params: dict = {
-        "Bucket": s3_bucket,
-        "Key": s3_key,
-        "ContentType": content_type,
-    }
-
-    try:
-        with _without_env_proxies():
-            s3_client = _s3_client_for_presign()
-            upload_url = s3_client.generate_presigned_url(
-                ClientMethod="put_object",
-                Params=params,
-                ExpiresIn=max(60, int(expires_in)),
-                HttpMethod="PUT",
-            )
-        logger.info(
-            "rag upload presign key=%s host=%s",
-            s3_key,
-            parse.urlparse(upload_url).netloc,
-        )
-        return {
-            "file_name": safe_name,
-            "s3_key": s3_key,
-            "content_type": content_type,
-            "upload_url": upload_url,
-            "headers": headers,
-            "expires_in": max(60, int(expires_in)),
-            "url": rag_docs_public_url(safe_name, user_id=user_id),
-        }
-    except Exception:
-        logger.error(
-            "Error generating rag upload presign: %s", traceback.format_exc()
-        )
-        return None
-
-
 def _s3_client_for_presign():
     """S3 client for browser-safe regional, virtual-hosted presigned URLs.
 
@@ -2036,80 +1966,6 @@ def wait_for_workspace_file(
             )
             return False
         time.sleep(max(0.05, interval_sec))
-
-
-ACTIVE_INGESTION_STATUSES = ("STARTING", "IN_PROGRESS")
-
-
-def _bedrock_agent_client():
-    return boto3.client(
-        service_name="bedrock-agent",
-        region_name=bedrock_region,
-    )
-
-
-def get_active_ingestion_job() -> dict | None:
-    """Return an in-flight ingestion job if Knowledge Base sync is already running."""
-    if not knowledge_base_id or not data_source_id:
-        logger.error("knowledge_base_id or data_source_id is not configured")
-        return None
-
-    try:
-        bedrock_client = _bedrock_agent_client()
-        for status in ACTIVE_INGESTION_STATUSES:
-            response = bedrock_client.list_ingestion_jobs(
-                knowledgeBaseId=knowledge_base_id,
-                dataSourceId=data_source_id,
-                filters=[
-                    {
-                        "attribute": "STATUS",
-                        "operator": "EQ",
-                        "values": [status],
-                    }
-                ],
-                maxResults=1,
-                sortBy={
-                    "attribute": "STARTED_AT",
-                    "order": "DESCENDING",
-                },
-            )
-            summaries = response.get("ingestionJobSummaries") or []
-            if not summaries:
-                continue
-            job = summaries[0]
-            logger.info("Active ingestion job found: %s", job)
-            return {
-                "ingestion_job_id": job.get("ingestionJobId"),
-                "status": job.get("status"),
-                "started_at": str(job["startedAt"]) if job.get("startedAt") else None,
-            }
-        return None
-    except Exception:
-        logger.error("Error listing ingestion jobs: %s", traceback.format_exc())
-        raise
-
-
-def sync_data_source() -> dict | None:
-    """Start a Knowledge Base ingestion job for the configured data source."""
-    if not knowledge_base_id or not data_source_id:
-        logger.error("knowledge_base_id or data_source_id is not configured")
-        return None
-
-    try:
-        bedrock_client = _bedrock_agent_client()
-        response = bedrock_client.start_ingestion_job(
-            knowledgeBaseId=knowledge_base_id,
-            dataSourceId=data_source_id,
-        )
-        logger.info("start_ingestion_job response: %s", response)
-        job = response.get("ingestionJob", {})
-        return {
-            "ingestion_job_id": job.get("ingestionJobId"),
-            "status": job.get("status"),
-        }
-    except Exception:
-        logger.error("Error syncing data source: %s", traceback.format_exc())
-        return None
 
 
 # ---------------------------------------------------------------------------

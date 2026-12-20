@@ -14,6 +14,7 @@ from application import chat
 from application import run_registry
 from application import run_cancel
 from application import task_store
+from application import utils
 from application.notification_queue import QueueNotificationSink
 from application.runtime_mode import run_agent
 from application.admin_only_mcp import restrict_admin_only_mcp
@@ -313,7 +314,9 @@ class ChatStreamService:
         result_holder: dict[str, Any],
     ) -> None:
         sink = QueueNotificationSink(message_queue)
-        mcp_servers = restrict_admin_only_mcp(mcp_servers, user_id)
+        mcp_servers = restrict_admin_only_mcp(
+            utils._normalize_mcp_list(mcp_servers), user_id
+        )
         run_registry.mark_running(task_id, user_id)
         # Fresh turn: clear any stale stop signal from a prior request.
         run_cancel.clear(task_id)

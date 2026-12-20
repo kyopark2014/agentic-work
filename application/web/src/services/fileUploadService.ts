@@ -35,16 +35,4 @@ export const fileUploadService = {
       throw toUploadError("Load file failed", cause);
     }
   },
-
-  async uploadToRag(
-    file: File,
-    options?: { sync?: boolean },
-  ): Promise<{ message: string; file_name: string }> {
-    try {
-      const result = await api.uploadToRag(file, options);
-      return { message: result.message, file_name: result.file_name };
-    } catch (cause) {
-      throw toUploadError("RAG upload failed", cause);
-    }
-  },
 };

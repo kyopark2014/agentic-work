@@ -5042,7 +5042,7 @@ def _bedrock_kb_opensearch_index_body() -> Dict[str, Any]:
                 },
                 "AMAZON_BEDROCK_TEXT": {"type": "text"},
                 "AMAZON_BEDROCK_METADATA": {"type": "text"},
-                # RAG sidecar metadata (rag_service.build_kb_metadata_document)
+                # Legacy OpenSearch mapping kept for older vector indexes
                 "owner": {"type": "keyword"},
                 "team": {"type": "keyword"},
                 "created_time": {"type": "long"},

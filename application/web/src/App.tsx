@@ -16,7 +16,6 @@ import {
   buildDisplayPrompt,
   buildOptimisticUserMessage,
   buildPendingAssistantMessage,
-  buildRagUploadNotice,
   shouldAppendAssistantMessage,
   stabilizeMessageKeys,
 } from "./services/messageService";
@@ -736,14 +735,6 @@ export default function App() {
     }
   }
 
-  async function handleRagUploadComplete(message: string) {
-    if (!activeTaskId) return;
-    setMessages((prev) => [
-      ...prev,
-      buildRagUploadNotice(activeTaskId, message),
-    ]);
-  }
-
   async function ensureGoogleDriveToken(taskId: string) {
     const task = tasks.find((t) => t.id === taskId);
     const mcp = task?.mcp_servers ?? [];
@@ -1029,7 +1020,6 @@ export default function App() {
                 onStop={handleStop}
                 onSend={handleSend}
                 taskId={activeTaskId}
-                onRagUploadComplete={handleRagUploadComplete}
               />
             }
           />

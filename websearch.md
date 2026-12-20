@@ -191,7 +191,6 @@ flowchart TB
 | **websearch** | `streamable_http` → 클라이언트 `http` | AWS SigV4 (`us-west-2`) | AgentCore 관리형 Web Search |
 | tavily | stdio | Tavily API Key | Secrets Manager (`tavilyapikey-agent-skills`) |
 | web_fetch | stdio | 없음 | URL 본문 fetch (npx) |
-| knowledge base | stdio | IAM | OpenSearch Serverless RAG |
 
 ## Agent에서의 사용 흐름
 
@@ -204,7 +203,6 @@ mcp_options = [
     "use-aws",
     "websearch",
     "tavily",
-    "knowledge base",
     "aws_documentation",
     "trade_info",
     "web_fetch",

@@ -22,7 +22,6 @@ try:
 except ImportError:
     from application.llm_gateway_models import LLM_GATEWAY_MODEL_MAP  # type: ignore
 
-from langchain_core.documents import Document
 from urllib import parse
 from io import BytesIO
 from PIL import Image
@@ -86,13 +85,11 @@ projectName = config.get("projectName", "es")
 bedrock_region = config.get("region", "ap-northeast-2")
 
 accountId = config.get("accountId")
-knowledge_base_name = config.get("knowledge_base_name")
 s3_bucket = config.get("s3_bucket")
 s3_prefix = "docs"
 s3_image_prefix = "images"
 
 path = config.get('sharing_url', '')
-doc_prefix = "docs/"
 
 model_name = "Claude 5.0 Sonnet"
 model_type = "claude"
@@ -333,10 +330,10 @@ def _restore_from_session_storage(working_db: str) -> None:
         return
     checkpoint_s3.restore(
         session_id,
-        user_id=user_id,
         working_db,
         bucket=config.get("s3_bucket"),
         region=config.get("region"),
+        user_id=user_id,
     )
 
 
@@ -356,10 +353,10 @@ async def persist_checkpoint_to_session_storage() -> None:
         await asyncio.to_thread(
             checkpoint_s3.upload,
             session_id,
-            user_id=user_id,
             working_db,
             bucket=config.get("s3_bucket"),
             region=config.get("region"),
+            user_id=user_id,
         )
     except Exception as exc:
         logger.warning(f"Failed to persist checkpoint to S3: {exc}")
@@ -1724,315 +1721,6 @@ def get_summary_of_uploaded_file(file_ref: str, prompt: str = "") -> str:
 
     return f"지원하지 않는 파일 형식입니다: {file_type or '(unknown)'}"
 
-####################### Bedrock Agent #######################
-# RAG using Lambda
-############################################################# 
-def get_rag_prompt(text):
-    # print("###### get_rag_prompt ######")
-    llm = get_chat()
-    # print('model_type: ', model_type)
-    
-    if model_type == "nova":
-        if isKorean(text)==True:
-            system = (
-                "당신의 이름은 서연이고, 질문에 대해 친절하게 답변하는 사려깊은 인공지능 도우미입니다."
-                "다음의 Reference texts을 이용하여 user의 질문에 답변합니다."
-                "모르는 질문을 받으면 솔직히 모른다고 말합니다."
-                "답변의 이유를 풀어서 명확하게 설명합니다."
-            )
-        else: 
-            system = (
-                "You will be acting as a thoughtful advisor."
-                "Provide a concise answer to the question at the end using reference texts." 
-                "If you don't know the answer, just say that you don't know, don't try to make up an answer."
-                "You will only answer in text format, using markdown format is not allowed."
-            )    
-    
-        human = (
-            "Question: {question}"
-
-            "Reference texts: "
-            "{context}"
-        ) 
-        
-    elif model_type == "claude":
-        if isKorean(text)==True:
-            system = (
-                "당신의 이름은 서연이고, 질문에 대해 친절하게 답변하는 사려깊은 인공지능 도우미입니다."
-                "다음의 <context> tag안의 참고자료를 이용하여 상황에 맞는 구체적인 세부 정보를 충분히 제공합니다." 
-                "모르는 질문을 받으면 솔직히 모른다고 말합니다."
-                "답변의 이유를 풀어서 명확하게 설명합니다."
-                "결과는 <result> tag를 붙여주세요."
-            )
-        else: 
-            system = (
-                "You will be acting as a thoughtful advisor."
-                "Here is pieces of context, contained in <context> tags." 
-                "If you don't know the answer, just say that you don't know, don't try to make up an answer."
-                "You will only answer in text format, using markdown format is not allowed."
-                "Put it in <result> tags."
-            )    
-
-        human = (
-            "<question>"
-            "{question}"
-            "</question>"
-
-            "<context>"
-            "{context}"
-            "</context>"
-        )
-
-    prompt = ChatPromptTemplate.from_messages([("system", system), ("human", human)])
-    # print('prompt: ', prompt)
-    
-    rag_chain = prompt | llm
-
-    return rag_chain
-
-bedrock_agent_runtime_client = boto3.client(
-    "bedrock-agent-runtime",
-    region_name=bedrock_region
-)
-knowledge_base_id = config.get('knowledge_base_id')
-number_of_results = 4
-
-
-def s3_uri_to_console_url(uri: str, region: str) -> str:
-    """Open the object in the AWS S3 console (when sharing_url is not configured)."""
-    if not uri or not uri.startswith("s3://"):
-        return ""
-    rest = uri[5:]
-    parts = rest.split("/", 1)
-    bucket = parts[0]
-    key = parts[1] if len(parts) > 1 else ""
-    enc_key = parse.quote(key, safe="")
-    return f"https://{region}.console.aws.amazon.com/s3/object/{bucket}?prefix={enc_key}"
-
-
-def _knowledge_base_lookup_names() -> list[str]:
-    names = []
-    for key in ("knowledge_base_name", "projectName"):
-        value = (config.get(key) or "").strip()
-        if value and value not in names:
-            names.append(value)
-    for value in (
-        "agentic-work-managed-kb",
-        "agentic-work-kb",
-        "agentic-work-context",
-        "agentic-work",
-    ):
-        if value not in names:
-            names.append(value)
-    return names
-
-
-def _kb_acl_enabled() -> bool:
-    access = config.get("access_control") if isinstance(config, dict) else None
-    if isinstance(access, dict) and "acl_enabled" in access:
-        return bool(access.get("acl_enabled"))
-    if isinstance(config, dict) and "acl_enabled" in config:
-        return bool(config.get("acl_enabled"))
-    return False
-
-
-def _retrieve_kwargs(query: str) -> dict:
-    """Managed KB uses managedSearchConfiguration (+ ACL userContext when enabled)."""
-    kwargs = {
-        "retrievalQuery": {"text": query},
-        "knowledgeBaseId": knowledge_base_id,
-        "retrievalConfiguration": {
-            "managedSearchConfiguration": {"numberOfResults": number_of_results},
-        },
-    }
-    # ACL-aware Managed KB returns 0 hits without a matching user email.
-    if _kb_acl_enabled():
-        uid = (user_id or "").strip()
-        if uid and "@" in uid:
-            kwargs["userContext"] = {"userId": uid}
-    return kwargs
-
-
-def retrieve(query):
-    global knowledge_base_id
-    
-    try:
-        response = bedrock_agent_runtime_client.retrieve(**_retrieve_kwargs(query))
-    except ClientError as e:
-        error_code = e.response.get("Error", {}).get("Code", "")
-        error_msg = str(e)
-
-        # Legacy customer-managed KB used vectorSearchConfiguration.
-        if "vectorSearchConfiguration" in error_msg or "managedSearchConfiguration" in error_msg:
-            try:
-                response = bedrock_agent_runtime_client.retrieve(
-                    retrievalQuery={"text": query},
-                    knowledgeBaseId=knowledge_base_id,
-                    retrievalConfiguration={
-                        "vectorSearchConfiguration": {"numberOfResults": number_of_results},
-                    },
-                )
-            except Exception as fallback_error:
-                logger.error(f"Retrieve fallback failed: {fallback_error}")
-                raise
-        # Update knowledge_base_id only when ResourceNotFoundException occurs
-        elif error_code == "ResourceNotFoundException":
-            logger.warning(f"ResourceNotFoundException occurred: {e}")
-            logger.info("Attempting to update knowledge_base_id...")
-            
-            bedrock_region_local = config.get('region', 'us-west-2')
-
-            # Create bedrock-agent client with same credentials as bedrock-agent-runtime client
-            bedrock_agent_client = boto3.client("bedrock-agent", region_name=bedrock_region_local)
-            knowledge_base_list = bedrock_agent_client.list_knowledge_bases()
-            
-            updated = False
-            lookup_names = set(_knowledge_base_lookup_names())
-            for knowledge_base in knowledge_base_list.get("knowledgeBaseSummaries", []):
-                if knowledge_base["name"] in lookup_names:
-                    new_knowledge_base_id = knowledge_base["knowledgeBaseId"]
-                    knowledge_base_id = new_knowledge_base_id
-
-                    config['knowledge_base_id'] = new_knowledge_base_id
-                    config['knowledge_base_name'] = knowledge_base["name"]
-                    with open(config_path, "w", encoding="utf-8") as f:
-                        json.dump(config, f, ensure_ascii=False, indent=4)
-                    
-                    logger.info(f"Updated knowledge_base_id to: {new_knowledge_base_id}")
-                    updated = True
-                    break
-            
-            if updated:
-                # Retry after updating knowledge_base_id
-                try:
-                    response = bedrock_agent_runtime_client.retrieve(**_retrieve_kwargs(query))
-                    logger.info("Retry successful after updating knowledge_base_id")
-                except Exception as retry_error:
-                    logger.error(f"Retry failed after updating knowledge_base_id: {retry_error}")
-                    raise
-            else:
-                logger.error(f"Could not find knowledge base with names: {sorted(lookup_names)}")
-                raise
-        else:
-            # Re-raise other errors that are not ResourceNotFoundException
-            logger.error(f"Error retrieving: {e}")
-            raise
-    except Exception as e:
-        # Re-raise other exceptions that are not ClientError
-        logger.error(f"Unexpected error retrieving: {e}")
-        raise
-    
-    # logger.info(f"response: {response}")
-    retrieval_results = response.get("retrievalResults", [])
-    # logger.info(f"retrieval_results: {retrieval_results}")
-
-    json_docs = []
-    for result in retrieval_results:
-        text = url = name = None
-        if "content" in result:
-            content = result["content"]
-            if "text" in content:
-                text = content["text"]
-
-        if "location" in result:
-            location = result["location"]
-            if "s3Location" in location:
-                uri = location["s3Location"]["uri"] if location["s3Location"]["uri"] is not None else ""
-
-                name = uri.split("/")[-1]
-                encoded_name = parse.quote(name)
-                if path:
-                    url = f"{path}/{doc_prefix}{encoded_name}"
-                else:
-                    url = s3_uri_to_console_url(uri, bedrock_region)
-                
-            elif "webLocation" in location:
-                url = location["webLocation"]["url"] if location["webLocation"]["url"] is not None else ""
-                name = "WEB"
-
-        page = None
-        raw_page = (result.get("metadata") or {}).get("x-amz-bedrock-kb-document-page-number")
-        if raw_page is not None:
-            try:
-                # Bedrock KB uses 0-based page numbers; convert to 1-based for display
-                page = int(raw_page) + 1
-            except (TypeError, ValueError):
-                page = raw_page
-
-        reference = {
-            "url": url,
-            "title": name,
-            "from": "RAG",
-        }
-        if page is not None:
-            reference["page"] = page
-
-        json_docs.append({
-            "contents": text,
-            "reference": reference,
-        })
-    logger.info(f"json_docs: {json_docs}")
-
-    return json.dumps(json_docs, ensure_ascii=False)
- 
-def run_rag_with_knowledge_base(query, st):
-    global reference_docs, contentList
-    reference_docs = []
-    contentList = []
-
-    # retrieve
-    if debug_mode == "Enable":
-        st.info(f"RAG 검색을 수행합니다. 검색어: {query}")  
-
-    json_docs = retrieve(query)    
-    logger.info(f"json_docs: {json_docs}")
-
-    relevant_docs = json.loads(json_docs)
-
-    relevant_context = ""
-    for doc in relevant_docs:
-        relevant_context += f"{doc['contents']}\n\n"
-
-    # change format to document
-    st.info(f"{len(relevant_docs)}개의 관련된 문서를 얻었습니다.")
-
-    rag_chain = get_rag_prompt(query)
-                       
-    msg = ""    
-    try: 
-        result = rag_chain.invoke(
-            {
-                "question": query,
-                "context": relevant_context                
-            }
-        )
-        logger.info(f"result: {result}")
-
-        msg = result.content        
-        if msg.find('<result>')!=-1:
-            msg = msg[msg.find('<result>')+8:msg.find('</result>')]        
-               
-    except Exception:
-        err_msg = traceback.format_exc()
-        logger.info(f"error message: {err_msg}")                    
-        raise Exception ("Not able to request to LLM")
-    
-    if relevant_docs:
-        refs = []
-        for doc in relevant_docs:
-            ref = {
-                "title": doc["reference"]["title"],
-                "url": doc["reference"]["url"],
-                "content": doc["contents"],
-            }
-            if doc["reference"].get("page") is not None:
-                ref["page"] = doc["reference"]["page"]
-            refs.append(ref)
-        msg += _format_references_markdown(refs)
-        logger.info(f"ref: {refs}")
-    
-    return msg, reference_docs
-   
 def extract_thinking_tag(response, st):
     if response.find('<thinking>') != -1:
         status = response[response.find('<thinking>')+10:response.find('</thinking>')]
@@ -2748,8 +2436,6 @@ def append_tool_guidance_to_prompt(
         parallel_tools.append("tavily_web_search")
     if "websearch" in selected:
         parallel_tools.append("websearch")
-    if "knowledge base" in selected:
-        parallel_tools.append("retrieve")
     if len(parallel_tools) >= 2:
         extras.append(
             f"검색이 필요한 경우에 {', '.join(parallel_tools)}을 이용해 병렬로 조회하세요."
@@ -2952,13 +2638,10 @@ async def create_agent(
     server_params = langgraph_agent.load_multiple_mcp_server_parameters(mcp_json)
 
     # Pass current user_id to per-user MCP servers via process env.
-    # UI may send "knowledge base"; load_selected_config maps it to "kb-retriever".
     scoped_user_id = user_id if user_id else "default"
     for server_name in (
         "memory",
         "graph memory",
-        "kb-retriever",
-        "knowledge base",
     ):
         params = server_params.get(server_name)
         if params and params.get("transport") == "stdio":
@@ -3125,7 +2808,7 @@ async def get_or_create_agent(
     """Reuse the previously built LangGraph app/tools when nothing changed.
 
     ``create_agent()`` always rebuilds every MCP client from scratch (which
-    respawns stdio subprocesses such as memory/kb-retriever). That is
+    respawns stdio subprocesses such as memory). That is
     correct the first time a microVM handles a session, but on every
     subsequent invoke within the *same* microVM + session, rebuilding is
     pure waste if mcp_servers/skill_list/user_id/session are unchanged.

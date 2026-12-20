@@ -491,12 +491,11 @@ def get_youtube_advisor_mcp_url() -> str | None:
 
 
 def load_config(mcp_type):
-    if mcp_type == "knowledge base":
-        mcp_type = "kb-retriever"
-    elif mcp_type == "aws documentation":
+    if mcp_type == "aws documentation":
         mcp_type = "aws_documentation"    
     elif mcp_type == "trade info":
         mcp_type = "trade_info"
+    
     if mcp_type == "tavily":
         return {
             "mcpServers": {
@@ -543,20 +542,6 @@ def load_config(mcp_type):
             }
         }
 
-    elif mcp_type == "kb-retriever":
-        return {
-            "mcpServers": {
-                "kb-retriever": {
-                    "command": "python",
-                    "args": [f"{workingDir}/mcp_server_retrieve.py"],
-                    "env": {
-                        "PYTHONPATH": workingDir,
-                        # AGENTCORE_USER_ID is injected at runtime in chat.create_agent()
-                    },
-                }
-            }
-        }
-    
     elif mcp_type == "trade_info":
         return {
             "mcpServers": {

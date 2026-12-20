@@ -252,6 +252,15 @@ def _scan_all(table: Any, **kwargs: Any) -> list[dict[str, Any]]:
         kwargs["ExclusiveStartKey"] = last
 
 
+def _normalize_task_mcp_servers(value: object) -> list[str]:
+    try:
+        from application import utils
+
+        return utils._normalize_mcp_list(value)
+    except Exception:
+        return [str(item) for item in (value or []) if str(item).strip()]
+
+
 def _is_conditional_failure(exc: ClientError) -> bool:
     return exc.response.get("Error", {}).get("Code") == "ConditionalCheckFailedException"
 
@@ -264,7 +273,7 @@ def _item_to_task(item: dict[str, Any]) -> dict[str, Any]:
         "runtime_session_id": item.get("runtime_session_id"),
         "model_name": item.get("model_name") or DEFAULT_MODEL,
         "skills": list(item.get("skills") or []),
-        "mcp_servers": list(item.get("mcp_servers") or []),
+        "mcp_servers": _normalize_task_mcp_servers(item.get("mcp_servers")),
         "guardrail_enabled": bool(item.get("guardrail_enabled", False)),
         "memory_enabled": bool(item.get("memory_enabled", True)),
         "llm_gateway_enabled": bool(item.get("llm_gateway_enabled", False)),

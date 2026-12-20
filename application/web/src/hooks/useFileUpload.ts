@@ -265,48 +265,6 @@ export function useFileUpload({
     [disabled],
   );
 
-  const uploadRagFiles = useCallback(
-    async (files: File[], onComplete?: (message: string) => void) => {
-      if (files.length === 0 || disabled || getUploadSession(sessionKeyRef.current).uploading) return;
-      updateUploadSession(sessionKeyRef.current, (prev) => ({
-        ...prev,
-        uploading: true,
-        uploadError: null,
-      }));
-      try {
-        const names: string[] = [];
-        let lastMessage = "";
-        for (let i = 0; i < files.length; i += 1) {
-          const file = files[i];
-          const isLast = i === files.length - 1;
-          // Sync only on the last file so multi-select does not 409 mid-batch.
-          const result = await fileUploadService.uploadToRag(file, {
-            sync: isLast,
-          });
-          names.push(result.file_name || file.name);
-          lastMessage = result.message;
-        }
-        if (files.length === 1) {
-          onComplete?.(lastMessage);
-        } else {
-          const listed = names.map((n) => `"${n}"`).join(", ");
-          onComplete?.(
-            `${listed} ${names.length}개가 S3에 업로드 되었고 Knowledge Base와 동기화를 시작합니다.`,
-          );
-        }
-      } catch (err) {
-        console.error("Document upload failed", err);
-        const detail = err instanceof Error ? err.message : "";
-        updateUploadSession(sessionKeyRef.current, (prev) => ({ ...prev, uploadError: detail
-            ? detail.replace(/^RAG upload failed:\s*/i, "")
-            : "파일 업로드에 실패했습니다. 다시 시도해 주세요.", }));
-      } finally {
-        updateUploadSession(sessionKeyRef.current, (prev) => ({ ...prev, uploading: false }));
-      }
-    },
-    [disabled],
-  );
-
   const removeAttachment = useCallback((url: string) => {
     updateUploadSession(sessionKeyRef.current, (session) => {
       const prev = session.attachments;
@@ -431,7 +389,6 @@ export function useFileUpload({
     clearUploadError,
     uploadImageFiles,
     loadWorkspaceFiles,
-    uploadRagFiles,
     attachExistingFile,
     removeAttachment,
     removeLoadedFile,

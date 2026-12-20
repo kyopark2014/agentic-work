@@ -20,7 +20,7 @@ logger = logging.getLogger(__name__)
 
 
 def _s3_connect_src_hosts() -> str:
-    """Allow browser→S3 presigned PUT/GET used by Load-files / Wiki / RAG uploads.
+    """Allow browser→S3 presigned PUT/GET used by Load-files / Wiki uploads.
 
     Without these, CSP blocks ``fetch(presignedUrl)`` as ``Failed to fetch``.
     Host wildcards only match one DNS label, so regional path-style and
@@ -61,7 +61,7 @@ _MCP_APPS_CONNECT_HOSTS = (
 # Allow Google Identity Services (GSI) while locking down everything else.
 # frame-src includes 'self' so Knowledge/Wiki Graph modals can iframe HTML
 # (without 'self' the graph iframe is blank).
-# connect-src includes S3 so Load-files / Wiki / RAG can PUT directly to presigned URLs.
+# connect-src includes S3 so Load-files / Wiki can PUT directly to presigned URLs.
 #
 # script-src needs 'unsafe-inline' because:
 # - index.html theme boot is an inline script

@@ -155,7 +155,7 @@ agentRuntimeArn = response['agentRuntimeArn']
 
 ```python
 prompt = "보일러 에러 코드?"
-mcp_servers = ["kb-retriever"]
+mcp_servers = ["websearch"]
 user_id = "user01"
 runtime_session_id = str(uuid.uuid4())
 
