@@ -1319,6 +1319,19 @@ def create_bedrock_agentcore_storage_policy(config):
             "Resource": denied_secret_arns,
         },
         {
+            # OAuth tokens (Notion / Drive / Canva) live in this table and are for
+            # the ECS task role only. The runtime executes LLM-controlled code.
+            "Sid": "DenyOAuthTokenTable",
+            "Effect": "Deny",
+            "Action": "dynamodb:*",
+            "Resource": [
+                f"arn:aws:dynamodb:{config['region']}:{config['accountId']}:"
+                f"table/{config.get('projectName', 'agentcore')}-oauth-tokens",
+                f"arn:aws:dynamodb:{config['region']}:{config['accountId']}:"
+                f"table/{config.get('projectName', 'agentcore')}-oauth-tokens/*",
+            ],
+        },
+        {
             "Sid": "ProjectS3BucketMeta",
             "Effect": "Allow",
             "Action": [
