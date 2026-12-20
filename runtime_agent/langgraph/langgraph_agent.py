@@ -102,6 +102,18 @@ _EXCLUDED_SNAPSHOT_DIRS = frozenset({
 })
 
 
+def _summarize_for_log(value) -> str:
+    """Log shape only (type/len/sha256), never conversation or command content.
+
+    CloudWatch Logs hold every tenant's turns; content must not be written there.
+    """
+    import hashlib
+
+    text = value if isinstance(value, str) else repr(value)
+    digest = hashlib.sha256(text.encode("utf-8", "replace")).hexdigest()[:12]
+    return f"type={type(value).__name__} len={len(text)} sha256={digest}"
+
+
 def set_user_artifacts(user_id: str | None) -> str:
     """Point ARTIFACTS_DIR at {SESSION_STORAGE_DIR}/{user_id}/artifacts."""
     global ARTIFACTS_DIR, CURRENT_USER_ID, USER_SKILLS_DIR
@@ -1272,7 +1284,7 @@ def bash(command: str) -> str:
     import time
 
     command = unicode_paths.rewrite_command_unicode_paths(command)
-    logger.info(f"###### bash: {command} ######")
+    logger.info(f"###### bash: {_summarize_for_log(command)} ######")
     _ensure_cli_scripts_on_path()
     _ensure_user_site_on_sys_path()
     _ensure_node_path()
@@ -2262,7 +2274,7 @@ async def call_model(state: State, config):
         }
 
     last_message = state['messages'][-1]
-    logger.info(f"last message: {last_message}")
+    logger.info(f"last message: {_summarize_for_log(last_message)}")
 
     cfg = config.get("configurable") or {}
     tools = cfg.get("tools") 
@@ -2410,7 +2422,7 @@ async def call_model(state: State, config):
             active_model_id
         ):
             response = chat.sanitize_adaptive_thinking_messages([response])[0]
-        logger.info(f"response of call_model: {response}")
+        logger.info(f"response of call_model: {_summarize_for_log(response)}")
         _log_prompt_cache_usage(response)
 
         try:
@@ -2613,6 +2625,7 @@ def load_multiple_mcp_server_parameters(mcp_json: dict):
                         "search-note",
                         "llm-wiki",
                         "knowledge-wiki",
+                        "aws-context",
                     ):
                         # Forward the ECS-minted per-user token; the MCP runtime
                         # never signs for a user itself.

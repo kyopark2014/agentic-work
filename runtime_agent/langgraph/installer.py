@@ -1584,18 +1584,6 @@ def create_bedrock_agentcore_ops_readonly_policy(config):
                 "Resource": "*",
             },
             {
-                "Sid": "QaAdviserLogsRead",
-                "Effect": "Allow",
-                "Action": [
-                    "logs:DescribeLogGroups",
-                    "logs:DescribeLogStreams",
-                    "logs:FilterLogEvents",
-                    "logs:GetLogEvents",
-                    "logs:StartLiveTail",
-                ],
-                "Resource": "*",
-            },
-            {
                 "Sid": "QaAdviserDeployInfoRead",
                 "Effect": "Allow",
                 "Action": [

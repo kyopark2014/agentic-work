@@ -158,6 +158,8 @@ async def agent_langgraph(payload):
             _payload_log["mcp_oauth_tokens"] = {
                 k: "***" for k in _payload_log["mcp_oauth_tokens"]
             }
+        if _payload_log.get("prompt"):
+            _payload_log["prompt"] = f"(len={len(str(_payload_log['prompt']))})"
         logger.info(f"payload: {_payload_log}")
     except Exception:
         logger.info("payload: (received)")
@@ -185,7 +187,12 @@ async def agent_langgraph(payload):
         payload["task_id"] = _claims["tid"]
 
     query = payload.get("prompt")
-    logger.info(f"query: {query}")
+    import hashlib as _hashlib
+
+    _q = str(query or "")
+    logger.info(
+        f"query: len={len(_q)} sha256={_hashlib.sha256(_q.encode('utf-8', 'replace')).hexdigest()[:12]}"
+    )
 
     files = payload.get("files") or []
     if not isinstance(files, list):
