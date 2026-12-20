@@ -68,6 +68,7 @@ TASK_STORE_TABLE_NAMES = [
     f"{project_name}-tasks",
     f"{project_name}-messages",
     f"{project_name}-login-events",
+    f"{project_name}-oauth-tokens",
 ]
 SCHEDULE_LAMBDA_NAME = f"lambda-schedule-for-{project_name}"
 SCHEDULE_LAMBDA_ROLE_NAME = f"role-lambda-schedule-for-{project_name}-{region}"
