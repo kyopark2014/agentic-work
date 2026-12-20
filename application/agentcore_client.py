@@ -97,6 +97,17 @@ class AgentCoreService:
         runtime_name = projectName.replace("-", "_") + "_" + at
         return load_agentcore_config(runtime_name, agent_type=at)
 
+    @staticmethod
+    def _schedule_token(user_id, task_id) -> str:
+        """Per-user token for the my-schedule skill (never the shared HMAC)."""
+        try:
+            from application import schedule_auth
+
+            return schedule_auth.mint_user_token(user_id, task_id or "")
+        except Exception as exc:
+            logger.warning("schedule token not minted: %s", exc)
+            return ""
+
     def build_payload(
         self,
         *,
@@ -140,6 +151,7 @@ class AgentCoreService:
                 "mcp_oauth_tokens": mcp_oauth_tokens or {},
                 "runtime_session_id": runtime_session_id,
                 "task_id": task_id or "",
+                "schedule_token": self._schedule_token(user_id, task_id),
                 "files": files or [],
             }
         )
@@ -255,6 +267,8 @@ class AgentCoreService:
                 payload_log["llm_gateway_key"] = "***"
             if payload_log.get("google_drive_access_token"):
                 payload_log["google_drive_access_token"] = "***"
+            if payload_log.get("schedule_token"):
+                payload_log["schedule_token"] = "***"
             if payload_log.get("notion_access_token"):
                 payload_log["notion_access_token"] = "***"
             if payload_log.get("mcp_oauth_tokens"):
