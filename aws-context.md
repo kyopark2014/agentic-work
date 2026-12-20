@@ -42,7 +42,6 @@ aws-context MCP 설정은 `MCP/aws-context/config.json`이며, parent에서 `sha
 |----------|-------------|------|
 | Managed KB | `agentic-work-managed-kb` | 서비스 관리형 임베딩 (**앱의 유일한 KB**). 문서 본문은 Documents가 **미리 markdown화** |
 | S3 data source | `agentic-work-{user}-s3` | 사용자별 DS (예: `agentic-work-kyopark2014-s3`). **`aclEnabled`는 설치 플래그** (기본 OFF / 데모). prefix=`{user}/documents/markdown/` (+ legacy). Documents Sync 시 자동 생성 |
-| S3 data source | `ob-note-s3` | Obsidian vault: `s3://storage-for-ob-note-…/kyopark2014/vault/` (ACL OFF) |
 | Global ACL | `s3://{bucket}/acl/agentic-work-managed-kb-global-acl.json` | prefix별 ALLOW 이메일 (사용자 추가 시 merge) |
 | Documents 원본 | `{user}/documents/docs/` | OCR 전 원본 PDF 등 (`original_url` 대상) |
 | Documents markdown | `{user}/documents/markdown/` | KB 인제스트 대상 + `{stem}.md.metadata.json` |

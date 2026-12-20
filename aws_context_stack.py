@@ -62,10 +62,6 @@ GLUE_CONNECTION_NAME = "agentic-work-glue-businfo"
 KB_CONNECTION_NAME = "agentic-work-managed-kb"
 MANAGED_KB_ROLE_NAME = f"role-managed-kb-context-for-{project_name}-{region}"
 
-# Obsidian vault (ob-note) S3 data source under agentic-work-managed-kb.
-OB_NOTE_DS_NAME = "ob-note-s3"
-OB_NOTE_USER_SEGMENT = "kyopark2014"
-OB_NOTE_PREFIX = f"{OB_NOTE_USER_SEGMENT}/vault/"
 
 GLUE_DATABASE = "businfo"
 GLUE_TABLE = "businfo"
@@ -319,10 +315,6 @@ def put_inline_policy(
     )
 
 
-def ob_note_bucket_name(account_id: str) -> str:
-    return f"storage-for-ob-note-{account_id}-{region}"
-
-
 def create_managed_kb_role(
     iam, account_id: str, bucket: str, extra_buckets: Optional[List[str]] = None
 ) -> str:
@@ -401,130 +393,6 @@ def create_managed_kb_role(
     )
     time.sleep(5)
     return role_arn
-
-
-def ensure_ob_note_data_source(
-    bedrock_agent,
-    *,
-    kb_id: str,
-    account_id: str,
-    acl_enabled: bool = False,
-) -> str:
-    """Ensure ``ob-note-s3`` DS for ``s3://storage-for-ob-note-…/kyopark2014/vault/``."""
-    bucket = ob_note_bucket_name(account_id)
-    prefixes = [OB_NOTE_PREFIX]
-    desired_cfg = _managed_ds_config(
-        bucket,
-        account_id,
-        prefixes,
-        acl_enabled=acl_enabled,
-        acl_uri="",
-    )
-    listed = bedrock_agent.list_data_sources(knowledgeBaseId=kb_id, maxResults=100)
-    for ds in listed.get("dataSourceSummaries", []):
-        name = ds.get("name") or ""
-        # Accept previous console name used during experiments.
-        if name not in (OB_NOTE_DS_NAME, "data-source-ob-note"):
-            continue
-        status = (ds.get("status") or "").upper()
-        if status in ("DELETING", "DELETE_UNSUCCESSFUL"):
-            logger.info("  Waiting for prior ob-note DS %s (%s)…", name, status)
-            ds_id = ds["dataSourceId"]
-            for _ in range(90):
-                ids = {
-                    x["dataSourceId"]: x
-                    for x in bedrock_agent.list_data_sources(
-                        knowledgeBaseId=kb_id, maxResults=100
-                    ).get("dataSourceSummaries", [])
-                }
-                if ds_id not in ids:
-                    break
-                cur = (ids[ds_id].get("status") or "").upper()
-                if cur not in ("DELETING", "DELETE_UNSUCCESSFUL"):
-                    break
-                time.sleep(10)
-            continue
-        ds_id = ds["dataSourceId"]
-        details = bedrock_agent.get_data_source(
-            knowledgeBaseId=kb_id, dataSourceId=ds_id
-        )["dataSource"]
-        connector = (
-            details.get("dataSourceConfiguration", {})
-            .get("managedKnowledgeBaseConnectorConfiguration", {})
-        )
-        params = connector.get("connectorParameters") or {}
-        if isinstance(params, str):
-            try:
-                params = json.loads(params)
-            except json.JSONDecodeError:
-                params = {}
-        connection = params.get("connectionConfiguration") or {}
-        filters = params.get("filterConfiguration") or {}
-        existing_prefixes = list(filters.get("inclusionPrefixes") or [])
-        bucket_ok = connection.get("bucketName") == bucket
-        prefixes_ok = sorted(existing_prefixes) == sorted(prefixes)
-        has_patterns = bool(filters.get("inclusionPatterns"))
-        existing_acl = params.get("aclEnabled") is True
-        acl_mode_ok = existing_acl == bool(acl_enabled)
-        if bucket_ok and prefixes_ok and not has_patterns and acl_mode_ok:
-            if name != OB_NOTE_DS_NAME:
-                logger.info("  Renaming data source %s → %s", name, OB_NOTE_DS_NAME)
-                try:
-                    bedrock_agent.update_data_source(
-                        knowledgeBaseId=kb_id,
-                        dataSourceId=ds_id,
-                        name=OB_NOTE_DS_NAME,
-                        description=(
-                            f"ob-note vault ({bucket}/{OB_NOTE_PREFIX})"
-                        ),
-                        dataSourceConfiguration=desired_cfg,
-                    )
-                except ClientError as e:
-                    logger.warning(
-                        "  Rename to %s failed (%s); reusing as-is",
-                        OB_NOTE_DS_NAME,
-                        e.response.get("Error", {}).get("Message", e),
-                    )
-            logger.info("  Reusing ob-note data source: %s (%s)", OB_NOTE_DS_NAME, ds_id)
-            wait_data_source_available(bedrock_agent, kb_id, ds_id)
-            return ds_id
-        logger.warning(
-            "  ob-note DS %s mismatch; deleting for recreate", ds_id
-        )
-        bedrock_agent.delete_data_source(knowledgeBaseId=kb_id, dataSourceId=ds_id)
-        for _ in range(90):
-            ids = [
-                x["dataSourceId"]
-                for x in bedrock_agent.list_data_sources(
-                    knowledgeBaseId=kb_id, maxResults=100
-                ).get("dataSourceSummaries", [])
-            ]
-            if ds_id not in ids:
-                break
-            time.sleep(10)
-        break
-
-    logger.info(
-        "  Creating ob-note DS %s (bucket=%s prefix=%s acl=%s)",
-        OB_NOTE_DS_NAME,
-        bucket,
-        OB_NOTE_PREFIX,
-        acl_enabled,
-    )
-    resp = bedrock_agent.create_data_source(
-        knowledgeBaseId=kb_id,
-        name=OB_NOTE_DS_NAME,
-        description=f"ob-note vault ({bucket}/{OB_NOTE_PREFIX})",
-        dataDeletionPolicy="RETAIN",
-        dataSourceConfiguration=desired_cfg,
-        vectorIngestionConfiguration={
-            "parsingConfiguration": {"parsingStrategy": "SMART_PARSING"},
-        },
-    )
-    ds_id = resp["dataSource"]["dataSourceId"]
-    logger.info("  ✓ Data source created: %s (%s)", OB_NOTE_DS_NAME, ds_id)
-    wait_data_source_available(bedrock_agent, kb_id, ds_id)
-    return ds_id
 
 
 def wait_kb_active(bedrock_agent, kb_id: str, timeout: int = 600) -> None:
@@ -1426,10 +1294,6 @@ def persist_config(cfg: Dict[str, Any]) -> None:
             "context_knowledge_base_id",
             "context_knowledge_base_arn",
             "context_data_source_id",
-            "ob_note_data_source_id",
-            "ob_note_data_source_name",
-            "ob_note_s3_bucket",
-            "ob_note_s3_prefix",
             "ob_docs_url",
             "context_acl_user",
             "context_docs_prefixes",
@@ -1511,10 +1375,7 @@ def install_aws_context_stack(
     acl_uri = ""
     if acl_on:
         acl_uri = ensure_global_acl_file(c["s3"], bucket, CONTEXT_ACL_USER)
-    ob_bucket = ob_note_bucket_name(account_id)
-    kb_role_arn = create_managed_kb_role(
-        c["iam"], account_id, bucket, extra_buckets=[ob_bucket]
-    )
+    kb_role_arn = create_managed_kb_role(c["iam"], account_id, bucket)
     kb = ensure_managed_kb_with_acl(
         c["bedrock_agent"],
         role_arn=kb_role_arn,
@@ -1524,13 +1385,6 @@ def install_aws_context_stack(
         user_id=CONTEXT_ACL_USER,
         acl_enabled=acl_on,
     )
-    ob_note_ds_id = ensure_ob_note_data_source(
-        c["bedrock_agent"],
-        kb_id=kb["knowledge_base_id"],
-        account_id=account_id,
-        acl_enabled=False,  # vault DS stays open for Context demos
-    )
-
     bus = resolve_businfo(c["glue"], account_id)
     discovery = ensure_catalog_discovery(c["glue"])
     query_table = ensure_businfo_parquet(
@@ -1565,10 +1419,6 @@ def install_aws_context_stack(
         "context_knowledge_base_arn": kb["knowledge_base_arn"],
         "context_data_source_id": kb["data_source_id"],
         "data_source_id": kb["data_source_id"],
-        "ob_note_data_source_id": ob_note_ds_id,
-        "ob_note_data_source_name": OB_NOTE_DS_NAME,
-        "ob_note_s3_bucket": ob_bucket,
-        "ob_note_s3_prefix": OB_NOTE_PREFIX,
         "ob_docs_url": "https://vault.my-agentic-ai.click",
         "context_acl_user": CONTEXT_ACL_USER,
         "context_docs_prefixes": docs_prefixes(CONTEXT_ACL_USER),

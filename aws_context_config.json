@@ -20,8 +20,6 @@
   "context_knowledge_base_arn": "arn:aws:bedrock:us-west-2:262976740991:knowledge-base/UYZLWHH831",
   "context_data_source_id": "P7GZOATIOC",
   "data_source_id": "P7GZOATIOC",
-  "ob_note_data_source_id": "PHSXZSJDT7",
-  "ob_note_data_source_name": "ob-note-s3",
   "ob_note_s3_bucket": "storage-for-ob-note-262976740991-us-west-2",
   "ob_note_s3_prefix": "kyopark2014/vault/",
   "ob_docs_url": "https://vault.my-agentic-ai.click",
