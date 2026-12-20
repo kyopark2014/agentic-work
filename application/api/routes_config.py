@@ -1,9 +1,12 @@
+import ipaddress
 import logging
 import os
 import json
+import socket
+from urllib.parse import urlsplit
 
 import httpx
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 
 try:
@@ -13,7 +16,7 @@ try:
         local_auth_bypass_enabled,
         require_user_id,
     )
-    from application.api.routes_admin import is_admin_user
+    from application.api.routes_admin import is_admin_user, require_admin
     from application.llm_gateway_models import ui_models_for_gateway_ids
 except ImportError:
     import utils
@@ -22,7 +25,7 @@ except ImportError:
         local_auth_bypass_enabled,
         require_user_id,
     )
-    from routes_admin import is_admin_user  # type: ignore
+    from routes_admin import is_admin_user, require_admin  # type: ignore
     from llm_gateway_models import ui_models_for_gateway_ids  # type: ignore
 
 
@@ -128,10 +131,62 @@ def _save_llm_gateway(url: str, key: str | None = None) -> None:
         logger.warning("Failed to sync runtime config.json: %s", exc)
 
 
+def _gateway_allowed_hosts() -> list[str]:
+    """Optional host allowlist (LLM_GATEWAY_ALLOWED_HOSTS, comma separated).
+
+    An entry starting with "." matches any subdomain (".example.com").
+    """
+    raw = os.environ.get("LLM_GATEWAY_ALLOWED_HOSTS", "")
+    return [h.strip().lower() for h in raw.split(",") if h.strip()]
+
+
+def _host_allowed(host: str, allowed: list[str]) -> bool:
+    return any(
+        host == a or (a.startswith(".") and host.endswith(a)) for a in allowed
+    )
+
+
+def _validate_gateway_url(url: str, *, allow_insecure_local: bool = False) -> str:
+    """Return an error message when ``url`` is not an acceptable gateway URL."""
+    try:
+        parts = urlsplit(url)
+        host = (parts.hostname or "").lower()
+        port = parts.port
+    except ValueError:
+        return "올바르지 않은 URL입니다."
+    if parts.username or parts.password:
+        return "URL에 인증 정보를 포함할 수 없습니다."
+    if not host:
+        return "올바르지 않은 URL입니다."
+    if parts.scheme != "https" and not (allow_insecure_local and parts.scheme == "http"):
+        return "https URL만 사용할 수 있습니다."
+    if allow_insecure_local:
+        return ""  # local dev (ALLOW_LOCAL_AUTH_BYPASS): skip host/IP checks
+    allowed = _gateway_allowed_hosts()
+    if allowed and not _host_allowed(host, allowed):
+        return "허용되지 않은 gateway 호스트입니다."
+    try:
+        infos = socket.getaddrinfo(host, port or 443, proto=socket.IPPROTO_TCP)
+    except socket.gaierror:
+        return "호스트를 확인할 수 없습니다."
+    for info in infos:
+        ip = ipaddress.ip_address(info[4][0].split("%")[0])
+        if (
+            ip.is_private
+            or ip.is_loopback
+            or ip.is_link_local
+            or ip.is_reserved
+            or ip.is_multicast
+            or ip.is_unspecified
+        ):
+            return "사설/루프백/링크로컬 주소는 사용할 수 없습니다."
+    return ""
+
+
 def _probe_llm_gateway(url: str, key: str, *, timeout: float = 15.0) -> dict:
     models_url = f"{url.rstrip('/')}/v1/models"
     try:
-        with httpx.Client(timeout=timeout) as client:
+        with httpx.Client(timeout=timeout, follow_redirects=False) as client:
             response = client.get(
                 models_url,
                 headers={"Authorization": f"Bearer {key}"},
@@ -301,13 +356,15 @@ def get_llm_gateway(_user_id: str = Depends(require_user_id)):
 
 @router.post("/llm-gateway/verify")
 def verify_llm_gateway(
+    request: Request,
     body: LlmGatewaySettings | None = None,
-    _user_id: str = Depends(require_user_id),
+    admin_id: str = Depends(require_admin),
 ):
-    """Any logged-in user. Probe gateway /v1/models; save on success.
+    """Admin only. Probe gateway /v1/models; save on success.
 
-    Empty ``key`` in the body keeps the existing stored / env key.
-    The key is never included in the response.
+    Empty ``key`` keeps the stored key, but only when the URL is unchanged:
+    the stored key is never sent to a different URL. The key is never
+    included in the response.
     """
 
     stored_url, stored_key = _llm_gateway_from_config()
@@ -328,7 +385,29 @@ def verify_llm_gateway(
             "ui_models": [],
         }
 
+    url_changed = url != stored_url
+    if url_changed:
+        if not key_provided:
+            return {
+                "ok": False,
+                "message": "URL을 변경하려면 Key도 함께 입력해야 합니다.",
+                "models": [],
+                "ui_models": [],
+            }
+        error = _validate_gateway_url(
+            url, allow_insecure_local=local_auth_bypass_enabled(request)
+        )
+        if error:
+            logger.warning("LLM gateway URL rejected (admin=%s): %s", admin_id, error)
+            return {"ok": False, "message": error, "models": [], "ui_models": []}
+
     result = _probe_llm_gateway(url, key)
     if result.get("ok"):
         _save_llm_gateway(url, key if key_provided else None)
+        logger.info(
+            "LLM gateway config saved by admin=%s url_changed=%s key_updated=%s",
+            admin_id,
+            url_changed,
+            key_provided,
+        )
     return result
