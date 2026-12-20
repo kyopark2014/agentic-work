@@ -1046,23 +1046,23 @@ def create_bedrock_agentcore_policy(config):
             {
                 # Runtime calls Memory data/control APIs for save (CreateEvent) and
                 # recall_memory (Retrieve/List/GetMemoryRecords, GetMemory strategies).
+                # ListActors, ListSessions, DeleteEvent and UpdateMemory are NOT
+                # granted: this role runs LLM-controlled code, and those calls
+                # enumerate every user's actors/sessions or mutate/destroy shared
+                # memory. Per-user isolation of the remaining calls relies on
+                # namespace checks in mcp_memory (see _namespace_belongs_to_actor).
                 "Sid": "AgentCoreMemoryAccess",
                 "Effect": "Allow",
                 "Action": [
                     "bedrock-agentcore:CreateEvent",
                     "bedrock-agentcore:GetEvent",
                     "bedrock-agentcore:ListEvents",
-                    "bedrock-agentcore:DeleteEvent",
                     "bedrock-agentcore:RetrieveMemoryRecords",
                     "bedrock-agentcore:ListMemoryRecords",
                     "bedrock-agentcore:GetMemoryRecord",
-                    "bedrock-agentcore:ListActors",
-                    "bedrock-agentcore:ListSessions",
                     "bedrock-agentcore:GetMemory",
-                    "bedrock-agentcore:UpdateMemory",
                     "bedrock-agentcore:ListMemories",
                     "bedrock-agentcore-control:GetMemory",
-                    "bedrock-agentcore-control:UpdateMemory",
                     "bedrock-agentcore-control:ListMemories",
                 ],
                 "Resource": [
