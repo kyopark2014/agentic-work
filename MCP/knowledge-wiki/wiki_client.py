@@ -22,11 +22,8 @@ from typing import Any
 
 logger = logging.getLogger("knowledge-wiki-mcp")
 
-DEFAULT_ACTOR_ID = (
-    os.environ.get("KNOWLEDGE_WIKI_DEFAULT_ACTOR_ID")
-    or os.environ.get("USE_VAULT_DEFAULT_ACTOR_ID")
-    or "kyopark2014@gmail.com"
-).strip()
+# No default owner: kept as an empty string so tool signatures stay stable.
+DEFAULT_ACTOR_ID = ""
 
 _KIT_CONFIGURED = False
 _S3_PULL_CACHE: dict[str, float] = {}
@@ -37,10 +34,13 @@ def resolve_actor_id(actor_id: str = "") -> str:
     """Resolve wiki owner id.
 
     Knowledge Wiki is per login user (session folder), so keep non-empty
-    local ids like ``ksdyb``. Only fall back to DEFAULT when omitted.
+    local ids like ``ksdyb``. The id is set by the host (never the model);
+    fail closed when it is missing instead of falling back to a default owner.
     """
     raw = (actor_id or "").strip()
-    return raw or DEFAULT_ACTOR_ID
+    if not raw:
+        raise ValueError("actor_id is required (host-provided wiki owner).")
+    return raw
 
 
 def to_json(payload: Any) -> str:

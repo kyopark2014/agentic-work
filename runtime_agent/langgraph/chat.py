@@ -38,6 +38,7 @@ from langchain_core.messages import HumanMessage, AIMessage, ToolMessage, AIMess
 from langchain.mcp import MCPAdapter
 from fastmcp import Client as FastMCPClient
 from mcp.client import advertise as mcp_advertise
+import identity_tool_interceptor
 from tool_interceptor import wrap_mcp_tools
 
 # This host renders MCP Apps (``ui://`` resources in a sandboxed iframe, see
@@ -127,6 +128,9 @@ def update(
     global models, user_id, guardrail_enabled, memory_enabled
     global llm_gateway_enabled, llm_gateway_url, llm_gateway_key
     global google_drive_access_token, notion_access_token, mcp_oauth_tokens
+
+    # Bind MCP tool identity (wiki actor_id, aws-context ACL) to this session.
+    identity_tool_interceptor.set_current_user_id(userId)
 
     if userId != user_id:
         user_id = userId

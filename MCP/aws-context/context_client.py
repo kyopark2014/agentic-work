@@ -122,32 +122,39 @@ def is_acl_enabled(cfg: dict[str, Any] | None = None) -> bool:
 def resolve_acl_user(user_id: str | None = None) -> str | None:
     """Email used for Managed KB ACL filtering (userContext.userId).
 
-    Priority: explicit arg → CONTEXT_ACL_USER / AGENTCORE_USER_ID →
-    config context_acl_user / access_control.acl_user → parent aws_context_config.
+    The principal comes only from the explicit ``user_id`` argument, which the
+    agent runtime overwrites with the authenticated session user. The global
+    fallbacks (CONTEXT_ACL_USER / AGENTCORE_USER_ID / config context_acl_user)
+    would make every caller share one identity, so they are used only for
+    single-user/local runs when CONTEXT_ALLOW_DEFAULT_ACL_USER=1.
     """
-    candidates: list[Any] = [
-        user_id,
-        os.environ.get("CONTEXT_ACL_USER"),
-        os.environ.get("AGENTCORE_USER_ID"),
-    ]
-    cfg = load_config()
-    candidates.append(cfg.get("context_acl_user"))
-    access = cfg.get("access_control")
-    if isinstance(access, dict):
-        candidates.append(access.get("acl_user"))
-
-    # MCP config.json may omit ACL fields; fall back to repo aws_context_config.
-    parent = _REPO_ROOT / "aws_context_config.json"
-    if parent.is_file() and config_path().resolve() != parent.resolve():
-        try:
-            with parent.open(encoding="utf-8") as f:
-                parent_cfg = json.load(f)
-            candidates.append(parent_cfg.get("context_acl_user"))
-            pac = parent_cfg.get("access_control")
-            if isinstance(pac, dict):
-                candidates.append(pac.get("acl_user"))
-        except Exception:
-            pass
+    candidates: list[Any] = [user_id]
+    if os.environ.get("CONTEXT_ALLOW_DEFAULT_ACL_USER", "").strip().lower() in {
+        "1",
+        "true",
+        "yes",
+        "on",
+    }:
+        candidates += [
+            os.environ.get("CONTEXT_ACL_USER"),
+            os.environ.get("AGENTCORE_USER_ID"),
+        ]
+        cfg = load_config()
+        candidates.append(cfg.get("context_acl_user"))
+        access = cfg.get("access_control")
+        if isinstance(access, dict):
+            candidates.append(access.get("acl_user"))
+        parent = _REPO_ROOT / "aws_context_config.json"
+        if parent.is_file() and config_path().resolve() != parent.resolve():
+            try:
+                with parent.open(encoding="utf-8") as f:
+                    parent_cfg = json.load(f)
+                candidates.append(parent_cfg.get("context_acl_user"))
+                pac = parent_cfg.get("access_control")
+                if isinstance(pac, dict):
+                    candidates.append(pac.get("acl_user"))
+            except Exception:
+                pass
 
     for value in candidates:
         text = (str(value).strip() if value is not None else "")
@@ -819,7 +826,7 @@ def kb_retrieve(
         raise RuntimeError(
             "ACL user email required for Managed KB retrieve "
             "(access_control.acl_enabled=true). "
-            "Pass user_id or set context_acl_user / CONTEXT_ACL_USER."
+            "The host must supply the authenticated user_id."
         )
 
     client = bedrock_runtime_client(cfg.get("region"))

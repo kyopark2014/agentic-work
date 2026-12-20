@@ -65,10 +65,8 @@ def user_segment(user_id: str | None) -> str:
 
 
 def resolve_actor_id(actor_id: str = "") -> str:
-    """Wiki owner. Falls back to LLM_WIKI_DEFAULT_ACTOR_ID only when configured."""
-    raw = (actor_id or "").strip() or (
-        os.environ.get("LLM_WIKI_DEFAULT_ACTOR_ID") or ""
-    ).strip()
+    """Wiki owner (host-provided). No default owner: fail closed when missing."""
+    raw = (actor_id or "").strip()
     if not user_segment(raw):
         raise ValueError(
             "actor_id is required (login id of the wiki owner, e.g. 'ksdyb')."

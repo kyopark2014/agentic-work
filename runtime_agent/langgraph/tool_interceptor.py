@@ -35,6 +35,20 @@ def sanitize_tool_args(tool_name: str, args: dict[str, Any]) -> dict[str, Any]:
     return sanitized
 
 
+def _sanitize_input(name: str, input: Any) -> Any:
+    """Sanitize tool arguments for both invocation shapes.
+
+    LangGraph ``ToolNode`` calls ``tool.ainvoke({"name", "args", "id",
+    "type": "tool_call"})``; direct callers pass the bare argument dict. The
+    sanitizers must see the arguments in both cases.
+    """
+    if not isinstance(input, dict):
+        return input
+    if input.get("type") == "tool_call" and isinstance(input.get("args"), dict):
+        return {**input, "args": sanitize_tool_args(name, input["args"])}
+    return sanitize_tool_args(name, input)
+
+
 def wrap_mcp_tools(tools: list) -> list:
     """Wrap tools so registered sanitizers run before invoke/ainvoke.
 
@@ -67,8 +81,7 @@ def wrap_mcp_tools(tools: list) -> list:
             _orig=original_ainvoke,
             **kwargs,
         ):
-            if isinstance(input, dict):
-                input = sanitize_tool_args(_name, input)
+            input = _sanitize_input(_name, input)
             return await _orig(input, config=config, **kwargs)
 
         def invoke(
@@ -79,8 +92,7 @@ def wrap_mcp_tools(tools: list) -> list:
             _orig=original_invoke,
             **kwargs,
         ):
-            if isinstance(input, dict):
-                input = sanitize_tool_args(_name, input)
+            input = _sanitize_input(_name, input)
             return _orig(input, config=config, **kwargs)
 
         try:
@@ -104,6 +116,9 @@ def _register_builtin_sanitizers() -> None:
         lambda name: name.startswith("tavily_"),
         sanitize_tavily_tool_args,
     )
+    from identity_tool_interceptor import register_identity_sanitizers
+
+    register_identity_sanitizers(register_tool_arg_sanitizer)
 
 
 _register_builtin_sanitizers()
