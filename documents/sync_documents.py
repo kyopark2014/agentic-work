@@ -75,13 +75,10 @@ def _session_storage() -> Path:
 def _safe_user(user_id: str) -> str:
     """Match ``application.utils.sanitize_user_path_segment``.
 
-    Login ids are often emails, but uploads/materialize store under the
-    local-part only (``user@domain`` → ``user``). Sync must use the same
+    The full login id (email) is the storage segment. Sync must use the same
     segment or it will fingerprint an empty sibling tree and no-op.
     """
-    raw = (user_id or "").strip() or "default"
-    if "@" in raw:
-        raw = raw.split("@", 1)[0].strip() or "default"
+    raw = ((user_id or "").strip() or "default").lower()
     return (
         raw.replace("/", "_")
         .replace("\\", "_")

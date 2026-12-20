@@ -101,9 +101,8 @@ def _ensure_kit() -> None:
 
     def user_segment(user_id: str | None) -> str:
         raw = (user_id or "default").strip()
-        if "@" in raw:
-            raw = raw.split("@", 1)[0]
-        safe = "".join(c if c.isalnum() or c in "._-" else "_" for c in raw)
+        raw = raw.lower()
+        safe = "".join(c if c.isalnum() or c in "._-@" else "_" for c in raw)
         return safe or "default"
 
     def session_root(user_id: str | None) -> Path:

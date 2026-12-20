@@ -125,10 +125,8 @@ def merge_config_keys(path: Path, updates: Dict[str, Any]) -> None:
 
 
 def storage_user_id(user_id: str = CONTEXT_ACL_USER) -> str:
-    """S3/path segment for *user_id* (email local-part; never contains ``@``)."""
-    user = (user_id or CONTEXT_ACL_USER).strip()
-    if "@" in user:
-        user = user.split("@", 1)[0].strip()
+    """S3/path segment for *user_id* (full login id, lowercased)."""
+    user = (user_id or CONTEXT_ACL_USER).strip().lower()
     return user or "default"
 
 

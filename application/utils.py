@@ -110,18 +110,16 @@ def identity_email(user_id: str | None) -> str | None:
 def sanitize_user_path_segment(user_id: str | None) -> str | None:
     """Return a safe single path segment for per-user workspace folders, or None.
 
-    Login identity may be a full email, but S3/mount paths use the local-part
-    only (``user@domain`` → ``user``) for shorter, URL-safe prefixes.
+    The full login id (email) is used as the segment so that users on different
+    domains never share storage (``user@a.com`` and ``user@b.com`` differ).
     """
     if not user_id:
         return None
     segment = str(user_id).strip()
-    if "@" in segment:
-        segment = segment.split("@", 1)[0].strip()
     # Collapse path separators so user_id cannot escape the intended prefix.
     segment = (
         segment.replace("/", "_").replace("\\", "_").replace("..", "_")
-    )
+    ).lower()
     return segment or None
 
 

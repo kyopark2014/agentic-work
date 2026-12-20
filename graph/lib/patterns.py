@@ -38,7 +38,7 @@ def _sanitize_user_segment(user_id: str) -> str:
     raw = (user_id or "").strip()
     if not raw or (raw.startswith("v1.") and raw.count(".") >= 2) or len(raw) > 128:
         return "default"
-    segment = raw.replace("/", "_").replace("\\", "_").replace("..", "_")
+    segment = raw.replace("/", "_").replace("\\", "_").replace("..", "_").lower()
     return segment or "default"
 
 
