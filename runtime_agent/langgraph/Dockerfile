@@ -36,7 +36,7 @@ RUN pip install python-docx openpyxl reportlab matplotlib pandas finance-datarea
 RUN pip install colorama rich
 # myslide / pptx QA: PPTX edit + SVG→PNG (avoid runtime pip install delays)
 RUN pip install python-pptx cairosvg
-RUN pip install python-dotenv
+RUN pip install python-dotenv cryptography
 
 # LangGraph runtime + graph embedding lib (hybrid wiki search on AgentCore)
 COPY runtime_agent/langgraph/ .

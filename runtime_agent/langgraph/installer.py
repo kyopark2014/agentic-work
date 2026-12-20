@@ -698,6 +698,15 @@ def agent_runtime_name(project_name: str) -> str:
     return project_name.replace("-", "_")
 
 
+def _self_runtime_resource_arns(config) -> list:
+    """This project's own agent runtime (+ endpoints), which only ECS may invoke."""
+    base = (
+        f"arn:aws:bedrock-agentcore:{config['region']}:{config['accountId']}:"
+        f"runtime/{agent_runtime_name(config.get('projectName', 'agentcore'))}"
+    )
+    return [f"{base}*", f"{base}*/runtime-endpoint/*"]
+
+
 def _project_agent_runtime_resource_arns(config) -> list:
     """IAM Resource ARNs limited to this project's AgentCore runtime (+ endpoints).
 
@@ -716,7 +725,10 @@ def _project_agent_runtime_resource_arns(config) -> list:
         base = f"arn:aws:bedrock-agentcore:{region}:{account_id}:runtime/{name}"
         return [f"{base}*", f"{base}*/runtime-endpoint/*"]
 
-    arns = _runtime_arns(runtime_name)
+    # The runtime's own ARN is deliberately NOT granted: tenant code running in
+    # the runtime could otherwise invoke it with a spoofed user_id. Only the ECS
+    # task role invokes it (see also the explicit Deny in the storage policy).
+    arns: list[str] = []
 
     # Remote use-vault MCP (ob-note AgentCore Runtime; use_vault* covers legacy names)
     vault_arn = (config.get("use_vault_mcp_runtime_arn") or "").strip()
@@ -1304,6 +1316,17 @@ def create_bedrock_agentcore_storage_policy(config):
     denied_secret_arns = _runtime_denied_secret_resource_arns(config)
 
     statements = [
+        {
+            # Tenant code runs inside this role; invoking the runtime itself would
+            # let it pass any user_id / session id. ECS is the only caller.
+            "Sid": "DenySelfInvokeAgentRuntime",
+            "Effect": "Deny",
+            "Action": [
+                "bedrock-agentcore:InvokeAgentRuntime",
+                "bedrock-agentcore:InvokeAgentRuntimeWithWebResponse",
+            ],
+            "Resource": _self_runtime_resource_arns(config),
+        },
         {
             # Defense in depth: never allow LiteLLM master / signing keys
             # even if a broader Allow is attached later.
@@ -2730,7 +2753,44 @@ def _agent_runtime_environment_variables(config: dict) -> dict[str, str]:
         value = (config.get(cfg_key) or "").strip()
         if value:
             env[env_key] = value
+
+    # Identity token verification: the runtime gets only the PUBLIC key. Rollout
+    # starts in "observe"; set config["runtime_identity_mode"]="enforce" once the
+    # logs show no "runtime identity check failed" warnings.
+    pubkey = _runtime_identity_public_key(config)
+    if pubkey:
+        env["RUNTIME_IDENTITY_PUBKEY"] = pubkey
+    mode = (config.get("runtime_identity_mode") or "observe").strip().lower()
+    env["RUNTIME_IDENTITY_MODE"] = mode if pubkey else "observe"
     return env
+
+
+def _runtime_identity_public_key(config: dict) -> str:
+    """Ed25519 public key matching application/runtime_identity.py (same derivation)."""
+    import base64
+    import hashlib
+    import hmac
+
+    try:
+        from cryptography.hazmat.primitives import serialization
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+        project = config.get("projectName", "agentcore")
+        secret = boto3.client(
+            "secretsmanager", region_name=config["region"]
+        ).get_secret_value(SecretId=f"{project}/session-signing-key")["SecretString"]
+        seed = hmac.new(
+            secret.strip().encode("utf-8"),
+            b"runtime-identity/ed25519/v1",
+            hashlib.sha256,
+        ).digest()
+        raw = Ed25519PrivateKey.from_private_bytes(seed).public_key().public_bytes(
+            serialization.Encoding.Raw, serialization.PublicFormat.Raw
+        )
+        return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+    except Exception as exc:
+        print(f"Warning: runtime identity public key not derived: {exc}")
+        return ""
 
 
 def update_agent_runtime_func(config, repository_name, agent_runtime_id, image_tag):

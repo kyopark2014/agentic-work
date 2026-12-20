@@ -108,6 +108,17 @@ class AgentCoreService:
             logger.warning("schedule token not minted: %s", exc)
             return ""
 
+    @staticmethod
+    def _identity_token(user_id, runtime_session_id, task_id) -> str:
+        """Signed uid/session binding the runtime verifies (it cannot mint one)."""
+        try:
+            from application import runtime_identity
+
+            return runtime_identity.mint(user_id, runtime_session_id, task_id or "")
+        except Exception as exc:
+            logger.warning("runtime identity token not minted: %s", exc)
+            return ""
+
     def build_payload(
         self,
         *,
@@ -161,6 +172,9 @@ class AgentCoreService:
                 "runtime_session_id": runtime_session_id,
                 "task_id": task_id or "",
                 "schedule_token": self._schedule_token(user_id, task_id),
+                "identity_token": self._identity_token(
+                    user_id, runtime_session_id, task_id
+                ),
                 "files": files or [],
             }
         )
@@ -278,6 +292,8 @@ class AgentCoreService:
                 payload_log["google_drive_access_token"] = "***"
             if payload_log.get("schedule_token"):
                 payload_log["schedule_token"] = "***"
+            if payload_log.get("identity_token"):
+                payload_log["identity_token"] = "***"
             if payload_log.get("notion_access_token"):
                 payload_log["notion_access_token"] = "***"
             if payload_log.get("mcp_oauth_tokens"):
