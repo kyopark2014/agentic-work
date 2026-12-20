@@ -61,11 +61,8 @@ def resolve_ob_note_vault_location(
             bucket = f"storage-for-ob-note-{account}-{region}"
     if not bucket:
         return None
-    # The ob-note service owns this bucket and still keys vaults by the email
-    # local-part; keep that rule here until its vaults are migrated, otherwise
-    # Note Sync would look under an empty full-email prefix.
+    # ob-note keys vaults by the full lowercased login id (no local-part rule).
     segment = utils.sanitize_user_path_segment(user_id) or "default"
-    segment = segment.split("@", 1)[0].strip() or "default"
     prefix = f"{segment}/vault/"
     return bucket, prefix
 
