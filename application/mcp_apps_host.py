@@ -288,8 +288,10 @@ _ALLOWED_TOOLS: dict[str, frozenset[str]] = {
 async def remote_session(server: str, user_id: str | None):
     """Open an MCP ClientSession to a hosted MCP for iframe resource/tool proxying.
 
-    OAuth servers (Notion/Canva) use the user's own token; IAM servers (use-vault) use
-    the ECS task role (SigV4); public servers (excalidraw) need no credentials.
+    OAuth servers (Notion/Canva) use the user's own token; IAM servers use the
+    ECS task role (SigV4). use-vault also needs the per-user VaultUser token,
+    because the runtime no longer signs vault calls with the shared HMAC.
+    Public servers (excalidraw) need no credentials.
     """
     import asyncio
     import importlib
@@ -325,7 +327,17 @@ async def remote_session(server: str, user_id: str | None):
             url, region = await asyncio.to_thread(agentcore_mcp.youtube_advisor_endpoint)
         else:
             url, region = await asyncio.to_thread(agentcore_mcp.use_vault_endpoint)
-        http = create_mcp_http_client(auth=agentcore_mcp.SigV4Auth(region), timeout=None)
+        auth: Any = agentcore_mcp.SigV4Auth(region)
+        if server == "use-vault":
+            from application import runtime_identity
+
+            # Fullscreen / iframe tool calls never pass through the agent runtime,
+            # so ECS mints the same short-lived token the runtime would forward.
+            auth = agentcore_mcp.VaultTokenHeaderAuth(
+                runtime_identity.mint_vault_token(user_id),
+                auth,
+            )
+        http = create_mcp_http_client(auth=auth, timeout=None)
         async with http:
             async with streamable_http_client(url, http_client=http) as streams:
                 async with mcp.ClientSession(streams[0], streams[1]) as session:

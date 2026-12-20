@@ -49,6 +49,35 @@ class SigV4Auth(httpx2.Auth):
         yield request
 
 
+VAULT_TOKEN_HEADER = "X-Amzn-Bedrock-AgentCore-Runtime-Custom-Vault-Token"
+
+
+class VaultTokenHeaderAuth(httpx2.Auth):
+    """Attach the per-user VaultUser token, then let SigV4 sign the final request.
+
+    MCP App iframe calls (fullscreen vault_read, and the rest of the viewer)
+    go through ECS, not the agent runtime. use-vault only accepts that token,
+    so the proxy has to mint and forward it on every request.
+    """
+
+    def __init__(self, token: str, inner: httpx2.Auth):
+        self.token = (token or "").strip()
+        self.inner = inner
+
+    def auth_flow(self, request: httpx2.Request):
+        if not self.token:
+            raise RuntimeError("vault token is required for use-vault MCP")
+        request.headers[VAULT_TOKEN_HEADER] = self.token
+        flow = self.inner.auth_flow(request)
+        try:
+            req = next(flow)
+            while True:
+                response = yield req
+                req = flow.send(response)
+        except StopIteration:
+            return
+
+
 def _config() -> dict[str, Any]:
     try:
         from application import utils
