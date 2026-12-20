@@ -55,7 +55,6 @@ flowchart TB
     AD["aws documentation uvx"]
     TI["trade info stock trend"]
     WF["web_fetch npx"]
-    IG[image generation]
   end
 
   subgraph MCPClient["langchain.mcp"]
@@ -728,7 +727,6 @@ runtime_agent/langgraph/
 ├── mcp_config.py           # 선택된 MCP → stdio subprocess / Gateway URL 매핑
 ├── mcp_server_retrieve.py  # Knowledge Base retrieve MCP
 ├── mcp_server_trade_info.py
-├── mcp_server_image_generation.py
 ├── mcp_retrieve.py         # retrieve MCP 헬퍼
 ├── trade_info.py           # trade info 데이터 로더
 ├── agentcore_sigv4_auth.py # AgentCore Gateway MCP용 SigV4 httpx Auth
@@ -761,7 +759,7 @@ runtime_agent/langgraph/
 | **인증·모델** | `agentcore_sigv4_auth.py`, `bedrock_data_retention.py`, `info.py` | Gateway SigV4, Mantle bearer token, 모델 프로필 |
 | **설정·배포** | `utils.py`, `installer.py`, `config.json` | AWS 리소스 연동, Secrets Manager, Runtime/IAM 배포 |
 
-**MCP 목록 (`mcp.list`)**: knowledge base, aws documentation, trade info, websearch, web_fetch, image generation, tavily, notion, aws-drawio, memory
+**MCP 목록 (`mcp.list`)**: knowledge base, aws documentation, trade info, websearch, web_fetch, tavily, notion, aws-drawio, memory
 
 **Skill 목록 (`skills.list`)**: docx, pdf, pptx, xlsx, skill-creator, seoul-subway, korea-weather, my-schedule, myslide, qa-adviser, …  
 (vault는 로컬 skill이 아니라 **use-vault MCP + Skills over MCP** — `skills-over-mcp.md` 참고)
