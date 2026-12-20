@@ -78,3 +78,34 @@ def mint(
     payload_b64 = _b64e(payload.encode("utf-8"))
     sig = _private_key().sign(payload_b64.encode("ascii"))
     return f"{VERSION}.{payload_b64}.{_b64e(sig)}"
+
+
+VAULT_TOKEN_AUDIENCE = "ob-note-vault"
+VAULT_TOKEN_MAX_AGE_SECONDS = 15 * 60
+
+
+def mint_vault_token(
+    user_id: str, *, max_age_seconds: int = VAULT_TOKEN_MAX_AGE_SECONDS
+) -> str:
+    """Short-lived per-user token ob-note verifies with this key's PUBLIC half.
+
+    The runtime and MCP servers only forward it; none of them can mint one.
+    Same wire format as ``mint`` (``v1.<payload>.<sig>``) but payload is
+    ``{uid, aud, exp}`` and ``aud`` pins it to ob-note, so a runtime-identity
+    token can never be replayed against the vault API (and vice versa).
+    """
+    uid = (user_id or "").strip()
+    if not uid:
+        raise ValueError("user_id required")
+    payload = json.dumps(
+        {
+            "uid": uid,
+            "aud": VAULT_TOKEN_AUDIENCE,
+            "exp": int(time.time()) + int(max_age_seconds),
+        },
+        separators=(",", ":"),
+        ensure_ascii=False,
+    )
+    payload_b64 = _b64e(payload.encode("utf-8"))
+    sig = _private_key().sign(payload_b64.encode("ascii"))
+    return f"{VERSION}.{payload_b64}.{_b64e(sig)}"

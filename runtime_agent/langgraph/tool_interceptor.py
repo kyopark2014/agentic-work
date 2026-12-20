@@ -35,7 +35,22 @@ def sanitize_tool_args(tool_name: str, args: dict[str, Any]) -> dict[str, Any]:
     return sanitized
 
 
-def _sanitize_input(name: str, input: Any) -> Any:
+def _sanitize_args(
+    name: str, args: dict[str, Any], identity_args: tuple[str, ...]
+) -> dict[str, Any]:
+    args = sanitize_tool_args(name, args)
+    if identity_args:
+        # Schema-driven: any tool declaring actor_id/user_id is bound to the
+        # authenticated session user, whatever its name.
+        from identity_tool_interceptor import bind_identity_args
+
+        args = bind_identity_args(name, args, identity_args)
+    return args
+
+
+def _sanitize_input(
+    name: str, input: Any, identity_args: tuple[str, ...] = ()
+) -> Any:
     """Sanitize tool arguments for both invocation shapes.
 
     LangGraph ``ToolNode`` calls ``tool.ainvoke({"name", "args", "id",
@@ -45,8 +60,11 @@ def _sanitize_input(name: str, input: Any) -> Any:
     if not isinstance(input, dict):
         return input
     if input.get("type") == "tool_call" and isinstance(input.get("args"), dict):
-        return {**input, "args": sanitize_tool_args(name, input["args"])}
-    return sanitize_tool_args(name, input)
+        return {
+            **input,
+            "args": _sanitize_args(name, input["args"], identity_args),
+        }
+    return _sanitize_args(name, input, identity_args)
 
 
 def wrap_mcp_tools(tools: list) -> list:
@@ -60,13 +78,13 @@ def wrap_mcp_tools(tools: list) -> list:
     Tavily MCP server load. Use ``object.__setattr__`` and fall back to the
     unwrapped tool if patching still fails.
     """
-    if not _SANITIZERS:
-        return tools
+    from identity_tool_interceptor import identity_args_for_tool
 
     wrapped: list = []
     for tool in tools:
         name = getattr(tool, "name", "") or ""
-        if not any(match(name) for match, _ in _SANITIZERS):
+        identity_args = identity_args_for_tool(tool)
+        if not identity_args and not any(match(name) for match, _ in _SANITIZERS):
             wrapped.append(tool)
             continue
 
@@ -78,10 +96,11 @@ def wrap_mcp_tools(tools: list) -> list:
             config=None,
             *,
             _name=name,
+            _ids=identity_args,
             _orig=original_ainvoke,
             **kwargs,
         ):
-            input = _sanitize_input(_name, input)
+            input = _sanitize_input(_name, input, _ids)
             return await _orig(input, config=config, **kwargs)
 
         def invoke(
@@ -89,10 +108,11 @@ def wrap_mcp_tools(tools: list) -> list:
             config=None,
             *,
             _name=name,
+            _ids=identity_args,
             _orig=original_invoke,
             **kwargs,
         ):
-            input = _sanitize_input(_name, input)
+            input = _sanitize_input(_name, input, _ids)
             return _orig(input, config=config, **kwargs)
 
         try:
