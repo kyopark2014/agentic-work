@@ -9,6 +9,7 @@ from __future__ import annotations
 import logging
 import sys
 
+import caller_identity
 import wiki_client as wiki
 from mcp.server.mcpserver import MCPServer
 from wiki_apps import apps
@@ -46,11 +47,20 @@ kyopark2014@gmail.com. Do not substitute the vault Google email.
    when the user asks to rebuild/distill the knowledge wiki.
 """
 
+
+async def _bind_caller_identity(ctx, call_next):
+    """Verify the forwarded user token for this request before any tool runs."""
+    request = getattr(ctx, "request", None)
+    caller_identity.set_from_headers(getattr(request, "headers", None))
+    return await call_next(ctx)
+
+
 try:
     mcp = MCPServer(
         name="knowledge-wiki",
         instructions=INSTRUCTIONS,
         extensions=[apps, skills],
+        middleware=[_bind_caller_identity],
     )
     logger.info("MCP server initialized (apps + skills)")
 except Exception as e:
@@ -59,7 +69,8 @@ except Exception as e:
 
 
 def _require_actor(actor_id: str = "") -> str:
-    return wiki.resolve_actor_id(actor_id)
+    # The owner comes from the verified user token, not from the model.
+    return wiki.resolve_actor_id(caller_identity.bind_actor(actor_id))
 
 
 def _ok(payload) -> str:

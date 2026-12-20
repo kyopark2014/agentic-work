@@ -2608,9 +2608,14 @@ def load_multiple_mcp_server_parameters(mcp_json: dict):
                         region=config.get("auth_region", "us-west-2"),
                         service=config.get("auth_service", "bedrock-agentcore"),
                     )
-                    if server_name in ("use-vault", "search-note"):
-                        # Forward the ECS-minted per-user vault token; the MCP
-                        # runtime never signs for a user itself.
+                    if server_name in (
+                        "use-vault",
+                        "search-note",
+                        "llm-wiki",
+                        "knowledge-wiki",
+                    ):
+                        # Forward the ECS-minted per-user token; the MCP runtime
+                        # never signs for a user itself.
                         import vault_token_auth
 
                         connection["auth"] = vault_token_auth.VaultTokenAuth(

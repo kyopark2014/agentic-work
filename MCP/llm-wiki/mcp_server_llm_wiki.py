@@ -13,6 +13,7 @@ import os
 import sys
 from typing import Dict, Literal, Optional
 
+import caller_identity
 import llm_wiki_client as wiki
 from mcp.server.mcpserver import MCPServer
 from wiki_skills import skills
@@ -41,8 +42,21 @@ orders. Cite the excerpt `source`. If nothing matches, say so instead of guessin
 an empty graph usually means Settings → Wiki → LLM Wiki → Sync has not finished yet.
 """
 
+
+async def _bind_caller_identity(ctx, call_next):
+    """Verify the forwarded user token for this request before any tool runs."""
+    request = getattr(ctx, "request", None)
+    caller_identity.set_from_headers(getattr(request, "headers", None))
+    return await call_next(ctx)
+
+
 try:
-    mcp = MCPServer(name="llm-wiki", instructions=INSTRUCTIONS, extensions=[skills])
+    mcp = MCPServer(
+        name="llm-wiki",
+        instructions=INSTRUCTIONS,
+        extensions=[skills],
+        middleware=[_bind_caller_identity],
+    )
     logger.info("MCP server initialized (skills)")
 except Exception as e:
     logger.info("Error: %s", e)
@@ -82,6 +96,7 @@ def recall_wiki(
         On error:
             {"status": "error", "content": [{"text": "..."}]}
     """
+    actor_id = caller_identity.bind_actor(actor_id)
     return wiki.recall(question, actor_id=actor_id, mode=mode or "bfs", budget=budget or 2000)
 
 
@@ -111,6 +126,7 @@ def save_to_wiki(
     Returns:
         {"status": "saved"|"skipped", "saved": bool, ...} — "skipped" includes a reason.
     """
+    actor_id = caller_identity.bind_actor(actor_id)
     return wiki.save_note(question, answer, sources=sources, actor_id=actor_id)
 
 

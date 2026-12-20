@@ -7,6 +7,7 @@ import os
 import sys
 from typing import Any
 
+import caller_identity
 import wiki_client as wiki
 from mcp.server.apps import Apps, client_supports_apps
 from mcp.server.mcpserver import Context
@@ -37,7 +38,7 @@ def _load_html() -> str:
 
 
 def _require_actor(actor_id: str = "") -> str:
-    return wiki.resolve_actor_id(actor_id)
+    return wiki.resolve_actor_id(caller_identity.bind_actor(actor_id))
 
 
 def _result(kind: str, payload: Any, text: str | None = None) -> CallToolResult:
