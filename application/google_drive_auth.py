@@ -16,6 +16,11 @@ from typing import Any, Optional
 
 logger = logging.getLogger("google_drive_auth")
 
+try:
+    from application import oauth_token_store
+except ImportError:  # pragma: no cover
+    import oauth_token_store  # type: ignore
+
 DRIVE_SCOPES = (
     "https://www.googleapis.com/auth/drive.readonly",
     "https://www.googleapis.com/auth/drive.file",
@@ -43,35 +48,38 @@ def _now() -> float:
     return time.time()
 
 
+_PROVIDER = "google_drive"
+
+
 def _read(user_id: str) -> dict[str, Any] | None:
-    path = token_path(user_id)
-    if not os.path.isfile(path):
-        return None
     try:
-        with open(path, "r", encoding="utf-8") as f:
-            raw = json.load(f)
-        if isinstance(raw, dict) and (raw.get("access_token") or "").strip():
-            return raw
-    except (OSError, json.JSONDecodeError) as e:
+        raw = oauth_token_store.get(user_id, _PROVIDER)
+        if not raw:
+            raw = oauth_token_store.migrate_legacy_file(
+                user_id, _PROVIDER, token_path(user_id)
+            )
+    except Exception as e:
         logger.warning("Failed to read Google Drive token for %s: %s", user_id, e)
+        return None
+    if isinstance(raw, dict) and (raw.get("access_token") or "").strip():
+        return raw
     return None
 
 
-def _write(user_id: str, data: dict[str, Any]) -> dict[str, Any]:
-    utils = _utils()
-    segment = utils.sanitize_user_path_segment(user_id)
-    if not segment:
-        raise ValueError("Invalid user_id for Google Drive token path")
-    user_dir = os.path.join(utils.SESSION_STORAGE_DIR, segment)
-    os.makedirs(user_dir, exist_ok=True)
+def _remove_legacy_file(user_id: str) -> None:
     path = token_path(user_id)
-    with open(path, "w", encoding="utf-8") as f:
-        json.dump(data, f, indent=2, ensure_ascii=False)
-        f.write("\n")
     try:
-        os.chmod(path, 0o600)
-    except OSError:
-        pass
+        if os.path.isfile(path):
+            os.remove(path)
+    except OSError as e:
+        logger.warning("Failed to remove legacy Google Drive token file: %s", e)
+
+
+def _write(user_id: str, data: dict[str, Any]) -> dict[str, Any]:
+    if not _utils().sanitize_user_path_segment(user_id):
+        raise ValueError("Invalid user_id for Google Drive token")
+    oauth_token_store.put(user_id, _PROVIDER, data)
+    _remove_legacy_file(user_id)
     return data
 
 
@@ -106,13 +114,12 @@ def save_access_token(
 
 
 def clear_token(user_id: str) -> None:
-    path = token_path(user_id)
     try:
-        if os.path.isfile(path):
-            os.remove(path)
-            logger.info("Cleared Google Drive token for %s", user_id)
-    except OSError as e:
+        oauth_token_store.delete(user_id, _PROVIDER)
+        logger.info("Cleared Google Drive token for %s", user_id)
+    except Exception as e:
         logger.warning("Failed to clear Google Drive token for %s: %s", user_id, e)
+    _remove_legacy_file(user_id)
 
 
 def is_token_fresh(record: dict[str, Any] | None, *, skew: int = EXPIRY_SKEW_SECONDS) -> bool:
