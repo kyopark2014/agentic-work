@@ -20,8 +20,6 @@
   "context_knowledge_base_arn": "arn:aws:bedrock:us-west-2:262976740991:knowledge-base/UYZLWHH831",
   "context_data_source_id": "P7GZOATIOC",
   "data_source_id": "P7GZOATIOC",
-  "ob_note_s3_bucket": "storage-for-ob-note-262976740991-us-west-2",
-  "ob_note_s3_prefix": "kyopark2014/vault/",
   "ob_docs_url": "https://vault.my-agentic-ai.click",
   "context_acl_user": "kyopark2014@gmail.com",
   "context_docs_prefixes": [
@@ -66,7 +64,7 @@
   },
   "aws_context_mcp_role": "arn:aws:iam::262976740991:role/role-aws-context-mcp-for-agentic-work-us-west-2",
   "aws_context_mcp_ecr_repository": "aws_context",
-  "aws_context_mcp_image_tag": "20261221095851",
+  "aws_context_mcp_image_tag": "20261221165344",
   "aws_context_mcp_region": "us-west-2",
   "aws_context_mcp_runtime_arn": "arn:aws:bedrock-agentcore:us-west-2:262976740991:runtime/aws_context-mBY96XAo9p",
   "aws_context_mcp_url": "https://bedrock-agentcore.us-west-2.amazonaws.com/runtimes/arn%3Aaws%3Abedrock-agentcore%3Aus-west-2%3A262976740991%3Aruntime%2Faws_context-mBY96XAo9p/invocations?qualifier=DEFAULT"
