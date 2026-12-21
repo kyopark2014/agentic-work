@@ -314,6 +314,11 @@ async def agent_langgraph(payload):
                 file_summaries.append(
                     f"선택한 파일({file_name})의 내용을 요약하면 아래와 같습니다.\n"
                     f"경로: {file_ref}\n\n{summary}"
+                    + (
+                        f"\n\n(원본은 `{file_ref}` 에 있으며 bash/read_file 로 직접 열 수 있습니다.)"
+                        if file_ref.startswith("/mnt/workspace/")
+                        else ""
+                    )
                 )
             message_content = (message_content + "\n\n" if message_content else "") + "\n\n".join(
                 file_summaries

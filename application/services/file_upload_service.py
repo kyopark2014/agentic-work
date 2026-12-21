@@ -126,41 +126,44 @@ def upload_chat_image(
     file_name: str,
     user_id: str | None = None,
 ) -> dict[str, Any]:
-    """Upload ``file_bytes`` to S3 under images/{user_id}/ for chat attachment.
+    """Upload a chat image attachment to the user's workspace upload folder.
+
+    Images go through the same path as Load-files documents
+    (:func:`utils.upload_to_session_upload`), so the agent opens them from
+    ``/mnt/workspace/{user}/upload/{file_name}`` instead of a CloudFront URL.
+    ``url`` carries that workspace path and is what the chat sends in ``files[]``.
 
     Raises:
-        FileUploadServiceError: when the file is empty, S3 upload fails, or
-            the sharing URL is not configured.
+        FileUploadServiceError: when the file is empty or the S3 upload fails.
     """
     if not file_bytes:
         raise FileUploadServiceError(400, "Empty file")
 
     try:
-        upload_result = utils.upload_to_s3(file_bytes, file_name, user_id=user_id)
+        upload_result = utils.upload_to_session_upload(
+            file_bytes, file_name, user_id=user_id
+        )
     except Exception:
         logger.exception("S3 upload failed for file=%s user=%s", file_name, user_id)
         raise FileUploadServiceError(500, "Failed to upload file to S3") from None
     if not upload_result:
         raise FileUploadServiceError(500, "Failed to upload file to S3")
-    if not upload_result.get("url"):
-        raise FileUploadServiceError(
-            500,
-            "File uploaded but sharing URL is not configured",
-        )
 
+    workspace_path = workspace_upload_path(user_id, upload_result["file_name"])
     logger.info(
-        "File upload complete: user=%s file=%s s3_key=%s url=%s",
+        "Image upload complete: user=%s file=%s s3_key=%s workspace=%s",
         user_id,
         file_name,
         upload_result.get("s3_key"),
-        upload_result.get("url"),
+        workspace_path,
     )
 
     return {
         "ok": True,
         "file_name": upload_result["file_name"],
         "s3_key": upload_result["s3_key"],
-        "url": upload_result["url"],
+        "url": workspace_path,
+        "workspace_path": workspace_path,
         "content_type": upload_result.get("content_type"),
     }
 

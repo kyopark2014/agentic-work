@@ -1,3 +1,4 @@
+import os
 import logging
 from typing import Any
 
@@ -15,6 +16,7 @@ logger = logging.getLogger("routes_chat")
 router = APIRouter(prefix="/api/tasks", tags=["chat"])
 
 DEFAULT_IMAGE_PROMPT = "첨부한 이미지를 분석해주세요."
+_IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp", ".gif"}
 DEFAULT_FILE_PROMPT = "첨부한 파일을 분석해주세요."
 
 
@@ -51,12 +53,12 @@ def chat_stream(task_id: str, body: ChatRequest, request: Request):
         raise HTTPException(status_code=400, detail="Invalid file reference")
     prompt = body.prompt.strip()
     if not prompt and files:
-        has_workspace = any(f.startswith("/mnt/workspace/") for f in files)
-        has_image_url = any(not f.startswith("/mnt/workspace/") for f in files)
-        if has_workspace and not has_image_url:
-            prompt = DEFAULT_FILE_PROMPT
-        else:
-            prompt = DEFAULT_IMAGE_PROMPT
+        # Images are workspace paths too; judge by extension, not by prefix.
+        only_images = all(
+            os.path.splitext(f.split("?", 1)[0])[1].lower() in _IMAGE_EXTENSIONS
+            for f in files
+        )
+        prompt = DEFAULT_IMAGE_PROMPT if only_images else DEFAULT_FILE_PROMPT
 
     service = ChatStreamService()
     message_queue, result_holder = service.start_chat_stream(

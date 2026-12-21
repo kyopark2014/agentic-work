@@ -34,8 +34,16 @@ function normalizeText(value: string): string {
   return value.trim().replace(/\s+/g, " ");
 }
 
+const WORKSPACE_IMAGE_RE = /^\/mnt\/workspace\/[^/]+\/upload\/[^/]+\.(?:png|jpe?g|gif|webp)$/i;
+
+/** Chat image attachments live on the workspace mount: show them via the viewer API. */
+function workspaceImageSrc(ref: string): string | null {
+  if (!WORKSPACE_IMAGE_RE.test(ref)) return null;
+  return `/api/files/view/${encodeURIComponent(fileNameFromRef(ref))}`;
+}
+
 function isHttpImageRef(ref: string): boolean {
-  return /^https?:\/\//i.test(ref) || ref.startsWith("blob:");
+  return /^https?:\/\//i.test(ref) || ref.startsWith("blob:") || WORKSPACE_IMAGE_RE.test(ref);
 }
 
 function fileNameFromRef(ref: string): string {
@@ -277,18 +285,21 @@ function AttachmentMedia({ refs }: { refs: string[] }) {
       )}
       {imageUrls.length > 0 && (
         <div className="message-images">
-          {imageUrls.map((url) => (
-            <a
-              key={url}
-              className="message-image-link"
-              href={url}
-              target="_blank"
-              rel="noopener noreferrer"
-              title="클릭하여 새 탭에서 열기"
-            >
-              <img src={url} alt="" />
-            </a>
-          ))}
+          {imageUrls.map((url) => {
+            const src = workspaceImageSrc(url) ?? url;
+            return (
+              <a
+                key={url}
+                className="message-image-link"
+                href={src}
+                target="_blank"
+                rel="noopener noreferrer"
+                title="클릭하여 새 탭에서 열기"
+              >
+                <img src={src} alt="" />
+              </a>
+            );
+          })}
         </div>
       )}
     </>
