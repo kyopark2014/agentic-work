@@ -1,6 +1,6 @@
-"""LLM chat client: LiteLLM gateway first, Bedrock Converse fallback.
+"""LLM chat client: LLM Gateway first, Bedrock Converse fallback.
 
-Gateway path uses OpenAI-compatible /v1 (any LiteLLM model id). When
+Gateway path uses OpenAI-compatible /v1 (any gateway model id). When
 ``application/config.json`` has no llm_gateway_*, falls back to AWS Bedrock
 ``converse`` like ``runtime_agent/langgraph`` (boto3 credential chain).
 """
@@ -20,8 +20,8 @@ from lib.config import (
     llm_gateway_settings,
 )
 
-# Friendly / UI names → LiteLLM gateway model ids (same as application map).
-# Unknown ids are passed through unchanged so any LiteLLM model works.
+# Friendly / UI names → LLM Gateway model ids (same as application map).
+# Unknown ids are passed through unchanged so any gateway model works.
 _MODEL_ALIASES: dict[str, str] = {
     "Claude 5.5 Opus": "claude-opus-5-5",
     "Claude 5.5 Sonnet": "claude-sonnet-5-5",
@@ -82,7 +82,7 @@ _BEDROCK_MODEL_IDS: dict[str, str] = {
 
 
 def resolve_model_id(model: str) -> str:
-    """Map UI / shorthand names to gateway ids; pass LiteLLM ids through."""
+    """Map UI / shorthand names to gateway ids; pass gateway ids through."""
     raw = (model or "").strip()
     if not raw:
         return raw
@@ -199,7 +199,7 @@ def default_model() -> str:
 
 
 def make_client() -> tuple[OpenAI, str]:
-    """Return OpenAI-compatible client pointed at LiteLLM + resolved default model.
+    """Return OpenAI-compatible client pointed at LLM Gateway + resolved default model.
 
     Raises SystemExit if gateway is not configured (use ``chat_json`` for
     automatic Bedrock fallback).
@@ -207,7 +207,7 @@ def make_client() -> tuple[OpenAI, str]:
     gw = llm_gateway_settings()
     if gw is None:
         raise SystemExit(
-            "LiteLLM gateway is not configured.\n"
+            "LLM Gateway is not configured.\n"
             "Set llm_gateway_url / llm_gateway_key in application/config.json,\n"
             "or use chat_json() which falls back to Bedrock Converse."
         )
@@ -243,7 +243,7 @@ def _completion_kwargs(
     if temperature is not None and family not in ("claude",):
         kwargs["temperature"] = temperature
     elif temperature is not None and family == "claude":
-        # Older Claude via LiteLLM often accepts temperature; try only if set
+        # Older Claude via the gateway often accepts temperature; try only if set
         # and not a known-strict id. Prefer omitting for haiku/sonnet/opus 4.x+.
         mid = model.lower()
         if not (
@@ -472,9 +472,9 @@ def _chat_json_once(
     model: str | None = None,
     temperature: float | None = None,
 ) -> dict[str, Any]:
-    """Call LiteLLM gateway, or Bedrock Converse if gateway is unset/fails.
+    """Call LLM Gateway, or Bedrock Converse if gateway is unset/fails.
 
-    ``model`` may be a LiteLLM gateway id (claude-*, gpt-*, …), a UI alias,
+    ``model`` may be a gateway id (claude-*, gpt-*, …), a UI alias,
     or a Bedrock model id when using the Bedrock fallback.
     """
     gw = llm_gateway_settings()

@@ -735,7 +735,7 @@ def _build_ergo_chat(profile: dict, max_output_tokens: int, guardrail_cfg=None):
 
 
 def _build_llm_gateway_chat(profile: dict, max_output_tokens: int):
-    """Build chat model via LiteLLM gateway (ChatAnthropic / ChatOpenAI)."""
+    """Build chat model via LLM Gateway (ChatAnthropic / ChatOpenAI)."""
     settings = _llm_gateway_settings()
     if not settings:
         logger.warning(
@@ -761,7 +761,7 @@ def _build_llm_gateway_chat(profile: dict, max_output_tokens: int):
         model_kind,
     )
 
-    # Kimi K3 / Amazon Ergo are not on the LiteLLM gateway; get_chat falls through to Bedrock.
+    # Kimi K3 / Amazon Ergo are not on the LLM Gateway; get_chat falls through to Bedrock.
     if model_kind in ("kimi", "ergo"):
         return None
 

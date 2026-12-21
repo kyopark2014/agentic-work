@@ -1,7 +1,7 @@
 """Graphify-style BFS/DFS query over a user's graph.json + source text excerpts.
 
 Start-node selection is hybrid: lexical label/body match plus optional
-LiteLLM embedding similarity (see ``graph_embeddings`` / ``node_embeddings.json``).
+LLM Gateway embedding similarity (see ``graph_embeddings`` / ``node_embeddings.json``).
 """
 
 from __future__ import annotations

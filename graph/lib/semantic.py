@@ -553,7 +553,7 @@ def extract_corpus(
     model: str | None = None,
     parallel: bool = True,
 ) -> dict[str, Any]:
-    """Extract semantic graph from corpus/*.md using LiteLLM + optional file cache.
+    """Extract semantic graph from corpus/*.md using LLM Gateway + optional file cache.
 
     ``artifact_dir`` receives ``.graphify_extract.json`` and ``cache/`` (shared
     with publish output when using session storage ``out/``).

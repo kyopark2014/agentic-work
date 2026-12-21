@@ -3,7 +3,7 @@
 ECS mounts the bucket root at /mnt/app-data.
 Runtime mounts the same bucket root at /mnt/workspace.
 Locally that mount is usually absent; with s3_bucket the S3 API can share
-virtual_key.json with production — but that path is **opt-in**
+app data with production — but that path is **opt-in**
 (``APP_DATA_S3_ENABLE=1``). Default local mode stays disk-only.
 """
 
@@ -114,18 +114,6 @@ def s3_key(*parts: str) -> str:
     if prefix:
         return f"{prefix}/{suffix}" if suffix else prefix
     return suffix
-
-
-def virtual_key_s3_key() -> str:
-    return s3_key("litellm", "virtual_key.json")
-
-
-def persistent_virtual_key_path() -> str:
-    return os.path.join(mount_dir(), "litellm", "virtual_key.json")
-
-
-def working_virtual_key_path() -> str:
-    return os.path.join(working_dir(), "litellm", "virtual_key.json")
 
 
 def _s3_client(region: str):

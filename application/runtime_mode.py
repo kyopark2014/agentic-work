@@ -47,8 +47,7 @@ def run_agent(
 ):
     """Dispatch agent calls to AgentCore runtime only.
 
-    If the user has a LiteLLM virtual key, LLM Gateway is enabled automatically.
-    On missing key / errors, fall back to the caller toggle + shared config key.
+    LLM Gateway follows the caller toggle and the shared config URL/key.
     """
     from application import agentcore_client
     from application import utils as app_utils
@@ -61,26 +60,7 @@ def run_agent(
     gateway_key = ""
     effective_enabled = bool(llm_gateway_enabled)
 
-    try:
-        try:
-            from application import litellm_virtual_key
-        except ImportError:
-            import litellm_virtual_key
-
-        user_key = litellm_virtual_key.get_cached_virtual_key(user_id)
-        if not user_key and litellm_virtual_key.is_email_user_id(user_id):
-            user_key = litellm_virtual_key.resolve_virtual_key_for_email(user_id)
-        if user_key:
-            gateway_key = user_key
-            effective_enabled = True
-            logger.info("LLM Gateway enabled via per-user virtual key for %s", user_id)
-    except Exception as e:
-        logger.warning(
-            "Per-user LiteLLM virtual key unavailable; using existing gateway settings: %s",
-            e,
-        )
-
-    if effective_enabled and not gateway_key:
+    if effective_enabled:
         gateway_key = app_utils.get_llm_gateway_key()
 
     if effective_enabled and not (gateway_url and gateway_key):

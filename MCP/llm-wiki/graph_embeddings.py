@@ -3,7 +3,7 @@
 The web app builds ``node_embeddings.json`` next to ``graph.json`` at Sync time
 (``graph/lib/embeddings.py``, Titan Text Embeddings V2) and mirrors it to S3.
 Here we only load that index and embed the *question* with the same Titan model,
-so the heavy build path (openai / LiteLLM gateway / dotenv) is not needed.
+so the heavy build path (openai / LLM Gateway / dotenv) is not needed.
 
 ``graph_query.query_user_graph`` imports ``find_start_nodes_by_embedding`` from
 this module. Every failure soft-returns ``[]`` (lexical search still works).

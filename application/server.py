@@ -27,7 +27,6 @@ from application.api.routes_schedules import router as schedules_router
 from application.api.routes_mcp_apps import router as mcp_apps_router
 from application.security_headers import SecurityHeadersMiddleware
 from application.task_store import init_db
-from application import litellm_virtual_key as litellm_virtual_key
 
 logging.basicConfig(
     level=logging.INFO,
@@ -57,12 +56,6 @@ _ENABLE_API_DOCS = os.environ.get("ENABLE_API_DOCS", "").strip().lower() in {
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     assert_local_auth_bypass_safe()
-    # Load virtual keys (S3-only when local + s3_bucket; no local file created).
-    try:
-        location = litellm_virtual_key.restore_virtual_key_store()
-        logger.info("LiteLLM virtual key store ready: %s", location)
-    except Exception:
-        logger.exception("Could not restore LiteLLM virtual_key store")
     init_db()
     try:
         from application import schedule_service

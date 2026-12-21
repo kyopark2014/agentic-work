@@ -275,36 +275,14 @@ def _kick_graph_job(user_id: str, *, force: bool = False) -> None:
         logger.exception("Failed to schedule graph job for %s", user_id)
 
 
-def _has_litellm_virtual_key(user_id: str) -> bool:
+def _llm_gateway_ready() -> bool:
+    """True when the shared LLM Gateway URL and key are configured."""
     try:
-        try:
-            from application import litellm_virtual_key
-        except ImportError:
-            import litellm_virtual_key
-
-        return bool(litellm_virtual_key.get_cached_virtual_key(user_id))
+        cfg = utils.load_config()
+        url = (cfg.get("llm_gateway_url") or "").strip()
+        key = utils.get_llm_gateway_key()
+        return bool(url and key)
     except Exception:
-        return False
-
-
-def _ensure_litellm_virtual_key(user_id: str) -> bool:
-    """Provision LiteLLM virtual key for email logins. Returns True when ready."""
-    try:
-        try:
-            from application import litellm_virtual_key
-        except ImportError:
-            import litellm_virtual_key
-
-        if not litellm_virtual_key.is_email_user_id(user_id):
-            return False
-        key = litellm_virtual_key.ensure_virtual_key_on_login(user_id)
-        if key:
-            logger.info("LiteLLM virtual key ready for %s", user_id)
-            return True
-        logger.warning("LiteLLM virtual key not available for %s", user_id)
-        return False
-    except Exception:
-        logger.exception("LiteLLM virtual key provisioning failed for %s", user_id)
         return False
 
 
@@ -344,7 +322,7 @@ def _session_response(
         name=name,
         picture=picture,
         llm_gateway_ready=(
-            _has_litellm_virtual_key(user_id)
+            _llm_gateway_ready()
             if llm_gateway_ready is None
             else llm_gateway_ready
         ),
@@ -400,7 +378,7 @@ def set_session(body: SessionRequest, request: Request, response: Response) -> S
         except Exception:
             logger.exception("Failed to record Google login event")
 
-        gateway_ready = _ensure_litellm_virtual_key(user_id)
+        gateway_ready = _llm_gateway_ready()
         logger.info("Google login success: %s (llm_gateway_ready=%s)", user_id, gateway_ready)
         return _session_response(
             user_id,
@@ -433,7 +411,7 @@ def set_session(body: SessionRequest, request: Request, response: Response) -> S
             task_store.record_login(user_id, method="local")
         except Exception:
             logger.exception("Failed to record local login event")
-        gateway_ready = _ensure_litellm_virtual_key(user_id)
+        gateway_ready = _llm_gateway_ready()
         logger.warning(
             "Local auth bypass login: %s (llm_gateway_ready=%s)",
             user_id,

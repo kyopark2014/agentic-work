@@ -1,8 +1,8 @@
-"""UI model names ↔ LiteLLM gateway model ids."""
+"""UI model names ↔ LLM Gateway model ids."""
 
 from __future__ import annotations
 
-# UI display name → LiteLLM model_name (litellm-guide/install/models.py + gateway /v1/models)
+# UI display name → gateway model id (gateway /v1/models)
 LLM_GATEWAY_MODEL_MAP: dict[str, str] = {
     "Claude 5.5 Opus": "claude-opus-5-5",
     "Claude 5.5 Sonnet": "claude-sonnet-5-5",
@@ -33,7 +33,7 @@ LLM_GATEWAY_MODEL_MAP: dict[str, str] = {
     "Amazon Ergo": "amazon-ergo",
 }
 
-# Shown in the UI even when the LiteLLM gateway does not host them.
+# Shown in the UI even when the LLM Gateway does not host them.
 # Chat routes these through Bedrock (see chat._build_kimi_chat / _build_ergo_chat), not the gateway.
 BEDROCK_DIRECT_UI_MODELS = ("Kimi K3", "Amazon Ergo")
 

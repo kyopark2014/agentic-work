@@ -24,7 +24,6 @@ export const appDataService = {
   async loadBootState(): Promise<{
     config: AppConfig;
     userId: string | null;
-    llmGatewayReady: boolean;
     knowledgeGraphEnabled: boolean;
     graphPattern: string;
   }> {
@@ -35,7 +34,6 @@ export const appDataService = {
       return {
         config,
         userId,
-        llmGatewayReady: Boolean(session?.llm_gateway_ready),
         knowledgeGraphEnabled: session?.knowledge_graph_enabled ?? true,
         graphPattern: session?.graph_pattern || "pattern1",
       };
@@ -140,7 +138,6 @@ export const appDataService = {
   async ensureInitialTask(
     config: AppConfig,
     sort: (tasks: Task[]) => Task[],
-    _llmGatewayReady = false,
   ): Promise<Task> {
     try {
       const latest = sort((await api.listTasks()).tasks);

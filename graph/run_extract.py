@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Extract knowledge graph from corpus/ via LiteLLM or Bedrock.
+"""Extract knowledge graph from corpus/ via LLM Gateway or Bedrock.
 
-Uses OpenAI-compatible LiteLLM gateway when configured; otherwise AWS
+Uses OpenAI-compatible LLM Gateway when configured; otherwise AWS
 Bedrock Converse (boto3 credential chain).
 """
 

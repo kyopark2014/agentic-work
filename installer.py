@@ -1038,9 +1038,9 @@ def ensure_alb_listener_origin_protection(
 
 
 def create_secrets() -> Dict[str, str]:
-    """Create shared Secrets Manager secrets for Tavily, Notion, LiteLLM, ScrapeCreators, Monid, Supadata.
+    """Create shared Secrets Manager secrets for Tavily, Notion, ScrapeCreators, Monid, Supadata.
 
-    Secret names are project-agnostic (tavilyapikey / notionapikey / litellmmapikey /
+    Secret names are project-agnostic (tavilyapikey / notionapikey /
     scrapecreatorsapikey / monidapikey / supadataapikey) so they can be reused across projects in the same AWS
     account/region. Existing secrets are skipped (no overwrite, no re-prompt).
     """
@@ -1060,13 +1060,6 @@ def create_secrets() -> Dict[str, str]:
             "description": "shared secret for notion api key (reusable across projects)",
             "secret_value": {
                 "notion_api_key": ""
-            }
-        },
-        "litellm": {
-            "name": "litellmmapikey",
-            "description": "shared secret for LiteLLM master key (reusable across projects)",
-            "secret_value": {
-                "litellm_master_key": "",
             }
         },
         "scrapecreators": {
@@ -1109,10 +1102,6 @@ def create_secrets() -> Dict[str, str]:
                     logger.info(f"Enter credential of {secret_config['name']} (Notion API Key):")
                     api_key = input(f"Creating {secret_config['name']} - Notion API Key: ").strip()
                     secret_config["secret_value"]["notion_api_key"] = api_key
-                elif key == "litellm":
-                    logger.info(f"Enter credential of {secret_config['name']} (LiteLLM Master Key):")
-                    api_key = input(f"Creating {secret_config['name']} - LiteLLM Master Key: ").strip()
-                    secret_config["secret_value"]["litellm_master_key"] = api_key
                 elif key == "scrapecreators":
                     logger.info(f"Enter credential of {secret_config['name']} (ScrapeCreators API Key):")
                     api_key = input(f"Creating {secret_config['name']} - ScrapeCreators API Key: ").strip()
@@ -1827,9 +1816,8 @@ def _get_ecs_task_inline_policies() -> List[Dict]:
             },
         },
         {
-            # App reads litellmmapikey at login (virtual-key provisioning) and may
-            # fall back to project secrets if ECS-injected env is missing. Login
-            # metrics use PutMetricData into AgenticWork/Application.
+            # App may fall back to project secrets if ECS-injected env is missing.
+            # Login metrics use PutMetricData into AgenticWork/Application.
             "name": f"ecs-task-secrets-metrics-policy-for-{project_name}",
             "document": {
                 "Version": "2012-10-17",
@@ -1839,7 +1827,6 @@ def _get_ecs_task_inline_policies() -> List[Dict]:
                         "Effect": "Allow",
                         "Action": ["secretsmanager:GetSecretValue"],
                         "Resource": [
-                            f"arn:aws:secretsmanager:{region}:{account_id}:secret:litellmmapikey*",
                             f"arn:aws:secretsmanager:{region}:{account_id}:secret:{project_name}/session-signing-key*",
                             f"arn:aws:secretsmanager:{region}:{account_id}:secret:{project_name}/cloudfront-signing-key*",
                             f"arn:aws:secretsmanager:{region}:{account_id}:secret:{project_name}/llm-gateway-key*",
@@ -10475,7 +10462,7 @@ def main():
     deployment_success = False
     
     try:
-        # 0. Create Secrets Manager secrets (Tavily / Notion / LiteLLM Master Key)
+        # 0. Create Secrets Manager secrets (Tavily / Notion / ScrapeCreators / Monid / Supadata)
         create_secrets()
 
         # 1. Create S3 bucket

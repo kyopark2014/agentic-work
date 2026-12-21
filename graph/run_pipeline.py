@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Full standalone pipeline: tasks.db → corpus → LLM extract → out/graph.html.
 
-Does NOT use the Cursor /graphify skill. Requires LiteLLM gateway credentials.
+Does NOT use the Cursor /graphify skill. Requires LLM Gateway credentials.
 
 When --user is set, corpus / graphify-out / out are written under
 {SESSION_STORAGE_DIR}/{user}/graph/ (same root as artifacts & skills).

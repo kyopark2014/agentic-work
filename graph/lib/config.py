@@ -1,4 +1,4 @@
-"""Paths and LiteLLM gateway settings for standalone graph pipeline."""
+"""Paths and LLM Gateway settings for standalone graph pipeline."""
 
 from __future__ import annotations
 
@@ -128,7 +128,7 @@ def load_app_config() -> dict[str, Any]:
 
 
 def llm_gateway_settings() -> dict[str, str] | None:
-    """LiteLLM from application/config.json, then env. None if unavailable."""
+    """LLM Gateway from application/config.json, then env. None if unavailable."""
     load_env()
     cfg = load_app_config()
 
@@ -170,7 +170,7 @@ def graphify_llm_model() -> str:
 
 
 def bedrock_settings() -> dict[str, str]:
-    """Bedrock runtime settings when LiteLLM gateway is not configured.
+    """Bedrock runtime settings when LLM Gateway is not configured.
 
     Uses application/config.json ``region`` and AWS default credential chain
     (same pattern as runtime_agent/langgraph).

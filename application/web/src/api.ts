@@ -246,7 +246,6 @@ export interface SessionInfo {
   user_id: string;
   name?: string | null;
   picture?: string | null;
-  llm_gateway_ready?: boolean;
   knowledge_graph_enabled?: boolean;
   graph_pattern?: GraphPattern | string;
   google_drive_connected?: boolean;

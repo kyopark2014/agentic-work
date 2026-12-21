@@ -1,6 +1,6 @@
 """Node-label embeddings for hybrid document search.
 
-Uses LiteLLM gateway ``/v1/embeddings`` when ``llm_gateway_url`` /
+Uses LLM Gateway ``/v1/embeddings`` when ``llm_gateway_url`` /
 ``llm_gateway_key`` are set; otherwise falls back to Bedrock
 ``amazon.titan-embed-text-v2:0`` (same credential chain as graph LLM).
 """
@@ -22,7 +22,7 @@ from lib.config import bedrock_settings, llm_gateway_settings
 logger = logging.getLogger("graph.embeddings")
 
 INDEX_VERSION = 1
-# LiteLLM gateway id → Bedrock amazon.titan-embed-text-v2:0
+# LLM Gateway id → Bedrock amazon.titan-embed-text-v2:0
 DEFAULT_EMBEDDING_MODEL = "titan-embed-v2"
 BEDROCK_TITAN_V2_MODEL_ID = "amazon.titan-embed-text-v2:0"
 DEFAULT_EMBEDDING_DIM = 1024
@@ -158,7 +158,7 @@ def _embed_texts_bedrock(
 
 
 def embed_texts(texts: list[str], *, model: str | None = None) -> list[list[float]]:
-    """Embed texts via LiteLLM gateway, or Bedrock Titan when gateway is unset."""
+    """Embed texts via LLM Gateway, or Bedrock Titan when gateway is unset."""
     if not texts:
         return []
     model_id = (model or embedding_model()).strip()
@@ -166,7 +166,7 @@ def embed_texts(texts: list[str], *, model: str | None = None) -> list[list[floa
     if gw is not None:
         return _embed_texts_gateway(texts, model=model_id, gw=gw)
     logger.info(
-        "LiteLLM gateway not configured; using Bedrock %s (region=%s)",
+        "LLM Gateway not configured; using Bedrock %s (region=%s)",
         resolve_bedrock_embedding_model_id(model_id),
         bedrock_settings()["region"],
     )

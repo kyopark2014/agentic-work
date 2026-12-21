@@ -4,7 +4,7 @@
 Working directory is ``.session_storage/{user}/documents/llm-wiki`` (graphify-out),
 corpus = Documents OCR markdown ``{user}/documents/markdown``,
 NOT a shared global AGENT_WIKI_DIR. Implements detect → AST → semantic →
-build → HTML/JSON, with LiteLLM/Bedrock semantic extraction via agentic-work
+build → HTML/JSON, with LLM Gateway/Bedrock semantic extraction via agentic-work
 graph/lib.
 
 Usage:
