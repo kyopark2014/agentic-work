@@ -980,7 +980,7 @@ networkConfiguration={"networkMode": "PUBLIC"}
 
 ### 객체 키 규칙
 
-ECS에서 Runtime이 읽어야 하는 파일을 S3 API로 올릴 때는 `session_object_key()`([application/utils.py](./application/utils.py))를 거쳐 `users/{sid}/{user}/...` 형태로 저장합니다. 대상은 `upload/`, `skills/`, `graph/`, `llm-wiki/`, `documents/`입니다. Runtime에서는 `/mnt/workspace/{user}/upload/x`가 `users/{sid}/{user}/upload/x` 객체에 대응합니다([chat.py](./runtime_agent/langgraph/chat.py)).
+ECS에서 Runtime이 읽어야 하는 파일을 S3 API로 올릴 때는 `session_object_key()`([application/utils.py](./application/utils.py))를 거쳐 `users/{sid}/{user}/...` 형태로 저장합니다. 대상은 `upload/`, `skills/`, `llm-wiki/`, `documents/`입니다. Conversation Map 산출물 `{user}/graph/`는 세션 prefix로 올리지 않습니다. Runtime에서는 `/mnt/workspace/{user}/upload/x`가 `users/{sid}/{user}/upload/x` 객체에 대응합니다([chat.py](./runtime_agent/langgraph/chat.py)).
 
 CloudFront로 공개되는 `{user}/artifacts/`, `images/`, `docs/`는 이전과 같이 버킷 루트에 둡니다.
 
