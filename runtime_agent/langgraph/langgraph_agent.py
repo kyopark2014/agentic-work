@@ -291,6 +291,32 @@ def _wait_for_s3_object(
     raise RuntimeError(f"S3 object not visible after put_object: s3://{bucket}/{key}")
 
 
+def _presign_expires_in(requested: int = _ARTIFACT_PRESIGN_GET_EXPIRES) -> int:
+    """Cap GET expiry by the remaining lifetime of temporary AWS credentials."""
+    expires = max(60, int(requested))
+    try:
+        creds = _s3_client_for_presign()._request_signer._credentials
+        expiry = getattr(creds, "_expiry_time", None)
+        if expiry is None:
+            return expires
+        import datetime as _dt
+
+        if getattr(expiry, "tzinfo", None) is None:
+            expiry = expiry.replace(tzinfo=_dt.timezone.utc)
+        remaining = int((expiry - _dt.datetime.now(_dt.timezone.utc)).total_seconds()) - 30
+        if remaining > 0:
+            expires = min(expires, remaining)
+    except Exception:
+        logger.debug("could not read credential expiry for presign", exc_info=True)
+    return max(60, expires)
+
+
+def _content_disposition_attachment(file_name: str) -> str:
+    raw = (file_name or "download").replace('"', "").replace("\r", "").replace("\n", "")
+    ascii_name = raw.encode("ascii", "ignore").decode("ascii").strip(" .") or "download"
+    return f"attachment; filename=\"{ascii_name}\"; filename*=UTF-8''{quote(raw)}"
+
+
 def _presigned_get_url_for_key(
     key: str,
     *,
@@ -302,10 +328,15 @@ def _presigned_get_url_for_key(
         return None
     try:
         s3 = _s3_client_for_presign()
+        file_name = os.path.basename(key.rstrip("/")) or "download"
         return s3.generate_presigned_url(
             ClientMethod="get_object",
-            Params={"Bucket": s3_bucket, "Key": key},
-            ExpiresIn=max(60, int(expires_in)),
+            Params={
+                "Bucket": s3_bucket,
+                "Key": key,
+                "ResponseContentDisposition": _content_disposition_attachment(file_name),
+            },
+            ExpiresIn=_presign_expires_in(expires_in),
             HttpMethod="GET",
         )
     except Exception:
@@ -313,10 +344,70 @@ def _presigned_get_url_for_key(
         return None
 
 
+def _workspace_session_id() -> str:
+    try:
+        return (chat._runtime_session_id() or "").strip()
+    except Exception:
+        return ""
+
+
+def _session_artifact_s3_key(full_path: str) -> str | None:
+    """S3 key of a file on the AgentCore mount: ``users/{sid}/{user}/artifacts/...``."""
+    rel = _workspace_mount_object_key(full_path)
+    if not rel or ".." in rel.split("/"):
+        return None
+    user = _current_user_segment()
+    parts = [p for p in rel.split("/") if p]
+    if not user or len(parts) < 3 or parts[0] != user or parts[1] != "artifacts":
+        return None
+    sid = _workspace_session_id()
+    if not sid or "/" in sid or ".." in sid:
+        return None
+    return _nfc_s3_key(f"users/{sid}/{rel}")
+
+
+def _put_s3_file(s3_bucket: str, key: str, resolved: str) -> int:
+    content_type = utils.get_contents_type(key)
+    if content_type == "no info":
+        content_type = "application/octet-stream"
+    s3 = _s3_client()
+    with open(resolved, "rb") as f:
+        body = f.read()
+    s3.put_object(
+        Bucket=s3_bucket,
+        Key=key,
+        Body=body,
+        ContentType=content_type,
+    )
+    _wait_for_s3_object(s3, bucket=s3_bucket, key=key)
+    logger.info("uploaded artifact to s3://%s/%s (%s bytes)", s3_bucket, key, len(body))
+    return len(body)
+
+
+def _download_s3_key_for_file(full_path: str, published_key: str) -> str:
+    """Prefer the session-mount object; fall back to the published artifacts key."""
+    session_key = _session_artifact_s3_key(full_path)
+    s3_bucket = config.get("s3_bucket")
+    if not session_key or not s3_bucket:
+        return published_key
+    try:
+        _put_s3_file(s3_bucket, session_key, full_path)
+        return session_key
+    except Exception:
+        logger.warning(
+            "session artifact put failed for %s; presigning %s",
+            session_key,
+            published_key,
+            exc_info=True,
+        )
+        return published_key
+
+
 def _assert_key_owned_by_current_user(key: str) -> None:
     """Reject an upload whose key user segment is not the payload user_id.
 
-    Keys are ``{user}/artifacts/...`` or ``artifacts|images|docs/{user}/...``.
+    Keys are ``{user}/artifacts/...``, ``artifacts|images|docs/{user}/...``,
+    or ``users/{sid}/{user}/artifacts/...``.
     The runtime role can write every user's prefix, so the check lives here:
     a path under another user's directory (or no active user) must not publish.
     """
@@ -324,7 +415,18 @@ def _assert_key_owned_by_current_user(key: str) -> None:
     if not user:
         raise PermissionError("Upload rejected: no active user_id for this session.")
     parts = [p for p in (key or "").split("/") if p]
-    if len(parts) >= 3 and parts[1] == "artifacts":
+    if (
+        len(parts) >= 5
+        and parts[0] == "users"
+        and parts[3] == "artifacts"
+    ):
+        owner = parts[2]
+        sid = _workspace_session_id()
+        if not sid or parts[1] != sid:
+            raise PermissionError(
+                "Upload rejected: S3 key does not belong to the current user."
+            )
+    elif len(parts) >= 3 and parts[1] == "artifacts":
         owner = parts[0]
     elif len(parts) >= 2 and parts[0] in ("artifacts", "images", "docs"):
         owner = parts[1]
@@ -364,21 +466,7 @@ def _upload_file_to_project_s3(filepath: str, full_path: str | None = None) -> s
             f"or {{user}}/artifacts/ (got {key!r})"
         )
     _assert_key_owned_by_current_user(key)
-
-    content_type = utils.get_contents_type(key)
-    if content_type == "no info":
-        content_type = "application/octet-stream"
-    s3 = _s3_client()
-    with open(resolved, "rb") as f:
-        body = f.read()
-    s3.put_object(
-        Bucket=s3_bucket,
-        Key=key,
-        Body=body,
-        ContentType=content_type,
-    )
-    _wait_for_s3_object(s3, bucket=s3_bucket, key=key)
-    logger.info("uploaded artifact to s3://%s/%s (%s bytes)", s3_bucket, key, len(body))
+    _put_s3_file(s3_bucket, key, resolved)
     return key
 
 
@@ -389,7 +477,7 @@ def _ensure_artifacts_uploaded(relative_paths: list) -> None:
     put_object so CloudFront and /api/artifacts/view see ``{user}/artifacts/…``
     without waiting for mount→S3 API sync.
     """
-    if not sharing_url or not config.get("s3_bucket"):
+    if not config.get("s3_bucket"):
         return
     for rel in relative_paths:
         try:
@@ -665,36 +753,43 @@ def _touched_artifact_paths(before: dict, after: dict) -> list:
 
 
 def _paths_for_ui(relative_paths: list) -> list:
-    """Return public URLs if sharing_url is set, otherwise absolute local paths.
+    """Return presigned download URLs when S3 is configured, else local paths.
 
-    When sharing_url is set, local artifacts are uploaded to the project S3
-    bucket first so CloudFront keys actually exist.
+    Session-mount artifacts live at ``users/{sid}/{user}/artifacts/...``.
+    CloudFront cookies do not cover that prefix, so the UI gets a presigned GET.
     """
-    if sharing_url:
+    if config.get("s3_bucket"):
         _ensure_artifacts_uploaded(relative_paths)
 
     out = []
     for rel in relative_paths:
+        full = _abs_path_for_snapshot_key(str(rel))
+        if not os.path.isfile(full):
+            full = _resolve_workdir_path(str(rel))
+        published = None
         key = _strip_to_allowed_prefix(str(rel).replace("\\", "/").lstrip("./"))
         if key.startswith(_ALLOWED_S3_PREFIXES) or key in ("artifacts", "images", "docs"):
             for prefix in ("artifacts", "images", "docs"):
                 head = f"{prefix}/"
                 if key == prefix:
-                    key = _s3_key_with_user(prefix, "")
+                    published = _s3_key_with_user(prefix, "")
                     break
                 if key.startswith(head):
-                    key = _s3_key_with_user(prefix, key[len(head) :])
+                    published = _s3_key_with_user(prefix, key[len(head) :])
                     break
-            if sharing_url:
-                out.append(_public_url_for_key(key))
-            else:
-                out.append(_resolve_workdir_path(key))
+        if published and config.get("s3_bucket") and os.path.isfile(full):
+            download_key = _download_s3_key_for_file(full, published)
+            url = _presigned_get_url_for_key(download_key)
+            if url:
+                out.append(url)
+                continue
+        if published and sharing_url:
+            out.append(_public_url_for_key(published))
             continue
-
-        if sharing_url:
+        if sharing_url and not published:
             out.append(_public_url_for_key(str(rel).replace("\\", "/").lstrip("./")))
-        else:
-            out.append(os.path.abspath(os.path.join(WORKING_DIR, rel)))
+            continue
+        out.append(full if os.path.isabs(full) else os.path.abspath(os.path.join(WORKING_DIR, rel)))
     return out
 
 
@@ -1189,38 +1284,35 @@ def upload_file_to_s3(filepath: str) -> str:
         filepath: Absolute path, or a path under artifacts/ (mapped to the
             active user's ARTIFACTS_DIR). Examples:
             'artifacts/report.pdf', ARTIFACTS_DIR + '/report.pdf'.
-            Uploaded object key is {user_id}/artifacts/...
+            Session object key is users/{session-id}/{user_id}/artifacts/...
 
     Returns:
-        Stable View URL (CloudFront; UI rewrites .md/.json/.csv to the in-app
-        viewer) plus a short-lived Download presigned GET URL, or an error.
+        A short-lived presigned Download URL for the session object, or an error.
+        Put that Download URL in the final reply. Do not substitute a CloudFront URL.
     """
     logger.info(f"###### upload_file_to_s3: {filepath} ######")
     try:
-        key = _upload_file_to_project_s3(filepath)
+        published = _upload_file_to_project_s3(filepath)
+        resolved = _resolve_workdir_path(filepath)
+        download_key = _download_s3_key_for_file(resolved, published)
+        download_url = _presigned_get_url_for_key(download_key)
         lines = ["Upload complete."]
-        if sharing_url:
-            view_url = _public_url_for_key(key)
-            lines.append(f"View: {view_url}")
+        if download_url:
+            lines.append(f"Download: {download_url}")
+            lines.append(
+                "Put this Download URL in the final reply as the file link. "
+                "Do not replace it with a CloudFront URL or a local artifacts/ path. "
+                "For images shown in chat (.png/.jpg/.gif/.webp), embed the "
+                "Download URL in markdown: ![alt](Download URL)."
+            )
+        elif sharing_url:
+            lines.append(f"View: {_public_url_for_key(published)}")
         else:
             s3_bucket = config.get("s3_bucket")
             lines.append(
                 "View: "
-                f"{chat.s3_uri_to_console_url(f's3://{s3_bucket}/{key}', config.get('region', 'us-west-2'))}"
+                f"{chat.s3_uri_to_console_url(f's3://{s3_bucket}/{published}', config.get('region', 'us-west-2'))}"
             )
-        download_url = _presigned_get_url_for_key(key)
-        if download_url:
-            lines.append(
-                f"Download (expires in {_ARTIFACT_PRESIGN_GET_EXPIRES}s): {download_url}"
-            )
-        lines.append(
-            "For .md/.json/.csv prefer the View URL in the reply "
-            "(in-app viewer). "
-            "For images shown in chat (.png/.jpg/.gif/.webp), embed the "
-            "Download URL in markdown: ![alt](Download URL). "
-            "Do not put the View URL or a local artifacts/ path in an image. "
-            "Use Download for direct file save as well."
-        )
         return "\n".join(lines)
     except Exception as e:
         return f"Upload failed: {str(e)}"

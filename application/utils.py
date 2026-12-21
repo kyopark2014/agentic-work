@@ -1619,6 +1619,48 @@ def upload_to_s3(
         return None
 
 
+def generate_artifact_presigned_get(
+    s3_key: str,
+    file_name: str | None = None,
+    *,
+    expires_in: int = 3600,
+) -> str | None:
+    """Return a browser GET URL for an artifact object, or None if signing fails."""
+    key = (s3_key or "").lstrip("/")
+    bucket = s3_bucket
+    if not bucket or not key:
+        return None
+    name = (file_name or os.path.basename(key) or "download").replace('"', "").replace("\r", "").replace("\n", "")
+    ascii_name = name.encode("ascii", "ignore").decode("ascii").strip(" .") or "download"
+    disposition = f"attachment; filename=\"{ascii_name}\"; filename*=UTF-8''{quote(name)}"
+    expires = max(60, int(expires_in))
+    try:
+        client = _s3_client_for_presign()
+        creds = client._request_signer._credentials
+        expiry = getattr(creds, "_expiry_time", None)
+        if expiry is not None:
+            from datetime import datetime, timezone
+
+            if getattr(expiry, "tzinfo", None) is None:
+                expiry = expiry.replace(tzinfo=timezone.utc)
+            remaining = int((expiry - datetime.now(timezone.utc)).total_seconds()) - 30
+            if remaining > 0:
+                expires = min(expires, remaining)
+        return client.generate_presigned_url(
+            ClientMethod="get_object",
+            Params={
+                "Bucket": bucket,
+                "Key": key,
+                "ResponseContentDisposition": disposition,
+            },
+            ExpiresIn=max(60, expires),
+            HttpMethod="GET",
+        )
+    except Exception:
+        logger.warning("artifact presigned GET failed for key=%s", key, exc_info=True)
+        return None
+
+
 def _s3_client_for_presign():
     """S3 client for browser-safe regional, virtual-hosted presigned URLs.
 

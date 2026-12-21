@@ -23,7 +23,7 @@ YouTube 영상의 자막을 가져와 **영어·한국어 스크립트 Markdown 
 | `show_translation_blocks` | `pending_translation`일 때 번역할 원문 블록 구간 조회. |
 | `render_transcript` | 빠진 언어의 번역을 적용해 영어+한국어 `markdown`을 완성. |
 
-완성된 `markdown`을 `{ARTIFACTS_DIR}/<video_id>.md`에 저장하고 `upload_file_to_s3`의 View URL로 Markdown viewer를 제공합니다. 채팅에 스크립트 전문을 붙이지 않습니다.
+완성된 `markdown`을 `{ARTIFACTS_DIR}/<video_id>.md`에 저장하고 `upload_file_to_s3`의 Download(presigned) URL을 답변에 넣습니다. 채팅에 스크립트 전문을 붙이지 않습니다.
 
 MCP가 없을 때만 아래 로컬 스크립트 워크플로를 사용합니다.
 
@@ -74,8 +74,8 @@ MCP를 쓰는 경우 `get_transcript` / `render_transcript` 결과의 `markdown`
 
 영어·한국어 스크립트 Markdown을 만든 뒤 **항상** viewer 링크를 제공합니다. 사용자에게 열지 묻지 않습니다.
 
-- `upload_file_to_s3`로 `{ARTIFACTS_DIR}/<video_id>.md`를 올리고(키: `{user_id}/artifacts/...`), 돌려받은 **View URL**을 링크로 제공합니다. `.md` View URL은 Markdown viewer로 열립니다.
-- 답변에는 `스크립트: [Markdown viewer로 보기](View URL)`를 넣습니다.
+- `upload_file_to_s3`로 `{ARTIFACTS_DIR}/<video_id>.md`를 올리고, 돌려받은 **Download(presigned) URL**을 링크로 제공합니다. CloudFront 주소는 넣지 않습니다.
+- 답변에는 `스크립트: [다운로드](Download URL)`를 넣습니다.
 - 채팅에는 스크립트 전문을 붙이지 않고, 요약과 링크만 보여줍니다. 사용자가 일부 구간을 요청하면 그 구간만 인용합니다.
 - 업로드 도구가 없으면 로컬 경로를 알려주고 그 사실을 밝힙니다.
 
@@ -105,7 +105,7 @@ MCP를 쓰는 경우 `get_transcript` / `render_transcript` 결과의 `markdown`
 ```
 ## <영상 제목> — <채널>
 (길이, 자막 언어/자동생성 여부)
-스크립트: [Markdown viewer로 보기](View URL)
+스크립트: [다운로드](Download URL)
 
 ### 한 줄 요약
 ### 핵심 내용        ← 흐름 순서, [m:ss] 타임스탬프

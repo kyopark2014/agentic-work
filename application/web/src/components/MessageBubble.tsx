@@ -58,70 +58,71 @@ function fileNameFromRef(ref: string): string {
 
 const DEFAULT_VAULT_URL = "https://vault.my-agentic-ai.click";
 
+function encodeArtifactRest(rest: string): string {
+  return rest
+    .split("/")
+    .filter(Boolean)
+    .map((part) => encodeURIComponent(part))
+    .join("/");
+}
+
+/** Path under the caller's artifacts folder, from CloudFront, session, or S3 URLs. */
+function artifactRestFromHref(href: string): string | null {
+  try {
+    const url = new URL(href, window.location.origin);
+    const path = decodeURIComponent(url.pathname || "");
+    if (/^\/api\//i.test(path)) return null;
+    const patterns = [
+      /\/users\/[^/]+\/[^/]+\/artifacts\/(.+)$/i,
+      /\/[^/]+\/artifacts\/(.+)$/i,
+      /\/artifacts\/[^/]+\/(.+)$/i,
+      /\/artifacts\/(.+)$/i,
+    ];
+    for (const pattern of patterns) {
+      const match = path.match(pattern);
+      const rest = match?.[1] ? decodeURIComponent(match[1]) : "";
+      if (rest && !rest.includes("..")) return rest;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 /** Rewrite CloudFront/S3 artifact .md/.json/.csv links to the in-app viewer. */
 function resolveArtifactViewerHref(href: string | undefined): string | undefined {
   if (!href) return href;
-  try {
-    const url = new URL(href, window.location.origin);
-    // Keep short-lived S3 presigned GET links as direct downloads.
-    if (
-      url.searchParams.has("X-Amz-Algorithm") ||
-      url.searchParams.has("X-Amz-Signature")
-    ) {
-      return href;
-    }
-    let match = url.pathname.match(
-      /\/[^/]+\/artifacts\/(.+\.(?:md|markdown|json|csv))$/i
-    );
-    if (!match) {
-      match = url.pathname.match(
-        /\/artifacts\/[^/]+\/(.+\.(?:md|markdown|json|csv))$/i
-      );
-    }
-    if (!match) return href;
-    const rest = decodeURIComponent(match[1]);
-    if (!rest || rest.includes("..")) return href;
-    const encoded = rest
-      .split("/")
-      .filter(Boolean)
-      .map((part) => encodeURIComponent(part))
-      .join("/");
-    return `/api/artifacts/view/${encoded}`;
-  } catch {
+  const rest = artifactRestFromHref(href);
+  if (!rest || !/\.(?:md|markdown|json|csv)$/i.test(rest)) return href;
+  return `/api/artifacts/view/${encodeArtifactRest(rest)}`;
+}
+
+/**
+ * File downloads go through the app, which redirects to a fresh presigned GET.
+ * CloudFront URLs and expired runtime presigned URLs both land here.
+ */
+function resolveArtifactDownloadHref(href: string | undefined): string | undefined {
+  if (!href) return href;
+  const rest = artifactRestFromHref(href);
+  if (!rest || /\.(?:md|markdown|json|csv|png|jpe?g|gif|webp)$/i.test(rest)) {
     return href;
   }
+  return `/api/artifacts/download/${encodeArtifactRest(rest)}`;
 }
 
 const ARTIFACT_IMAGE_EXT = String.raw`png|jpe?g|gif|webp`;
 
 /**
- * CloudFront View URLs (`/{user}/artifacts/file.png`) and local `artifacts/file.png`
- * are not loadable in chat <img>. Rewrite them to the session-authenticated media API.
- * Presigned S3 GET links are left as-is.
+ * CloudFront, session-mount, and presigned artifact image URLs are rewritten to
+ * the session-authenticated media API so chat <img> keeps working after expiry.
  */
 function resolveArtifactImageSrc(src: string | undefined): string | undefined {
   if (!src) return src;
   try {
-    const url = new URL(src, window.location.origin);
-    if (
-      url.searchParams.has("X-Amz-Algorithm") ||
-      url.searchParams.has("X-Amz-Signature")
-    ) {
+    const rest = artifactRestFromHref(src);
+    if (!rest || !new RegExp(`\\.(?:${ARTIFACT_IMAGE_EXT})$`, "i").test(rest)) {
       return src;
     }
-    const path = decodeURIComponent(url.pathname || "");
-    const userArtifact = new RegExp(
-      `^/[^/]+/artifacts/(.+\\.(?:${ARTIFACT_IMAGE_EXT}))$`,
-      "i",
-    );
-    const flatArtifact = new RegExp(
-      `^/artifacts/(.+\\.(?:${ARTIFACT_IMAGE_EXT}))$`,
-      "i",
-    );
-    const match = path.match(userArtifact) || path.match(flatArtifact);
-    if (!match) return src;
-    const rest = match[1];
-    if (!rest || rest.includes("..")) return src;
     const encoded = rest
       .split("/")
       .filter(Boolean)
@@ -212,6 +213,8 @@ function resolveDocumentHref(href: string | undefined): string | undefined {
   if (!href) return href;
   const artifact = resolveArtifactViewerHref(href);
   if (artifact && artifact !== href) return artifact;
+  const download = resolveArtifactDownloadHref(href);
+  if (download && download !== href) return download;
   const vault = resolveVaultNoteHref(href);
   if (vault && vault !== href) return vault;
   const documents = resolveDocumentsViewerHref(href);

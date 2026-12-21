@@ -2529,8 +2529,8 @@ def append_tool_guidance_to_prompt(
             'get_skill_instructions(plugin_name="base", skill_name="my-youtube-advisor")로 '
             "로드하세요. scripts/get_transcript.py나 Bash로 대체하지 마세요. "
             "스크립트는 영어와 한국어를 모두 담은 Markdown으로 만들고 "
-            "ARTIFACTS_DIR에 저장한 뒤 upload_file_to_s3로 올려 View URL을 답변에 넣으세요. "
-            ".md View URL은 Markdown viewer로 열립니다. 채팅에 스크립트 전문을 붙이지 마세요."
+            "ARTIFACTS_DIR에 저장한 뒤 upload_file_to_s3로 올려 Download(presigned) URL을 답변에 넣으세요. "
+            "CloudFront 주소는 넣지 마세요. 채팅에 스크립트 전문을 붙이지 마세요."
         )
 
     if selected & {"korea-weather", "weather"}:

@@ -11,7 +11,7 @@ from urllib.parse import quote
 import boto3
 from botocore.exceptions import ClientError
 from fastapi import APIRouter, HTTPException, Request
-from fastapi.responses import HTMLResponse, Response
+from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
 from application.api.routes_auth import require_user_id
 from application import utils
@@ -57,6 +57,19 @@ def _normalize_artifact_rest(file_path: str, user_id: str) -> str:
         raise HTTPException(status_code=400, detail="Invalid user session")
 
     parts = rest.split("/")
+    # users/{sid}/{user}/artifacts/... → strip session mount prefix
+    if (
+        len(parts) >= 5
+        and parts[0] == "users"
+        and parts[2] == segment
+        and parts[3] == "artifacts"
+    ):
+        from application.agentcore_runtime import workspace_session_id
+
+        if parts[1] != workspace_session_id(user_id):
+            raise HTTPException(status_code=403, detail="Artifact access denied")
+        rest = "/".join(parts[4:])
+        parts = rest.split("/")
     # {user}/artifacts/... → strip prefix
     if len(parts) >= 3 and parts[0] == segment and parts[1] == "artifacts":
         rest = "/".join(parts[2:])
@@ -84,7 +97,16 @@ def _s3_key_for_user_artifact(user_id: str, file_path: str) -> tuple[str, str]:
         raise HTTPException(status_code=400, detail="Invalid user session")
     rest = _normalize_artifact_rest(file_path, user_id)
     basename = os.path.basename(rest)
-    keys = [f"{segment}/artifacts/{rest}", f"artifacts/{segment}/{rest}"]
+    keys: list[str] = []
+    try:
+        from application.agentcore_runtime import workspace_session_id
+
+        sid = workspace_session_id(user_id)
+        if sid:
+            keys.append(f"users/{sid}/{segment}/artifacts/{rest}")
+    except Exception:
+        logger.debug("workspace session id unavailable for artifact lookup", exc_info=True)
+    keys.extend([f"{segment}/artifacts/{rest}", f"artifacts/{segment}/{rest}"])
     bucket = utils.s3_bucket
     if bucket:
         client = boto3.client("s3", region_name=utils.bedrock_region)
@@ -127,10 +149,6 @@ def _ext_of(name: str) -> str:
     return os.path.splitext((name or "").lower())[1]
 
 
-def _is_viewer_name(name: str) -> bool:
-    return _ext_of(name) in _VIEWER_EXTENSIONS
-
-
 def _decode_text(data: bytes) -> str:
     for encoding in ("utf-8-sig", "utf-8", "cp949", "euc-kr"):
         try:
@@ -138,14 +156,6 @@ def _decode_text(data: bytes) -> str:
         except UnicodeDecodeError:
             continue
     return data.decode("utf-8", errors="replace")
-
-
-def _media_type_for_ext(ext: str) -> str:
-    if ext in _JSON_EXTENSIONS:
-        return "application/json; charset=utf-8"
-    if ext in _CSV_EXTENSIONS:
-        return "text/csv; charset=utf-8"
-    return "text/markdown; charset=utf-8"
 
 
 def _content_disposition(file_name: str, *, disposition: str = "attachment") -> str:
@@ -170,8 +180,8 @@ def _topbar_actions(user_id: str, file_path: str, s3_key: str) -> str:
     actions: list[str] = [
         f'<a class="action" href="{html.escape(download_href, quote=True)}">Download</a>',
     ]
-    if utils.sharing_url:
-        raw_url = f"{utils.sharing_url.rstrip('/')}/{quote(s3_key, safe='/')}"
+    raw_url = utils.generate_artifact_presigned_get(s3_key, os.path.basename(s3_key))
+    if raw_url:
         actions.append(
             f'<a class="action" href="{html.escape(raw_url, quote=True)}" '
             f'target="_blank" rel="noopener noreferrer">Raw</a>'
@@ -206,26 +216,13 @@ def view_artifact(file_path: str, request: Request):
 
 @router.get("/download/{file_path:path}")
 def download_artifact(file_path: str, request: Request):
-    """Download an artifact file (markdown/json/csv) as an attachment."""
+    """Redirect to a fresh presigned GET for the caller's artifact."""
     user_id = require_user_id(request)
     s3_key, file_name = _s3_key_for_user_artifact(user_id, file_path)
-    ext = _ext_of(file_name)
-    if not _is_viewer_name(file_name):
-        raise HTTPException(
-            status_code=400,
-            detail="Download via this endpoint supports .md / .markdown / .json / .csv only",
-        )
-
-    data = _read_s3_bytes(s3_key)
-    headers = {
-        "Content-Disposition": _content_disposition(file_name),
-        "Cache-Control": "no-store",
-    }
-    return Response(
-        content=data,
-        media_type=_media_type_for_ext(ext),
-        headers=headers,
-    )
+    url = utils.generate_artifact_presigned_get(s3_key, file_name)
+    if not url:
+        raise HTTPException(status_code=502, detail="Failed to create download URL")
+    return RedirectResponse(url=url, status_code=302, headers={"Cache-Control": "no-store"})
 
 
 @router.get("/media/{file_path:path}")
