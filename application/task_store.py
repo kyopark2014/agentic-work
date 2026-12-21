@@ -3,6 +3,8 @@
 Tables (names derive from the project name; override with env vars):
 
 * ``{project}-tasks``                PK ``user_id``, SK ``task_id``
+                                      Google-login allowlist lives here too:
+                                      ``user_id=APP#allowlist``, ``task_id=META#ids``
 * ``{project}-messages``             PK ``task_id``, SK ``message_id``,
                                       LSI ``task_id-created_at-index`` (chronological order)
 * ``{project}-login-events``         PK ``user_id``, SK ``sk`` (``logged_at#id``)
@@ -131,6 +133,42 @@ def _messages():
 
 def _logins():
     return _resource().Table(login_events_table_name())
+
+
+ALLOWLIST_USER_ID = "APP#allowlist"
+ALLOWLIST_TASK_ID = "META#ids"
+
+
+def get_allowlist_ids() -> list[str] | None:
+    """Return stored allowlist ids, or None when the item has not been created."""
+    item = _tasks().get_item(
+        Key={"user_id": ALLOWLIST_USER_ID, "task_id": ALLOWLIST_TASK_ID},
+        ConsistentRead=True,
+    ).get("Item")
+    if not item:
+        return None
+    raw = item.get("ids") or []
+    if not isinstance(raw, list):
+        return []
+    return [str(x) for x in raw if str(x).strip()]
+
+
+def put_allowlist_ids(ids: list[str], *, create_only: bool = False) -> list[str]:
+    """Replace the allowlist. ``create_only`` seeds only when the item is absent."""
+    ordered = sorted({str(x).strip().lower() for x in ids if str(x).strip()})
+    kwargs: dict[str, Any] = {
+        "Item": {
+            "user_id": ALLOWLIST_USER_ID,
+            "task_id": ALLOWLIST_TASK_ID,
+            "kind": "allowlist",
+            "ids": ordered,
+            "updated_at": _now_iso(),
+        }
+    }
+    if create_only:
+        kwargs["ConditionExpression"] = "attribute_not_exists(user_id)"
+    _tasks().put_item(**kwargs)
+    return ordered
 
 
 def table_specs() -> list[dict[str, Any]]:
@@ -960,6 +998,8 @@ def get_dashboard_stats(*, recent_limit: int = 50, daily_days: int = 14) -> dict
     task_users: dict[str, dict[str, Any]] = {}
     for row in task_rows:
         uid = row["user_id"]
+        if uid == ALLOWLIST_USER_ID:
+            continue
         entry = task_users.setdefault(
             uid,
             {

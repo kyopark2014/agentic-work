@@ -676,7 +676,7 @@ Web UI의 **태스크·메시지·로그인 이력**은 DynamoDB에 저장합니
 
 | 테이블 | PK / SK | 용도 |
 |--------|---------|------|
-| `{projectName}-tasks` | `user_id` / `task_id` | task 메타데이터, `message_count` 카운터 |
+| `{projectName}-tasks` | `user_id` / `task_id` | task 메타데이터, `message_count` 카운터. Google 로그인 허용 목록은 `APP#allowlist` / `META#ids` |
 | `{projectName}-messages` | `task_id` / `message_id` (+ LSI `task_id-created_at-index`) | 메시지 (시간순 조회는 LSI, strongly consistent) |
 | `{projectName}-login-events` | `user_id` / `sk` (`logged_at#id`) | 대시보드용 로그인 이력 |
 
