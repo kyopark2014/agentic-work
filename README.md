@@ -178,8 +178,7 @@ Websearch gateway 는 installer 가 `AGENTCORE_GATEWAY_REGION = "us-west-2"` 에
 1. **VPC** — public/private subnet, security group  
 2. **NAT Gateway** — public subnet 에 생성, private subnet → `private-rt-{project}` 연결  
 3. **VPC Endpoint** — 위 표의 Interface/Gateway Endpoint  
-4. **Agent Runtime VPC** — Runtime 을 private subnet + 전용 SG 로 배포 (`networkMode: VPC`)  
-5. **S3 Files** — 세션 스토리지(NFS)용 mount target  
+4. **Agent Runtime** — `networkMode: PUBLIC`으로 배포합니다. `s3BucketMount`는 VPC가 필요하지 않습니다.  
 
 기존 VPC 를 재사용해도 private subnet 이 이미 있으면 NAT·route table 연결을 **다시 검증·보완**합니다.
 
@@ -355,7 +354,7 @@ if "text/event-stream" in response.get("contentType", ""):
 
 ## 프로젝트 구조
 
-프로젝트는 **Web UI(`application/`)** 와 **LangGraph Agent Runtime(`runtime_agent/langgraph/`)** 으로 나뉩니다. 루트 [installer.py](./installer.py)는 ECS·VPC·Knowledge Base·**S3 Files 세션 스토리지**를 배포하고, [runtime_agent/langgraph/installer.py](./runtime_agent/langgraph/installer.py)는 AgentCore Runtime·ECR·IAM을 배포합니다. UI는 ECS에서 사용자 입력·MCP/Skill·모델 선택과 스트리밍 결과 표시만 담당하고, LLM 추론·MCP·Skill 실행·대화 checkpoint 저장은 AgentCore Runtime 컨테이너에서 수행합니다.
+프로젝트는 **Web UI(`application/`)** 와 **LangGraph Agent Runtime(`runtime_agent/langgraph/`)** 으로 나뉩니다. 루트 [installer.py](./installer.py)는 ECS·VPC·Knowledge Base를 배포하고, [runtime_agent/langgraph/installer.py](./runtime_agent/langgraph/installer.py)는 AgentCore Runtime·ECR·IAM을 배포합니다. UI는 ECS에서 사용자 입력·MCP/Skill·모델 선택과 스트리밍 결과 표시만 담당하고, LLM 추론·MCP·Skill 실행·대화 checkpoint 저장은 AgentCore Runtime 컨테이너에서 수행합니다.
 
 ```text
 Web UI (ECS)                            AgentCore Runtime
@@ -1018,120 +1017,51 @@ Runtime 실행 역할은 세션 컨텍스트 키 `aws:AgentCoreRuntimeSourceSid`
 
 ## Session Storage
 
-AgentCore Runtime에서 대화 context를 유지하려면 **Session Storage**를 사용합니다. 이 프로젝트는 배포 후에도 checkpoint를 유지하기 위해 **Amazon S3 Files**를 `/mnt/workspace`에 마운트하고, LangGraph **AsyncSqliteSaver**가 태스크(`runtime_session_id`)별 SQLite 파일에 대화 이력을 저장합니다. (`s3_files_access_point_arn`이 없으면 managed `sessionStorage` + `PUBLIC` 모드로 fallback합니다.)
+AgentCore Runtime에서 대화 context를 유지하기 위해 LangGraph **AsyncSqliteSaver**가 태스크(`runtime_session_id`)별 SQLite 파일에 대화 이력을 저장합니다. 이력은 **로컬 `/tmp`의 working DB**에서 읽고 쓰며, 요청이 끝날 때마다 **S3 버킷의 `checkpoints/`에 정리한 사본을 올립니다.** microVM이 새로 뜬 뒤(cold start)에는 `/tmp`에 DB가 없으므로 S3에서 복원합니다. 공유 파일시스템(S3 Files, NFS)과 managed `sessionStorage`는 checkpoint에 쓰지 않습니다.
 
-런타임 중에는 NFS/S3 Files 잠금을 피하기 위해 **로컬 working DB**(`/tmp/langgraph-checkpoints/{runtime_session_id}/`)에서 읽고 쓰고, 요청 종료 시 **영속 경로**(`/mnt/workspace/checkpoints/{runtime_session_id}/`)로 복사합니다.
+`/mnt/workspace`는 checkpoint와 별개로, 에이전트가 만드는 파일(업로드, skills, graph 등)을 위한 **세션별 S3 마운트**입니다. ([세션별 파일 격리](#세션별-파일-격리) 참조)
 
-### Runtime 생성 시 filesystem 설정
+### 저장 구조 (working `/tmp` + S3)
 
-[runtime_agent/langgraph/installer.py](./runtime_agent/langgraph/installer.py)의 `create_agent_runtime_func()` / `update_agent_runtime_func()`에서 runtime을 생성·갱신할 때 `/mnt/workspace`를 마운트합니다. (`/mnt/` 하위 경로 필수)
-
-#### S3 Files를 이용하는 경우
-
-- **기본 (S3 Files)**: `s3FilesAccessPoint` + `networkMode: VPC`
-- **fallback**: `sessionStorage` + `networkMode: PUBLIC` (`s3_files_access_point_arn` 없을 때)
-
-아래는 **S3 Files 모드(기본)** 의 전체 `create_agent_runtime` 호출 예시입니다. `config`에는 루트 [installer.py](./installer.py)가 `application/config.json`에 기록한 S3 Files·VPC 키가 들어 있습니다.
-
-```python
-import boto3
-
-client = boto3.client("bedrock-agentcore-control", region_name=config["region"])
-
-response = client.create_agent_runtime(
-    agentRuntimeName=runtime_name,  # 예: langgraph_runtime_langgraph
-    agentRuntimeArtifact={
-        "containerConfiguration": {
-            "containerUri": (
-                f"{config['accountId']}.dkr.ecr.{config['region']}"
-                f".amazonaws.com/{repository_name}:{image_tag}"
-            )
-        }
-    },
-    filesystemConfigurations=[
-        {
-            "s3FilesAccessPoint": {
-                "accessPointArn": config["s3_files_access_point_arn"],
-                "mountPath": "/mnt/workspace",
-            }
-        }
-    ],
-    networkConfiguration={
-        "networkMode": "VPC",
-        "networkModeConfig": {
-            "subnets": config["agent_runtime_vpc_subnets"],
-            "securityGroups": config["agent_runtime_security_groups"],
-        },
-    },
-    roleArn=config["agent_runtime_role"],
-)
-
-print(response["agentRuntimeArn"])
-```
-
-#### Runtime의 Session Storage를 사용하는 경우
-
-Runtime이 가지고 있는 managed session storage만 쓸 때의 형태는 아래와 같습니다. Session Storage는 추가 요청이 없을때에도 2주간 저장되고 세션당 1G까지 저장됩니다. 다만, Runtime 재배포로 version이 업데이트되면, 세션이 초기화되므로, 세션 정보가 애플리케이션의 목적에 중요하다면, S3 Files를 권장합니다.
-
-```python
-response = client.create_agent_runtime(
-    agentRuntimeName=runtime_name,
-    agentRuntimeArtifact={
-        "containerConfiguration": {
-            "containerUri": f"{account_id}.dkr.ecr.{aws_region}.amazonaws.com/{repository_name}:{image_tag}"
-        }
-    },
-    filesystemConfigurations=[
-        {
-            "sessionStorage": {
-                "mountPath": "/mnt/workspace",
-            }
-        }
-    ],
-    networkConfiguration={"networkMode": "PUBLIC"},
-    roleArn=agent_runtime_role,
-)
-```
-
-`update_agent_runtime`에도 **동일한** `filesystemConfigurations`와 `networkConfiguration`을 포함해야 합니다. update 시 누락하면 cold start마다 checkpoint가 사라질 수 있습니다.
-
-### LangGraph checkpointer 연동
-
-기존 `MemorySaver`는 프로세스 메모리에만 저장되어 컨테이너가 재시작되면 history가 사라집니다. [runtime_agent/langgraph/chat.py](./runtime_agent/langgraph/chat.py)의 `ensure_checkpointer()`가 **AsyncSqliteSaver**를 초기화하고, `buildChatAgentWithHistory()`가 이를 checkpointer로 사용합니다.
-
-#### 2-tier checkpoint (working + persistent)
-
-S3 Files·managed `sessionStorage`는 NFS 기반이라 **요청 처리 중 SQLite를 직접 열면 lock 오류**가 날 수 있습니다. 그래서 아래처럼 **로컬 working DB**와 **session storage 영속 DB**를 분리합니다.
+[runtime_agent/langgraph/chat.py](./runtime_agent/langgraph/chat.py)의 `ensure_checkpointer()`가 AsyncSqliteSaver를 초기화하고, `buildChatAgentWithHistory()`가 이를 checkpointer로 사용합니다. 저장·복원은 [runtime_agent/langgraph/checkpoint_s3.py](./runtime_agent/langgraph/checkpoint_s3.py)가 맡습니다.
 
 | 구분 | 경로 | 역할 |
 |------|------|------|
-| **Working (런타임)** | `/tmp/langgraph-checkpoints/{runtime_session_id}/langgraph_checkpoints.sqlite` | invoke 처리 중 LangGraph가 읽고 쓰는 DB |
-| **Persistent (영속)** | `/mnt/workspace/checkpoints/{runtime_session_id}/langgraph_checkpoints.sqlite` | microVM stop/resume·cold start 후 복원용 |
-| **Legacy (session_id 없음)** | `/mnt/workspace/langgraph_checkpoints.sqlite` | `runtime_session_id` 미전달 시 폴백 |
+| **Working (런타임)** | `/tmp/langgraph-checkpoints/{runtime_session_id}/langgraph_checkpoints.sqlite` | invoke 처리 중 LangGraph가 읽고 쓰는 DB. microVM이 살아 있는 동안은 항상 이 파일이 최신입니다. |
+| **Persistent (영속)** | `s3://{bucket}/checkpoints/{user 해시}/{runtime_session_id}/langgraph_checkpoints.sqlite` | cold start 후 복원용. 요청 종료 시 정리한 사본을 올립니다. |
+| **Legacy (session_id 없음)** | 로컬 `LEGACY_CHECKPOINT_DB` | `runtime_session_id`가 전달되지 않을 때만 사용합니다. |
+
+동작 순서는 다음과 같습니다.
+
+1. 요청이 오면 `/tmp`에 working DB가 있는지 봅니다. **있으면 그대로 씁니다.** (S3 사본보다 항상 최신)
+2. 없으면(cold start) S3 객체를 내려받아 `/tmp`에 복원합니다. S3에도 없으면 새 DB를 만듭니다.
+3. 요청이 끝나면 WAL을 flush하고, 오래된 checkpoint를 정리한 사본을 S3에 올립니다.
+
+S3 사본은 `(thread_id, checkpoint_ns)`마다 **가장 최근 checkpoint만** 남깁니다. 앱이 과거 checkpoint로 되돌아가지 않기 때문에, 이력이 쌓여 파일이 수백 MB로 커지는 것을 막습니다. 업로드는 SSE-S3(`AES256`)로 암호화하고, 512 MB를 넘으면 올리지 않습니다.
+
+S3 키에는 사용자 ID의 SHA-256 해시(앞 32자)가 들어갑니다. 사용자가 확인되지 않으면(`agent`, `default`, 빈 값) 키를 만들지 않으므로, **세션 ID만으로는 다른 사용자의 checkpoint를 가리킬 수 없습니다.**
 
 | 구분 | Strands (참고) | LangGraph (본 프로젝트) |
 |------|----------------|-------------------------|
-| 저장소 | `FileSessionManager(storage_dir="/mnt/workspace")` | AsyncSqliteSaver (working `/tmp/...` + persistent `/mnt/workspace/checkpoints/...`) |
+| 저장소 | `FileSessionManager(storage_dir="/mnt/workspace")` | AsyncSqliteSaver (working `/tmp/...` + S3 `checkpoints/...`) |
 | 세션 키 | `session_id` | `config["configurable"]["thread_id"]` = 태스크 `runtime_session_id` |
 
 ```python
 # chat.py — 요약
-SESSION_STORAGE_DIR = os.environ.get("SESSION_STORAGE_DIR", "/mnt/workspace")
-
 def get_checkpoint_db_path() -> str:
     # 런타임 working DB (로컬 디스크)
     return f"/tmp/langgraph-checkpoints/{session_id}/langgraph_checkpoints.sqlite"
 
-def get_persistent_checkpoint_db_path() -> str:
-    # session storage 영속 DB (태스크별)
-    return f"{SESSION_STORAGE_DIR}/checkpoints/{session_id}/langgraph_checkpoints.sqlite"
+def _restore_from_session_storage(working_db: str) -> None:
+    # working DB가 있으면 그대로 사용. 없을 때만 S3에서 내려받는다.
+    if _checkpoint_db_ready(working_db):
+        return
+    checkpoint_s3.restore(session_id, working_db, bucket=..., user_id=user_id)
 
-async def ensure_checkpointer():
-    _restore_from_session_storage(working_db)  # 영속 → working 복원
-    # 기존 DB 있으면 open, 없으면 setup 후 initialize
-
-async def persist_checkpoint_to_session_storage():
-    # WAL flush 후 working → persistent 복사 (요청 종료 시)
+async def persist_checkpoint_to_session_storage() -> None:
+    # WAL flush 후 정리한 사본을 S3에 업로드 (실패해도 예외를 던지지 않음)
+    await conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    await asyncio.to_thread(checkpoint_s3.upload, session_id, working_db, ...)
 ```
 
 [runtime_agent/langgraph/agent.py](./runtime_agent/langgraph/agent.py)는 요청 시작 시 payload의 `runtime_session_id`로 세션을 바인딩하고, `finally`에서 영속화합니다.
@@ -1153,11 +1083,13 @@ finally:
 return workflow.compile(checkpointer=chat.checkpointer)
 ```
 
+#### Runtime IAM
 
+checkpoint 업로드·복원은 마운트가 아니라 S3 API로 하므로, Runtime 실행 역할([runtime_agent/langgraph/installer.py](./runtime_agent/langgraph/installer.py))에 `checkpoints/*`에 대한 `s3:GetObject`/`s3:PutObject`만 허용합니다. `s3:ListBucket`은 주지 않아서 한 세션이 다른 세션의 checkpoint 목록을 볼 수 없습니다. (이 때문에 없는 키는 404가 아니라 403으로 응답되며, 복원 코드는 둘을 같은 "저장된 checkpoint 없음"으로 처리합니다.)
 
 ### 클라이언트 runtimeSessionId
 
-Web UI 클라이언트([application/task_store.py](./application/task_store.py))는 **태스크 생성 시 `runtime_session_id`(UUID)** 를 발급하고, [application/agentcore_client.py](./application/agentcore_client.py)가 `invoke_agent_runtime` 호출마다 동일 ID를 전달합니다.
+Web UI 클라이언트([application/task_store.py](./application/task_store.py))는 **태스크 생성 시 `runtime_session_id`(UUID)** 를 발급하고, [application/agentcore_client.py](./application/agentcore_client.py)가 payload의 `runtime_session_id`로 전달합니다. (AgentCore 헤더의 `runtimeSessionId`는 사용자별 값이며, checkpoint 키와는 별개입니다. [세션 ID 설계](#세션-id-설계) 참조)
 
 ```python
 # task_store.py — create_task()
@@ -1172,15 +1104,14 @@ sequenceDiagram
     participant LG as LangGraph
 
     UI->>Client: task.runtime_session_id, user_id
-    Client->>AC: invoke(runtimeSessionId=task.runtime_session_id)
-    Note over AC: /mnt/workspace 마운트
+    Client->>AC: invoke(payload.runtime_session_id=task.runtime_session_id)
     AC->>LG: set_checkpoint_session_id + ensure_checkpointer
-    LG->>LG: persistent → /tmp working DB 복원
+    LG->>LG: /tmp working DB 확인 (없으면 S3 checkpoints/에서 복원)
     AC->>LG: astream(..., thread_id=runtime_session_id)
     LG->>LG: AsyncSqliteSaver (working DB)
     AC->>LG: persist_checkpoint_to_session_storage
-    LG->>LG: working → /mnt/workspace/checkpoints/{id}/ 복사
-    Client->>AC: 다음 턴 (동일 runtimeSessionId)
+    LG->>LG: 정리한 사본을 S3 checkpoints/{user 해시}/{id}/ 에 업로드
+    Client->>AC: 다음 턴 (동일 runtime_session_id)
     LG->>LG: thread_id로 이전 checkpoint 로드
 ```
 
@@ -1188,259 +1119,31 @@ sequenceDiagram
 
 | 변수 | 기본값 | 설명 |
 |------|--------|------|
-| `SESSION_STORAGE_DIR` | `/mnt/workspace` (마운트 시) | 영속 checkpoint 디렉터리 루트 (`checkpoints/{session_id}/` 하위) |
+| `SESSION_STORAGE_DIR` | `/mnt/workspace` (마운트 시) | 사용자별 작업 디렉터리 루트 (`{user}/artifacts`, `skills` 등). checkpoint 위치와는 무관합니다. |
 
-로컬에서 session storage 없이 실행할 때는 `/mnt/workspace`가 없으면 `runtime_agent/langgraph/.session_storage`를 사용합니다. working DB는 여전히 `/tmp/langgraph-checkpoints/{session_id}/`에 생성됩니다.
+로컬에서 마운트 없이 실행할 때는 `/mnt/workspace`가 없으면 `runtime_agent/langgraph/.session_storage`를 사용합니다. working DB는 항상 `/tmp/langgraph-checkpoints/{session_id}/`에 생성됩니다.
 
 ### 주의사항
 
-- **세션 범위**: Managed `sessionStorage`는 14일 idle·Version 업데이트 시 초기화될 수 있습니다. 이 프로젝트는 **S3 Files**로 `/mnt/workspace`를 영속화하므로 배포 후에도 checkpoint가 유지됩니다. ([S3 Files 활용](#s3-files-활용) 참조)
-- **태스크별 격리**: Web UI 태스크마다 `runtime_session_id`(UUID)가 다르므로 checkpoint 파일도 `checkpoints/{runtime_session_id}/` 아래로 분리됩니다.
+- **배포 후에도 유지됩니다.** checkpoint가 S3에 있으므로 Runtime version을 업데이트해도 복원됩니다. (managed `sessionStorage`는 version 업데이트와 14일 idle 시 초기화되어 이 용도에 맞지 않습니다.)
+- **태스크별 격리**: Web UI 태스크마다 `runtime_session_id`(UUID)가 다르므로 checkpoint도 `checkpoints/{user 해시}/{runtime_session_id}/` 아래로 분리됩니다.
 - **요청마다 agent 재생성**: `agent.py`는 매 요청 `create_agent()`를 호출하지만, `ensure_checkpointer()`가 working DB를 열고 `thread_id`가 같으면 history를 복원합니다.
-- **요청 종료 시 persist 필수**: `persist_checkpoint_to_session_storage()`가 호출되어야 cold start 후 `/mnt/workspace`에서 복원됩니다. `agent.py`의 `finally` 블록에서 자동 호출합니다.
-- **SQLite lock 대응**: `busy_timeout`, 재시도, working/persistent 분리로 NFS lock을 회피합니다. 실패 시 `MemorySaver`로 폴백합니다.
+- **요청 종료 시 persist 필수**: `persist_checkpoint_to_session_storage()`가 호출되어야 cold start 후 S3에서 복원됩니다. `agent.py`의 `finally` 블록에서 자동 호출합니다. 업로드가 실패해도 응답은 막지 않지만, 그 요청의 이력은 cold start 후 사라질 수 있습니다.
+- **SQLite lock 없음**: working DB가 로컬 디스크라 NFS lock 문제가 없습니다. `busy_timeout`과 재시도는 그대로 두었고, DB를 열지 못하면 `MemorySaver`로 폴백합니다.
 - **의존성**: [runtime_agent/langgraph/Dockerfile](./runtime_agent/langgraph/Dockerfile)에 `langgraph-checkpoint-sqlite`, `aiosqlite`가 포함되어 있습니다.
-
-
-
-### S3 Files 활용
-
-Managed `sessionStorage`는 Runtime **Version 업데이트 시 `/mnt/workspace` 데이터가 초기화**됩니다. LangGraph checkpoint를 배포 후에도 유지하려면, 이 프로젝트는 **Amazon S3 Files**를 bring-your-own 파일시스템으로 마운트합니다.
-
-| 항목 | Managed `sessionStorage` | S3 Files `s3FilesAccessPoint` (현재 기본) |
-|------|--------------------------|-------------------------------------------|
-| API 키 | `sessionStorage` | `s3FilesAccessPoint` |
-| Network | `PUBLIC` | `VPC` (private subnet 필수) |
-| Version 업데이트 후 | checkpoint 삭제 | **유지** |
-| 실제 저장소 | AgentCore managed | S3 bucket `agentcore-sessions/` prefix |
-| LangGraph 영속 경로 | `SESSION_STORAGE_DIR/checkpoints/{runtime_session_id}/` | 동일 |
-
-#### 전체 아키텍처
-
-```mermaid
-flowchart TB
-    subgraph root_installer ["installer.py (루트)"]
-        A[create_vpc] --> B[create_s3_files_session_storage]
-        B --> B2[create_s3_files_app_data_storage]
-        B2 --> C[apply_s3_files_config → application/config.json]
-    end
-
-    subgraph s3files_aws ["S3 Files (AWS)"]
-        D[S3 agentcore-sessions/ → Runtime]
-        D2[S3 app-data/ → ECS]
-        E[Session FS + Mount Targets]
-        E2[App-data FS + Mount Targets]
-        F[Session Access Point]
-        F2[App-data Access Point]
-    end
-
-    subgraph runtime_installer ["runtime_agent/langgraph/installer.py"]
-        G[create_agent_runtime]
-        H["s3FilesAccessPoint @ /mnt/workspace"]
-        I["networkMode: VPC"]
-    end
-
-    subgraph runtime_agent ["chat.py / agent.py"]
-        J["working: /tmp/langgraph-checkpoints/{id}/"]
-        K["persist: /mnt/workspace/checkpoints/{id}/"]
-    end
-
-    B --> D
-    B --> E
-    B --> F
-    B2 --> D2
-    B2 --> E2
-    B2 --> F2
-    C --> G
-    G --> H
-    G --> I
-    H --> J
-    H --> K
-    F --> K
-```
-
-#### 배포 흐름 (`installer.py`)
-
-VPC 생성 직후 session FS(`[5.5]`)와 app-data FS(`[5.6]`)를 **멱등**으로 프로비저닝합니다.
-
-1. **`_get_or_create_s3files_sync_role()`** — S3 ↔ NFS 동기화용 IAM role
-2. **Session FS** — `agentcore-sessions/` prefix, Runtime-only FS policy
-3. **App-data FS** — `app-data/` prefix, ECS-only FS policy + 마이그레이션
-4. **Security groups** — runtime/ECS SG ↔ mount target SG, NFS **TCP 2049**
-5. **Access points** — FS별 POSIX `uid/gid: 0/0`
-6. **VPC endpoints** — Bedrock VPC endpoint에 runtime SG 추가
-
-`application/config.json`에 저장되는 키:
-
-```json
-{
-  "s3_files_file_system_id": "fs-xxxxxxxx",
-  "s3_files_access_point_arn": "arn:aws:s3files:...",
-  "s3_files_app_data_file_system_id": "fs-yyyyyyyy",
-  "s3_files_app_data_access_point_arn": "arn:aws:s3files:.../access-point/...",
-  "s3_files_app_data_mount_path": "/mnt/app-data",
-  "agent_runtime_vpc_subnets": ["subnet-aaa", "subnet-bbb"],
-  "agent_runtime_security_groups": ["sg-runtime-xxx"]
-}
-```
-
-#### AgentCore Runtime 연결 (`runtime_agent/langgraph/installer.py`)
-
-`load_config()` → `_merge_application_config()`로 위 키를 runtime `config.json`에 동기화합니다.
-
-```python
-def session_storage_filesystem_configurations(config: dict):
-    access_point_arn = config.get("s3_files_access_point_arn")
-    if access_point_arn:
-        return [{
-            "s3FilesAccessPoint": {
-                "accessPointArn": access_point_arn,
-                "mountPath": "/mnt/workspace",
-            }
-        }]
-    return [{"sessionStorage": {"mountPath": "/mnt/workspace"}}]
-
-def agent_runtime_network_configuration(config: dict):
-    if not config.get("s3_files_access_point_arn"):
-        return {"networkMode": "PUBLIC"}
-    return {
-        "networkMode": "VPC",
-        "networkModeConfig": {
-            "subnets": config["agent_runtime_vpc_subnets"],
-            "securityGroups": config["agent_runtime_security_groups"],
-        },
-    }
-```
-
-`create_bedrock_agentcore_policy()`에 S3 Files mount 권한이 조건부로 추가됩니다. `s3files:GetAccessPoint`는 **access point ARN**을 Resource로 지정해야 `update_agent_runtime` 시 `ValidationException`이 발생하지 않습니다. `s3files:ListMountTargets`도 Runtime 생성·갱신 검증에 필요합니다.
-
-```python
-file_system_arn = f"arn:aws:s3files:{region}:{accountId}:file-system/{file_system_id}"
-
-# Client mount/write (file system ARN + access point condition)
-{
-    "Sid": "S3FilesClientAccess",
-    "Effect": "Allow",
-    "Action": ["s3files:ClientMount", "s3files:ClientWrite"],
-    "Resource": file_system_arn,
-    "Condition": {
-        "ArnEquals": {"s3files:AccessPointArn": "{access_point_arn}"}
-    },
-}
-# GetAccessPoint (access point ARN)
-{
-    "Sid": "S3FilesGetAccessPoint",
-    "Effect": "Allow",
-    "Action": ["s3files:GetAccessPoint"],
-    "Resource": "{access_point_arn}",
-}
-# ListMountTargets (file system ARN)
-{
-    "Sid": "S3FilesListMountTargets",
-    "Effect": "Allow",
-    "Action": ["s3files:ListMountTargets"],
-    "Resource": file_system_arn,
-}
-```
-
-**S3 Files file system policy** — 루트 `installer.py`의 `_ensure_s3files_file_system_policy()`가 file system에 resource-based policy를 설정합니다. 실행 역할 IAM만으로는 NFS 쓰기가 허용되지 않을 수 있습니다.
-
-```python
-{
-    "Effect": "Allow",
-    "Principal": {
-        "AWS": "arn:aws:iam::{accountId}:role/AmazonBedrockAgentCoreRuntimeRoleFor{project_name}"
-    },
-    "Action": ["s3files:ClientMount", "s3files:ClientWrite"],
-    "Condition": {
-        "StringEquals": {"s3files:AccessPointArn": "{access_point_arn}"}
-    },
-}
-```
-
-배포 로그에서 아래 메시지로 S3 Files 모드 적용 여부를 확인할 수 있습니다.
-
-```text
-Session storage: S3 Files access point at /mnt/workspace (VPC mode)
-✓ s3FilesAccessPoint verified: mountPath=/mnt/workspace, arn=arn:aws:s3files:...
-```
-
-#### LangGraph checkpointer 연동
-
-Runtime Agent는 `SESSION_STORAGE_DIR`(기본 `/mnt/workspace`) 아래 **`checkpoints/{runtime_session_id}/`** 에 영속 checkpoint를 저장합니다. 요청 처리 중에는 `/tmp/langgraph-checkpoints/{runtime_session_id}/` working DB를 사용하고, [agent.py](./runtime_agent/langgraph/agent.py) `finally`에서 `persist_checkpoint_to_session_storage()`로 영속 경로에 복사합니다.
-
-```python
-# runtime_agent/langgraph/chat.py
-SESSION_STORAGE_DIR = os.environ.get("SESSION_STORAGE_DIR", "/mnt/workspace")
-
-# 영속 (session storage)
-# /mnt/workspace/checkpoints/{runtime_session_id}/langgraph_checkpoints.sqlite
-
-# working (로컬, 런타임 중)
-# /tmp/langgraph-checkpoints/{runtime_session_id}/langgraph_checkpoints.sqlite
-```
-
-S3 측 경로: `s3://{bucket}/agentcore-sessions/checkpoints/{runtime_session_id}/` (NFS → S3 동기화 지연 ~60초). 레거시 단일 파일 `/mnt/workspace/langgraph_checkpoints.sqlite`는 `runtime_session_id` 없을 때만 사용됩니다.
-
-#### 적용·재배포
-
-```bash
-# 전체 인프라 + S3 Files + Runtime
-cd langgraph-runtime
-python3 installer.py
-
-# Runtime만 S3 Files 모드로 갱신 (config에 S3 Files 키 필요)
-python3 runtime_agent/langgraph/installer.py
-```
-
-기존 Runtime이 `PUBLIC` + `sessionStorage`로 만들어져 있다면, runtime installer 재실행 시 `update_agent_runtime`으로 S3 Files + VPC 모드로 업데이트됩니다.
-
-#### 주의사항
-
-- S3 Files는 **VPC 모드 전용**입니다. SG(2049)·AZ 정렬이 맞지 않으면 invoke 시 HTTP 424가 날 수 있습니다.
-- S3 bucket **versioning은 `Enabled`** 여야 합니다 (`_ensure_s3_bucket_versioning_enabled`).
-- `s3_files_access_point_arn`이 config에 없으면 installer는 **Managed `sessionStorage` + PUBLIC** 으로 fallback합니다.
-- Managed `sessionStorage`는 Version 업데이트·14일 idle 시 checkpoint가 사라질 수 있습니다. 운영 환경에서는 S3 Files 사용을 권장합니다.
-- S3 Files는 NFS 기반이므로 S3 API로 즉시 읽어야 하는 downstream에는 동기화 지연(~60초)을 고려해야 합니다.
-- access point POSIX UID/GID는 컨테이너 실행 사용자와 일치해야 합니다. 현재 구현은 `uid/gid: 0/0`(root)입니다.
-- checkpoint·세션 파일은 버킷 루트가 아니라 **`agentcore-sessions/checkpoints/{runtime_session_id}/`** prefix 아래에 동기화됩니다. 콘솔에서 prefix로 확인하세요.
-- **트러블슈팅**
-  - S3 bucket이 비어 있고 Runtime이 `PUBLIC` + `sessionStorage`이면 S3 Files 마운트가 적용되지 않은 것입니다. `python3 runtime_agent/langgraph/installer.py`로 Runtime을 재배포하세요.
-  - `update_agent_runtime` 시 `Ensure the role has s3files:GetAccessPoint` → 실행 역할 IAM에서 `GetAccessPoint` Resource를 access point ARN으로 분리했는지 확인하세요.
-  - `/mnt/workspace`에 `Permission denied` → `_ensure_s3files_file_system_policy()`가 적용됐는지, `s3files:ClientWrite`가 file system policy에 있는지 확인하세요.
-
-
-
-
-
 
 ### 세션 관리
 
-AgentCore Runtime에서 대화 history를 유지하려면 **`/mnt/workspace` 영속 마운트**(S3 Files 또는 managed `sessionStorage`), **동일한 `runtimeSessionId`**, LangGraph **checkpointer**(working `/tmp` + persistent SQLite)가 함께 동작해야 합니다. 상세 구현은 위 [Session Storage](#session-storage) 및 [S3 Files 활용](#s3-files-활용) 절을 참조합니다.
+AgentCore Runtime에서 대화 history를 유지하려면 **태스크별 `runtime_session_id`**, LangGraph **checkpointer**(working `/tmp` + S3 사본)가 함께 동작해야 합니다. 상세 구현은 위 [Session Storage](#session-storage) 절을 참조합니다. 대화 이력은 `/mnt/workspace`가 아니라 S3 API로 저장하므로, 마운트 설정과는 독립입니다.
 
-#### sessionStorage (managed session storage)
+#### 세션 ID 두 가지
 
-[AWS 문서](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/runtime-filesystem-configurations.html)에 따르면, `sessionStorage`는 **runtimeSessionId마다** 격리된 persistent 디렉터리(`/mnt/workspace` 등)를 제공합니다. agent가 일반 파일 I/O로 쓴 내용은 서비스가 durable storage에 비동기 복제하고, microVM이 stop/resume(cold start)되어도 **같은 `runtimeSessionId`로 invoke하면** 파일 상태가 복원됩니다.
+| ID | 값 | 용도 |
+|----|----|------|
+| AgentCore `runtimeSessionId` (헤더) | 사용자별 고정 HMAC UUID | microVM 세션, `/mnt/workspace` 마운트 prefix |
+| 애플리케이션 `runtime_session_id` (payload) | 태스크마다 `uuid4()` | LangGraph `thread_id`, checkpoint 키, 취소 플래그 |
 
-| 항목 | 내용 |
-|------|------|
-| 설정 위치 | `create_agent_runtime` / `update_agent_runtime`의 `filesystemConfigurations` |
-| mount path | `/mnt/` 하위 1단계 필수 (예: `/mnt/workspace`) |
-| 세션 격리 | `runtimeSessionId`마다 별도 storage (세션 간 공유 불가) |
-| session당 용량 | 최대 1 GB |
-| idle 만료 | **14일**간 invoke 없으면 데이터 삭제 |
-| version 업데이트 | **agent runtime version 변경 시 session data 초기화** |
-
-**stop/resume lifecycle (AWS):**
-
-1. 첫 invoke — microVM 생성, mount path는 빈 디렉터리
-2. agent write — 로컬 파일 시스템에 쓰기, durable storage로 비동기 복제
-3. session stop — microVM 종료, 미 flush 데이터는 graceful shutdown 시 flush
-4. 같은 session resume — 새 microVM에 storage 복원
-
-본 프로젝트는 태스크별로 `/mnt/workspace/checkpoints/{runtime_session_id}/langgraph_checkpoints.sqlite`에 LangGraph checkpoint를 영속 저장합니다. cold start 후 `ensure_checkpointer()` 로그가 `SQLite checkpointer opened (existing)`이면 복원 성공, `SQLite checkpointer initialized`이면 **새 DB 생성(이전 history 없음)** 입니다. 요청 종료 시 `Checkpoint persisted to session storage` 로그로 working → persistent 복사 여부를 확인합니다.
-
-> **중요:** Dockerfile의 `ENV SESSION_STORAGE_DIR=/mnt/workspace`만으로는 영속 storage가 활성화되지 않습니다. **반드시** runtime API에 `filesystemConfigurations`(`sessionStorage` 또는 `s3FilesAccessPoint`)를 설정해야 합니다. `create_agent_runtime`뿐 아니라 **`update_agent_runtime`에도 동일하게 포함**해야 합니다. update 시 누락하면 `get-agent-runtime` 응답에 `filesystemConfigurations`가 없고, cold start마다 checkpoint가 사라집니다.
+같은 사용자의 태스크는 같은 microVM 세션을 공유하지만, checkpoint는 태스크 ID별로 따로 저장되어 대화가 섞이지 않습니다.
 
 #### maxLifetime · idleRuntimeSessionTimeout (lifecycle)
 
@@ -1451,32 +1154,30 @@ AgentCore Runtime에서 대화 history를 유지하려면 **`/mnt/workspace` 영
 | `idleRuntimeSessionTimeout` | 900초 (**15분**) | idle 상태가 이 시간 지속되면 해당 session의 microVM 종료 |
 | `maxLifetime` | 28,800초 (**8시간**) | microVM이 한 번 생성된 뒤 살아 있을 수 있는 **최대 시간** (리셋 불가) |
 
-- idle timeout 도달 → microVM만 종료. sessionStorage가 설정되어 있고 **같은 `runtimeSessionId`**로 다시 invoke하면 storage가 복원되어야 합니다.
-- maxLifetime 도달 → microVM 교체. session 자체는 새 microVM으로 **resume 가능** (문서: *"The session itself can persist beyond this with a new instance provisioned."*)
+- idle timeout 또는 maxLifetime에 도달하면 microVM이 종료되어 `/tmp`의 working DB가 사라집니다. 같은 태스크로 다시 invoke하면 **S3의 checkpoint에서 복원**합니다.
 - idle timer는 **같은 session에 invoke할 때마다 리셋**됩니다.
 
-#### runtimeSessionId (클라이언트)
+#### runtime_session_id (클라이언트)
 
-[application/task_store.py](./application/task_store.py)가 태스크별 `runtime_session_id`를 발급합니다. sessionStorage 복원은 **같은 태스크에서 invoke마다 동일한 `runtimeSessionId`**가 전달될 때만 동작합니다.
+[application/task_store.py](./application/task_store.py)가 태스크별 `runtime_session_id`를 발급합니다. 복원은 **같은 태스크에서 invoke마다 동일한 `runtime_session_id`**가 payload로 전달될 때만 동작합니다.
 
-- 태스크마다 `runtimeSessionId`가 UUID로 격리됨 (`task_store.py`)
+- 태스크마다 `runtime_session_id`가 UUID로 격리됨 (`task_store.py`)
 
 #### 배포·운영 체크리스트
 
-1. `get-agent-runtime`으로 `filesystemConfigurations`에 `sessionStorage` 또는 `s3FilesAccessPoint` 존재 확인
-2. create/update 모두 `/mnt/workspace` mount path 포함
-3. 태스크별 `runtimeSessionId`가 create/invoke·payload `runtime_session_id` 전 구간에서 동일한지 확인
-4. runtime **version 업데이트 직후**에는 session data가 wipe됨 (정상 동작, S3 Files 사용 시 완화)
-5. CloudWatch(`/aws/bedrock-agentcore/runtimes/...`)에서 checkpointer 로그 확인
-   - `Restored checkpoint DB from session storage` — cold start 후 영속 → working 복원
+1. 태스크별 `runtime_session_id`가 payload 전 구간에서 동일한지 확인
+2. Runtime 실행 역할에 `checkpoints/*`의 `s3:GetObject`/`s3:PutObject`가 있는지 확인
+3. Runtime version을 업데이트해도 checkpoint는 S3에 남아 있으므로 복원됩니다.
+4. CloudWatch(`/aws/bedrock-agentcore/runtimes/...`)에서 checkpointer 로그 확인
+   - `Restored checkpoint for session ... from s3://...` — cold start 후 S3 → `/tmp` 복원
+   - `No stored checkpoint for session ...` — S3에 사본이 없음 (첫 요청이거나 업로드 실패)
    - `SQLite checkpointer opened (existing)` / `initialized` — DB 존재 여부
-   - `Checkpoint persisted to session storage` — 요청 종료 시 영속화 성공
+   - `Checkpoint uploaded: s3://...` — 요청 종료 시 업로드 성공
 
 #### 참고 문서
 
 - [File system configurations for AgentCore Runtime](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/runtime-filesystem-configurations.html)
 - [Configure lifecycle settings](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/runtime-lifecycle-settings.html)
-- [AgentCore quotas (session storage limits)](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/bedrock-agentcore-limits.html)
 
 
 ### Context Window Management
@@ -2205,7 +1906,7 @@ python installer.py --skip-docker-build
 
 8. 설치가 완료되면 CloudFront로 접속하여 동작을 확인합니다. Agent를 선택한 후에 적절한 MCP tool을 선택하여 원하는 작업을 수행합니다.
 
-9. 인프라가 더이상 필요없을 때에는 루트 [uninstaller.py](./uninstaller.py)를 이용해 제거합니다. AgentCore Runtime, S3 Files, VPC, ECS, Knowledge Base와 함께 `application/config.json`도 정리됩니다.
+9. 인프라가 더이상 필요없을 때에는 루트 [uninstaller.py](./uninstaller.py)를 이용해 제거합니다. AgentCore Runtime, VPC, ECS, Knowledge Base, ECS app-data용 S3 Files와 함께 `application/config.json`도 정리됩니다.
 
 ```bash
 source .venv/bin/activate
@@ -2402,7 +2103,7 @@ Web UI 세션은 평문 `user_id` 쿠키가 아니라 **HMAC 서명 토큰**입�
 1. **역할 분리** — 배포자(installer 실행 IAM)와 런타임(ECS / AgentCore / KB) 권한을 분리하고, 런타임만 앱이 실제로 호출하는 API로 한정합니다.
 2. **최소 Action** — `bedrock:*`, `s3:*`, `ec2:*` 같은 서비스 와일드카드를 쓰지 않고, Invoke·Retrieve·Get/Put 등 필요한 Action만 허용합니다.
 3. **Resource 스코프** — `Resource: "*"` 대신 프로젝트 S3 버킷, Knowledge Base, Runtime/Gateway ARN, AOSS `collection/*`, Tavily secret 등 **이 배포의 리소스**로 한정합니다.
-4. **조건·Trust 축소** — Gateway·**AgentCore Runtime**은 `SourceAccount`/`SourceArn`, S3 Files는 Access Point ARN condition, ECS Task trust는 `ecs-tasks.amazonaws.com`만 허용합니다. AgentCore Runtime trust는 **account root를 포함하지 않습니다**.
+4. **조건·Trust 축소** — Gateway·**AgentCore Runtime**은 `SourceAccount`/`SourceArn`, Runtime의 S3 마운트는 `aws:AgentCoreRuntimeSourceSid` 세션 조건, ECS Task trust는 `ecs-tasks.amazonaws.com`만 허용합니다. AgentCore Runtime trust는 **account root를 포함하지 않습니다**.
 5. **죽은 권한 제거** — 미사용 역할(`create_agent_role`)과 CE/Lambda/Cognito 등 코드에서 쓰지 않는 정책을 제거합니다.
 
 installer가 만드는 **런타임 역할** 요약:
@@ -2411,9 +2112,9 @@ installer가 만드는 **런타임 역할** 요약:
 |------|-----------|
 | ECS Task Role (`role-ecs-task-for-…`) | Bedrock Invoke/Mantle/KB ingest, AgentCore `InvokeAgentRuntime`을 **config 스캔 runtime ARN**으로 한정, 프로젝트 S3 버킷만 |
 | Knowledge Base Role | `bedrock:InvokeModel`(+inference profile), 프로젝트 S3 Get/List, `aoss:APIAccessAll`을 `collection/*`로 한정 |
-| AgentCore Runtime Role (`AmazonBedrockAgentCoreRuntimePolicyFor…`) | Trust: `bedrock-agentcore` + `SourceAccount`/`SourceArn`(프로젝트 runtime). 권한: 프로젝트 runtime ARN, 공유 Secret(`tavilyapikey*`·`notionapikey*`·`scrapecreatorsapikey*`·`monidapikey*`·`supadataapikey*`만 Allow; `litellmmapikey*`·signing/gateway key는 Deny), 프로젝트 S3는 `artifacts/`·`images/`·`docs/`만 Allow하고 `agentcore-sessions/`(tasks.db·virtual_key.json)는 Deny, Gateway/workload-identity, VPC ENI·ECR·로그. Checkpoint는 `s3files:` 마운트로 유지 |
+| AgentCore Runtime Role (`AmazonBedrockAgentCoreRuntimePolicyFor…`) | Trust: `bedrock-agentcore` + `SourceAccount`/`SourceArn`(프로젝트 runtime). 권한: 프로젝트 runtime ARN, 공유 Secret(`tavilyapikey*`·`notionapikey*`·`scrapecreatorsapikey*`·`monidapikey*`·`supadataapikey*`만 Allow; `litellmmapikey*`·signing/gateway key는 Deny), 프로젝트 S3는 `artifacts/`·`images/`·`docs/`·`checkpoints/`만 Allow하고 `agentcore-sessions/`(tasks.db·virtual_key.json)는 Deny, Gateway/workload-identity, ECR·로그. Checkpoint는 `checkpoints/*`의 S3 Get/Put으로 저장하고, `/mnt/workspace` 마운트는 `users/${aws:AgentCoreRuntimeSourceSid}/*`로 한정 |
 | Websearch Gateway Role | `SourceAccount`/`SourceArn` 조건 유지 |
-| S3 Files 정책 | Access Point ARN condition 유지 |
+| 세션 마운트 정책 | `users/${aws:AgentCoreRuntimeSourceSid}/*`로 한정 |
 
 ### OpenSearch Serverless (AOSS)
 
