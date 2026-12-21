@@ -3,7 +3,7 @@
 Creates ``{project}-{user}-s3`` (e.g. ``agentic-work-kyopark2014-s3``) when missing,
 scoped to S3 prefix ``{user}/documents/markdown/`` (plus legacy prefixes), then
 starts ingestion sync. ACL (``aclEnabled``) follows installer/config
-``access_control.acl_enabled`` (default OFF for AWS Context demos).
+``access_control.acl_enabled`` (default ON so the shared KB stays per-user).
 """
 
 from __future__ import annotations
@@ -70,7 +70,12 @@ def documents_inclusion_prefixes(user_id: str | None) -> list[str]:
 
 
 def is_acl_enabled() -> bool:
-    """Read ACL flag from aws_context_stack / application config (default False)."""
+    """Read ACL flag from aws_context_stack / application config (default True).
+
+    Fails closed: per-user Documents DS live in one shared Managed KB, so
+    without aclEnabled=true Bedrock Retrieve would return every user's
+    documents to every allow-listed caller. Operators must opt out explicitly.
+    """
     try:
         import aws_context_stack as stack
 
@@ -81,7 +86,7 @@ def is_acl_enabled() -> bool:
             return bool(access.get("acl_enabled"))
         if "acl_enabled" in utils.config:
             return bool(utils.config.get("acl_enabled"))
-        return False
+        return True
 
 
 def _refresh_acl_prefixes(user_id: str | None) -> str | None:
@@ -263,14 +268,17 @@ def ensure_documents_data_source(user_id: str) -> dict[str, Any]:
     primary_prefix = documents_markdown_prefix(user_id)
     ds_name = documents_data_source_name(user_id)
     acl_on = is_acl_enabled()
-    acl_uri = ""
-    if acl_on:
-        acl_uri = _refresh_acl_prefixes(user_id) or ""
-        if not acl_uri:
-            raise RuntimeError(
-                "context_acl_s3_uri missing; run aws_context_stack install "
-                "with --enable-kb-acl first"
-            )
+    if not acl_on:
+        raise RuntimeError(
+            "per-user Documents data sources require aclEnabled=true; "
+            "refusing to ingest into the shared Managed KB without ACL"
+        )
+    acl_uri = _refresh_acl_prefixes(user_id) or ""
+    if not acl_uri:
+        raise RuntimeError(
+            "context_acl_s3_uri missing; run aws_context_stack install "
+            "with --enable-kb-acl first"
+        )
 
     desired_cfg = _managed_ds_configuration(
         bucket=bucket,

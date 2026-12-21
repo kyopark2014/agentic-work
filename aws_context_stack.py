@@ -49,10 +49,13 @@ region = "us-west-2"
 
 # Main Documents user indexed at install time (ACL ALLOW email when ACL is on).
 CONTEXT_ACL_USER = "kyopark2014@gmail.com"
-# Default OFF for AWS Context demos (no per-user RAG restriction).
+# Default ON: per-user Documents DS live in one shared Managed KB, so without
+# aclEnabled=true every allow-listed caller would read every other user's
+# documents via Bedrock Retrieve. Keep the fail-closed default; operators that
+# really want an unfiltered demo KB opt out explicitly.
 # Override: install_aws_context_stack(acl_enabled=…), env CONTEXT_ACL_ENABLED,
 # installer --enable-kb-acl / --disable-kb-acl, or access_control.acl_enabled in config.
-CONTEXT_ACL_ENABLED_DEFAULT = False
+CONTEXT_ACL_ENABLED_DEFAULT = True
 
 MANAGED_KB_NAME = "agentic-work-managed-kb"
 # Previous Managed KB names (renamed in place when found).

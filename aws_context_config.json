@@ -28,7 +28,7 @@
     "session-uploads/kyopark2014@gmail.com/documents/projects/markdown/"
   ],
   "context_acl_s3_uri": "",
-  "acl_enabled": false,
+  "acl_enabled": true,
   "s3_bucket": "storage-for-agentic-work-262976740991-us-west-2",
   "managed_kb_role_arn": "arn:aws:iam::262976740991:role/role-managed-kb-context-for-agentic-work-us-west-2",
   "glue_database": "businfo",
@@ -57,10 +57,10 @@
   },
   "access_control": {
     "mode": "open",
-    "acl_enabled": false,
+    "acl_enabled": true,
     "acl_user": "kyopark2014@gmail.com",
     "tip_enabled": false,
-    "notes": "Managed KB ACL disabled for AWS Context demo (aclEnabled=false on per-user DS). Re-enable with installer --enable-kb-acl (recreates DS)."
+    "notes": "Managed KB ACL enabled so per-user Documents stay isolated in the shared KB. Recreate data sources with installer --enable-kb-acl if they were created with aclEnabled=false."
   },
   "aws_context_mcp_role": "arn:aws:iam::262976740991:role/role-aws-context-mcp-for-agentic-work-us-west-2",
   "aws_context_mcp_ecr_repository": "aws_context",

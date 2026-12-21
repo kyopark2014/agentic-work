@@ -89,7 +89,13 @@ def bedrock_runtime_client(region: str | None = None):
 
 
 def is_acl_enabled(cfg: dict[str, Any] | None = None) -> bool:
-    """Whether Managed KB DS was installed with aclEnabled=true."""
+    """Whether Managed KB DS was installed with aclEnabled=true.
+
+    Defaults to True (fail closed): the shared Managed KB holds every user's
+    Documents DS, so without aclEnabled=true Retrieve would cross tenants.
+    Operators disable it only by setting access_control.acl_enabled=false (or
+    CONTEXT_ACL_ENABLED=0) explicitly.
+    """
     if cfg is None:
         try:
             cfg = load_config()
@@ -116,7 +122,7 @@ def is_acl_enabled(cfg: dict[str, Any] | None = None) -> bool:
                 return bool(pac.get("acl_enabled"))
         except Exception:
             pass
-    return False
+    return True
 
 
 def resolve_acl_user(user_id: str | None = None) -> str | None:
@@ -207,11 +213,12 @@ def search(
     )
     items = _jsonable(resp.get("items") or [])
     # Context Search has no userContext; without TIP, ACL KB docs are omitted.
-    # Supplement with Bedrock Retrieve (userContext only when ACL is enabled).
+    # Supplement with Bedrock Retrieve only when the caller has a verified ACL
+    # user: with ACL on, Retrieve without userContext would cross tenants.
     kb_items: list[dict[str, Any]] = []
     acl_on = is_acl_enabled(cfg)
     acl_user = resolve_acl_user(user_id) if acl_on else None
-    if knowledge_base_id(cfg) and (not acl_on or acl_user):
+    if knowledge_base_id(cfg) and acl_user:
         try:
             kb = kb_retrieve(query, user_id=acl_user, max_results=max_results)
             kb_items = kb.get("items") or []
@@ -973,11 +980,13 @@ def agentic_retrieve(
     sources = _sources_for_groundness(
         citations, retrieved, sharing_url=sharing_url, cfg=cfg
     )
-    # Supplement Managed KB docs via Retrieve when Context path lacks TIP/ACL.
+    # Supplement Managed KB docs via Retrieve only when the caller has a
+    # verified ACL user: with ACL on, Retrieve without userContext would cross
+    # tenants in the shared Managed KB.
     kb_items: list[dict[str, Any]] = []
     acl_on = is_acl_enabled(cfg)
     acl_user = resolve_acl_user(user_id) if acl_on else None
-    if knowledge_base_id(cfg) and (not acl_on or acl_user):
+    if knowledge_base_id(cfg) and acl_user:
         try:
             kb = kb_retrieve(message, user_id=acl_user, max_results=10)
             kb_items = kb.get("items") or []

@@ -25,13 +25,13 @@
   "glue_query_table_arn": "arn:aws:glue:us-west-2:262976740991:table/businfo/businfo_parquet",
   "sharing_url": "https://cowork.my-agentic-ai.click",
   "cloudfront_distribution_id": null,
-  "acl_enabled": false,
+  "acl_enabled": true,
   "access_control": {
     "mode": "open",
-    "acl_enabled": false,
+    "acl_enabled": true,
     "acl_user": "kyopark2014@gmail.com",
     "tip_enabled": false,
-    "notes": "Managed KB ACL disabled for AWS Context demo (aclEnabled=false on per-user DS). Re-enable with installer --enable-kb-acl (recreates DS)."
+    "notes": "Managed KB ACL enabled so per-user Documents stay isolated in the shared KB. Recreate data sources with installer --enable-kb-acl if they were created with aclEnabled=false."
   },
   "ob_docs_url": "https://vault.my-agentic-ai.click",
   "ob_note_s3_bucket": "storage-for-ob-note-262976740991-us-west-2",
