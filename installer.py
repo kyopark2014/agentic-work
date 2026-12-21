@@ -10133,7 +10133,20 @@ def apply_s3_files_config(
     s3_files_info: Optional[Dict[str, object]],
     s3_files_app_data_info: Optional[Dict[str, object]] = None,
 ) -> Dict[str, object]:
-    """Attach S3 Files session + app-data settings to application config."""
+    """Attach S3 Files app-data settings (ECS) and the runtime mount bucket."""
+    # Runtime workspace = AgentCore V2 s3BucketMount of users/{runtimeSessionId}/.
+    app_config["s3_session_bucket"] = bucket_name
+    app_config["s3_session_mount_prefix"] = "users/{runtimeSessionId}/"
+    for stale in (
+        "s3_files_file_system_id",
+        "s3_files_access_point_arn",
+        "s3_files_mount_path",
+        "agent_runtime_vpc_subnets",
+        "agent_runtime_security_groups",
+        "s3_files_session_prefix",
+    ):
+        if not s3_files_info:
+            app_config.pop(stale, None)
     if s3_files_info:
         app_config["s3_files_file_system_id"] = s3_files_info.get("file_system_id", "")
         app_config["s3_files_access_point_arn"] = s3_files_info.get(
@@ -10532,14 +10545,15 @@ def main():
 
         # 5.5. S3 Files session storage (Runtime / bucket root)
         ecs_task_role_name = f"role-ecs-task-for-{project_name}-{region}"
-        s3_files_info = create_s3_files_session_storage(vpc_info, s3_bucket_name)
-        logger.info("S3 Files session storage created...")
+        # Runtime workspace now uses AgentCore V2 s3BucketMount (per-session
+        # prefix); no S3 Files / NFS resources are created for it.
+        s3_files_info = None
 
         # 5.6. S3 Files app-data storage (ECS / bucket root)
         s3_files_app_data_info = create_s3_files_app_data_storage(
             vpc_info,
             s3_bucket_name,
-            mount_sg_id=str(s3_files_info.get("mount_sg_id") or ""),
+            mount_sg_id="",
             ecs_sg_id=vpc_info.get("ecs_sg_id", ""),
             ecs_task_role_name=ecs_task_role_name,
         )

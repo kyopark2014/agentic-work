@@ -928,6 +928,94 @@ async def agent_langgraph(payload):
 ```
 
 
+## 세션별 파일 격리
+
+AgentCore Runtime의 `/mnt/workspace`는 이전에 S3 Files(NFS)로 버킷 루트 전체를 마운트했기 때문에, 에이전트가 실행한 코드가 `/mnt/workspace`를 직접 열면 다른 사용자의 파일이 보이는 문제가 있었습니다. 사용자 구분은 `{user}/...` 폴더와 애플리케이션 코드(`file_ref_guard.py`)에만 의존했습니다. 이를 AgentCore Runtime **platform V2**의 `s3BucketMount`로 바꿔, 세션마다 자기 prefix만 마운트하도록 했습니다.
+
+### 동작 방식
+
+| 구분 | 이전 (S3 Files) | 현재 (`s3BucketMount`) |
+|------|----------------|------------------------|
+| 마운트 대상 | 버킷 루트 전체 (NFS access point) | `users/{runtimeSessionId}/` 만 |
+| Runtime platform | V1 + VPC 모드 | **V2** + PUBLIC 모드 |
+| 필요한 인프라 | file system, mount target, access point, sync role, NFS 2049 보안 그룹 | 없음 (AgentCore가 Mountpoint for Amazon S3 실행) |
+| 격리 경계 | 애플리케이션 코드 | AgentCore 마운트 + IAM 조건 |
+
+```mermaid
+flowchart LR
+    A["사용자 A<br/>session = HMAC(A)"] -->|"mount /mnt/workspace"| PA["s3://bucket/users/&lt;sid-A&gt;/A/..."]
+    B["사용자 B<br/>session = HMAC(B)"] -->|"mount /mnt/workspace"| PB["s3://bucket/users/&lt;sid-B&gt;/B/..."]
+    PA --- S3[(S3 Bucket)]
+    PB --- S3
+```
+
+Runtime 생성 시 설정은 다음과 같습니다([runtime_agent/langgraph/installer.py](./runtime_agent/langgraph/installer.py)).
+
+```python
+filesystemConfigurations=[{
+    "s3BucketMount": {
+        "bucket": "<project bucket>",
+        "prefix": "users/{runtimeSessionId}/",
+        "mountPath": "/mnt/workspace",
+    }
+}]
+platformVersion="V2"
+networkConfiguration={"networkMode": "PUBLIC"}
+```
+
+`{runtimeSessionId}`는 AgentCore가 invoke 시점의 세션 ID로 치환합니다. 세션 ID는 33~256자의 영숫자, `_`, `-`여야 하며, 아래의 사용자별 UUID(36자)가 이 조건을 만족합니다.
+
+### 세션 ID 설계
+
+이 프로젝트에서 AgentCore에 전달하는 세션 ID와 애플리케이션의 task 세션 ID는 분리되어 있습니다.
+
+| ID | 값 | 용도 |
+|----|----|------|
+| AgentCore `runtimeSessionId` (헤더) | **사용자별 고정** HMAC-SHA256 → UUIDv5 | S3 마운트 prefix 결정 (`users/{sid}/`) |
+| 애플리케이션 `runtime_session_id` (payload) | task마다 `uuid4()` | LangGraph checkpoint, thread_id, 취소 플래그 |
+
+- `workspace_session_id(user_id)`([application/agentcore_runtime.py](./application/agentcore_runtime.py))는 서버 비밀키로 HMAC을 계산하므로, user_id를 알아도 세션 ID를 계산할 수 없습니다.
+- 대화 이력은 task별 `runtime_session_id`로 계속 분리되므로, 같은 사용자의 task끼리 대화가 섞이지 않습니다.
+- 서명된 identity token에 `wsid` claim을 추가했습니다. Runtime은 HTTP 세션 헤더가 이 값과 같은지 검증합니다([runtime_identity.py](./runtime_agent/langgraph/runtime_identity.py)).
+
+### 객체 키 규칙
+
+ECS에서 Runtime이 읽어야 하는 파일을 S3 API로 올릴 때는 `session_object_key()`([application/utils.py](./application/utils.py))를 거쳐 `users/{sid}/{user}/...` 형태로 저장합니다. 대상은 `upload/`, `skills/`, `graph/`, `llm-wiki/`, `documents/`입니다. Runtime에서는 `/mnt/workspace/{user}/upload/x`가 `users/{sid}/{user}/upload/x` 객체에 대응합니다([chat.py](./runtime_agent/langgraph/chat.py)).
+
+CloudFront로 공개되는 `{user}/artifacts/`, `images/`, `docs/`는 이전과 같이 버킷 루트에 둡니다.
+
+ECS의 `/mnt/app-data`(S3 Files)는 Runtime과 다른 경로이므로, 마운트를 공유하던 동기화는 더 이상 동작하지 않습니다. 이 때문에 `_on_shared_s3files_mount()`는 항상 False를 반환하고 S3 API 미러를 수행합니다.
+
+### IAM 이중 방어
+
+Runtime 실행 역할은 세션 컨텍스트 키 `aws:AgentCoreRuntimeSourceSid`(호출 중인 세션 ID)로 접근 범위를 제한합니다. 마운트 설정이 잘못되어도 다른 세션의 prefix는 IAM에서 거부됩니다.
+
+```json
+{
+  "Sid": "SessionMountList",
+  "Effect": "Allow",
+  "Action": "s3:ListBucket",
+  "Resource": "arn:aws:s3:::<bucket>",
+  "Condition": {"StringLike": {"s3:prefix": [
+    "users/${aws:AgentCoreRuntimeSourceSid}/*",
+    "users/${aws:AgentCoreRuntimeSourceSid}"
+  ]}}
+},
+{
+  "Sid": "SessionMountObjects",
+  "Effect": "Allow",
+  "Action": ["s3:GetObject", "s3:PutObject", "s3:AbortMultipartUpload", "s3:DeleteObject"],
+  "Resource": "arn:aws:s3:::<bucket>/users/${aws:AgentCoreRuntimeSourceSid}/*"
+}
+```
+
+### 제약과 주의사항
+
+- Mountpoint for Amazon S3 기반이므로 append, in-place 수정, rename, symlink는 지원하지 않습니다. 새 파일 순차 쓰기, 전체 교체, 삭제만 가능합니다.
+- 같은 사용자의 여러 task는 같은 세션(microVM)과 같은 마운트를 공유합니다. 격리 경계는 사용자 단위입니다.
+- 기존 runtime을 `update_agent_runtime`으로 V2로 바꿀 수 있는지, 그리고 기존 `{user}/...` 데이터를 `users/{sid}/{user}/...`로 옮기는 작업은 아직 검증하지 않았습니다.
+- [installer.py](./installer.py)는 Runtime용 S3 Files를 더 이상 만들지 않습니다. 기존 환경의 S3 Files 리소스 정리는 [uninstaller.py](./uninstaller.py)가 기존 방식대로 처리합니다. 이전 방식은 [s3files.md](./s3files.md)에 남아 있습니다.
+
 ## Session Storage
 
 AgentCore Runtime에서 대화 context를 유지하려면 **Session Storage**를 사용합니다. 이 프로젝트는 배포 후에도 checkpoint를 유지하기 위해 **Amazon S3 Files**를 `/mnt/workspace`에 마운트하고, LangGraph **AsyncSqliteSaver**가 태스크(`runtime_session_id`)별 SQLite 파일에 대화 이력을 저장합니다. (`s3_files_access_point_arn`이 없으면 managed `sessionStorage` + `PUBLIC` 모드로 fallback합니다.)

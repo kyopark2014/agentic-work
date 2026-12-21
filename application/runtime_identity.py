@@ -59,6 +59,7 @@ def mint(
     runtime_session_id: str,
     task_id: str = "",
     *,
+    workspace_session_id: str = "",
     max_age_seconds: int = MAX_AGE_SECONDS,
 ) -> str:
     uid = (user_id or "").strip()
@@ -70,6 +71,7 @@ def mint(
             "uid": uid,
             "sid": sid,
             "tid": (task_id or "").strip(),
+            "wsid": (workspace_session_id or "").strip(),
             "exp": int(time.time()) + int(max_age_seconds),
         },
         separators=(",", ":"),

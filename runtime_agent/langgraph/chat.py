@@ -1256,8 +1256,18 @@ def _s3_key_from_file_ref(file_ref: str, *, default_prefix: str = s3_image_prefi
     return f"{default_prefix}/{file_name}"
 
 
+def _workspace_key_prefix() -> str:
+    """``users/{workspaceSessionId}/`` - what AgentCore mounts at /mnt/workspace.
+
+    The id is the AgentCore session header (per user), not the per-task
+    ``runtime_session_id`` used for checkpoints and cancel flags.
+    """
+    sid = (_runtime_session_id() or "").strip()
+    return f"users/{sid}/" if sid else ""
+
+
 def _workspace_ref_to_s3_key(file_ref: str) -> str | None:
-    """Map /mnt/workspace/{user}/upload/x to the bucket-root key {user}/upload/x."""
+    """Map /mnt/workspace/{user}/upload/x to ``users/{sid}/{user}/upload/x``."""
     path = (file_ref or "").strip()
     marker = "/mnt/workspace/"
     if not path.startswith(marker):
@@ -1265,19 +1275,17 @@ def _workspace_ref_to_s3_key(file_ref: str) -> str | None:
     rel = path[len(marker) :].lstrip("/")
     if not rel or ".." in rel.split("/"):
         return None
-    prefix = (getattr(utils, "S3_FILES_SESSION_PREFIX", "") or "").strip("/")
-    return f"{prefix}/{rel}" if prefix else rel
+    prefix = _workspace_key_prefix()
+    return f"{prefix}{rel}" if prefix else None
 
 
 def _workspace_path_for_s3_key(s3_key: str) -> str | None:
-    """Map a bucket-root key back onto /mnt/workspace without changing spelling."""
-    prefix = (getattr(utils, "S3_FILES_SESSION_PREFIX", "") or "").strip("/")
+    """Map ``users/{sid}/...`` back onto /mnt/workspace without changing spelling."""
+    prefix = _workspace_key_prefix()
     rel = (s3_key or "").lstrip("/")
-    if prefix:
-        head = prefix + "/"
-        if not rel.startswith(head):
-            return None
-        rel = rel[len(head) :]
+    if not prefix or not rel.startswith(prefix):
+        return None
+    rel = rel[len(prefix) :]
     if not rel or ".." in rel.split("/"):
         return None
     return "/mnt/workspace/" + rel

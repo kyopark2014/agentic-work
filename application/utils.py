@@ -60,41 +60,43 @@ def _default_session_storage_dir() -> str:
 
 SESSION_STORAGE_DIR = os.environ.get("SESSION_STORAGE_DIR") or _default_session_storage_dir()
 
-# Empty: workspace objects live at the bucket root, matching the S3 Files mount.
+# Runtime mounts ``users/{runtimeSessionId}/`` (AgentCore s3BucketMount) at
+# /mnt/workspace, so every key the runtime must see on its mount lives there.
+# Keys served via CloudFront (``{user}/artifacts/``, ``images/``, ``docs/``)
+# stay at the bucket root.
 S3_FILES_SESSION_PREFIX = ""
 
 
 def _on_shared_s3files_mount(path: str) -> bool:
-    """True when path is already on the bucket-root NFS mount.
+    """Always False: ECS's bucket-root mount is not the runtime's mount.
 
-    Re-uploading those bytes with the S3 API races S3 Files export.
+    The runtime only sees ``users/{sid}/``, so data written under /mnt/app-data
+    must still be mirrored with the S3 API.
     """
-    if (S3_FILES_SESSION_PREFIX or "").strip("/"):
-        return False
-    try:
-        real = os.path.realpath(path)
-    except OSError:
-        return False
-    for mount in ("/mnt/app-data", "/mnt/workspace"):
-        if not os.path.isdir(mount):
-            continue
-        root = os.path.realpath(mount)
-        if real == root or real.startswith(root + os.sep):
-            return True
     return False
 
 
+def workspace_object_prefix(user_id: str | None) -> str:
+    try:
+        from application import agentcore_runtime
+    except ImportError:
+        import agentcore_runtime  # type: ignore
+    return agentcore_runtime.workspace_object_prefix(user_id)
+
+
 def session_object_key(*parts: str) -> str:
-    """Join a session object key, prefixing only when a legacy prefix is set."""
+    """Key of an object on the runtime mount: ``users/{sid}/{user}/...``.
+
+    ``parts[0]`` must be the user path segment.
+    """
     cleaned: list[str] = []
-    prefix = (S3_FILES_SESSION_PREFIX or "").strip("/")
-    if prefix:
-        cleaned.append(prefix)
     for part in parts:
         text = str(part or "").strip("/")
         if text:
             cleaned.append(text)
-    return "/".join(cleaned)
+    if not cleaned:
+        return ""
+    return workspace_object_prefix(cleaned[0]) + "/".join(cleaned)
 
 
 def identity_email(user_id: str | None) -> str | None:

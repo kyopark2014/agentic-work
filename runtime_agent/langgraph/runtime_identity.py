@@ -63,7 +63,8 @@ def verify_token(token: str) -> dict:
         raise IdentityError("identity token claims incomplete")
     if exp < int(time.time()):
         raise IdentityError("identity token expired")
-    return {"uid": uid, "sid": sid, "tid": str(claims.get("tid") or ""), "exp": exp}
+    return {"uid": uid, "sid": sid, "tid": str(claims.get("tid") or ""),
+            "wsid": str(claims.get("wsid") or ""), "exp": exp}
 
 
 def authenticate(
@@ -85,7 +86,10 @@ def authenticate(
         if str(payload.get("runtime_session_id") or "").strip() != claims["sid"]:
             raise IdentityError("runtime_session_id does not match identity token")
         header = (header_session_id or "").strip()
-        if header and header != claims["sid"]:
+        # The AgentCore session header is the per-user workspace session
+        # (it scopes the s3BucketMount prefix); the signed claim pins it.
+        expected_header = claims["wsid"] or claims["sid"]
+        if header and header != expected_header:
             raise IdentityError("session header does not match identity token")
         return claims, None
     except IdentityError as exc:

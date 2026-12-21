@@ -15,6 +15,7 @@ try:
         load_agentcore_config,
         projectName,
         runtime_session_id_for,
+        workspace_session_id,
     )
     from application.agentcore_sse import (
         _finalize_agent_result,
@@ -34,6 +35,7 @@ except ImportError:
         load_agentcore_config,
         projectName,
         runtime_session_id_for,
+        workspace_session_id,
     )
     from agentcore_sse import (
         _finalize_agent_result,
@@ -120,12 +122,22 @@ class AgentCoreService:
             return ""
 
     @staticmethod
+    def _workspace_session_id(user_id) -> str:
+        """Per-user AgentCore session; its id scopes the runtime's S3 mount."""
+        return workspace_session_id(user_id)
+
+    @staticmethod
     def _identity_token(user_id, runtime_session_id, task_id) -> str:
         """Signed uid/session binding the runtime verifies (it cannot mint one)."""
         try:
             from application import runtime_identity
 
-            return runtime_identity.mint(user_id, runtime_session_id, task_id or "")
+            return runtime_identity.mint(
+                user_id,
+                runtime_session_id,
+                task_id or "",
+                workspace_session_id=workspace_session_id(user_id),
+            )
         except Exception as exc:
             logger.warning("runtime identity token not minted: %s", exc)
             return ""
@@ -327,7 +339,7 @@ class AgentCoreService:
             logger.info("runtime_session_id: %s", runtime_session_id)
             response = agent_core_client.invoke_agent_runtime(
                 agentRuntimeArn=agent_runtime_arn,
-                runtimeSessionId=runtime_session_id,
+                runtimeSessionId=self._workspace_session_id(user_id),
                 payload=payload,
                 qualifier="DEFAULT",
             )

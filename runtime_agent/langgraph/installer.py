@@ -1422,47 +1422,41 @@ def create_bedrock_agentcore_storage_policy(config):
             }
         )
 
-    file_system_id = config.get("s3_files_file_system_id")
-    access_point_arn = config.get("s3_files_access_point_arn")
-    if file_system_id and access_point_arn:
-        file_system_arn = (
-            f"arn:aws:s3files:{region}:{account_id}:file-system/{file_system_id}"
-        )
-        statements.extend(
-            [
-                {
-                    "Sid": "S3FilesClientAccess",
-                    "Effect": "Allow",
-                    "Action": [
-                        "s3files:ClientMount",
-                        "s3files:ClientWrite",
-                        "s3files:ClientRootAccess",
-                    ],
-                    "Resource": file_system_arn,
-                    "Condition": {
-                        "ArnEquals": {
-                            "s3files:AccessPointArn": access_point_arn,
-                        }
-                    },
+    # s3BucketMount runs with this role. ``aws:AgentCoreRuntimeSourceSid`` is the
+    # invoking session id, so IAM itself confines the mount to users/{sid}/.
+    session_bucket = _session_bucket(config)
+    statements.extend(
+        [
+            {
+                "Sid": "SessionMountList",
+                "Effect": "Allow",
+                "Action": "s3:ListBucket",
+                "Resource": f"arn:aws:s3:::{session_bucket}",
+                "Condition": {
+                    "StringLike": {
+                        "s3:prefix": [
+                            "users/${aws:AgentCoreRuntimeSourceSid}/*",
+                            "users/${aws:AgentCoreRuntimeSourceSid}",
+                        ]
+                    }
                 },
-                {
-                    "Sid": "S3FilesGetAccessPoint",
-                    "Effect": "Allow",
-                    "Action": [
-                        "s3files:GetAccessPoint",
-                    ],
-                    "Resource": access_point_arn,
-                },
-                {
-                    "Sid": "S3FilesListMountTargets",
-                    "Effect": "Allow",
-                    "Action": [
-                        "s3files:ListMountTargets",
-                    ],
-                    "Resource": file_system_arn,
-                },
-            ]
-        )
+            },
+            {
+                "Sid": "SessionMountObjects",
+                "Effect": "Allow",
+                "Action": [
+                    "s3:GetObject",
+                    "s3:PutObject",
+                    "s3:AbortMultipartUpload",
+                    "s3:DeleteObject",
+                ],
+                "Resource": (
+                    f"arn:aws:s3:::{session_bucket}/users/"
+                    "${aws:AgentCoreRuntimeSourceSid}/*"
+                ),
+            },
+        ]
+    )
 
     # businfo skill: Athena query + Glue partitions + data/results S3.
     businfo_bucket = f"businfo-{account_id}-{region}"
@@ -2569,28 +2563,29 @@ def update_agentcore_json(agent_runtime_arn, image_tag=None):
         return False
 
 SESSION_STORAGE_MOUNT_PATH = "/mnt/workspace"
+# AgentCore substitutes {runtimeSessionId}; the ECS app derives it per user.
+SESSION_MOUNT_PREFIX = "users/{runtimeSessionId}/"
 
 
-def _uses_s3_files_session_storage(config: dict) -> bool:
-    return bool(config.get("s3_files_access_point_arn"))
+def _session_bucket(config: dict) -> str:
+    bucket = (config.get("s3_session_bucket") or config.get("s3_bucket") or "").strip()
+    if bucket:
+        return bucket
+    return f"storage-for-{config.get('projectName', 'agentcore')}-{config['accountId']}-{config['region']}"
 
 
 def session_storage_filesystem_configurations(config: dict):
-    """Filesystem mount for LangGraph checkpoint persistence."""
-    access_point_arn = config.get("s3_files_access_point_arn")
-    if access_point_arn:
-        return [
-            {
-                "s3FilesAccessPoint": {
-                    "accessPointArn": access_point_arn,
-                    "mountPath": SESSION_STORAGE_MOUNT_PATH,
-                }
-            }
-        ]
+    """Per-user S3 mount (AgentCore Runtime V2 ``s3BucketMount``).
 
+    ``{runtimeSessionId}`` is replaced by AgentCore with the session id of the
+    invoke. The ECS app uses one session id per user, so a session only ever
+    sees ``users/{its id}/`` of the bucket.
+    """
     return [
         {
-            "sessionStorage": {
+            "s3BucketMount": {
+                "bucket": _session_bucket(config),
+                "prefix": SESSION_MOUNT_PREFIX,
                 "mountPath": SESSION_STORAGE_MOUNT_PATH,
             }
         }
@@ -2598,53 +2593,30 @@ def session_storage_filesystem_configurations(config: dict):
 
 
 def agent_runtime_network_configuration(config: dict):
-    """Use VPC mode when S3 Files access point is configured."""
-    if not _uses_s3_files_session_storage(config):
-        return {"networkMode": "PUBLIC"}
-
-    subnets = config.get("agent_runtime_vpc_subnets") or []
-    security_groups = config.get("agent_runtime_security_groups") or []
-    if not subnets or not security_groups:
-        print(
-            "Error: s3_files_access_point_arn is set but agent_runtime_vpc_subnets "
-            "or agent_runtime_security_groups is missing."
-        )
-        return None
-
-    return {
-        "networkMode": "VPC",
-        "networkModeConfig": {
-            "subnets": subnets,
-            "securityGroups": security_groups,
-        },
-    }
+    """PUBLIC works with s3BucketMount; no NFS / VPC mount targets needed."""
+    return {"networkMode": "PUBLIC"}
 
 
 def verify_session_storage_config(client, agent_runtime_id: str, config: dict) -> bool:
-    """Confirm session storage is configured on the agent runtime."""
+    """Confirm the per-session S3 mount is configured on the agent runtime."""
     response = client.get_agent_runtime(agentRuntimeId=agent_runtime_id)
     filesystem_configs = response.get("filesystemConfigurations") or []
     for cfg in filesystem_configs:
-        if _uses_s3_files_session_storage(config):
-            s3_files = cfg.get("s3FilesAccessPoint") or {}
-            mount_path = s3_files.get("mountPath")
-            if mount_path == SESSION_STORAGE_MOUNT_PATH:
-                print(
-                    "? s3FilesAccessPoint verified: "
-                    f"mountPath={mount_path}, arn={s3_files.get('accessPointArn')}"
-                )
-                return True
-        else:
-            session_storage = cfg.get("sessionStorage") or {}
-            mount_path = session_storage.get("mountPath")
-            if mount_path == SESSION_STORAGE_MOUNT_PATH:
-                print(f"? sessionStorage verified: mountPath={mount_path}")
-                return True
+        mount = cfg.get("s3BucketMount") or {}
+        if (
+            mount.get("mountPath") == SESSION_STORAGE_MOUNT_PATH
+            and mount.get("prefix") == SESSION_MOUNT_PREFIX
+        ):
+            print(
+                "? s3BucketMount verified: "
+                f"bucket={mount.get('bucket')}, prefix={mount.get('prefix')}, "
+                f"mountPath={mount.get('mountPath')}"
+            )
+            return True
 
-    storage_type = "s3FilesAccessPoint" if _uses_s3_files_session_storage(config) else "sessionStorage"
     print(
-        f"? {storage_type} not found in filesystemConfigurations. "
-        f"Cold start may not restore {SESSION_STORAGE_MOUNT_PATH} checkpoint data."
+        f"? s3BucketMount (prefix={SESSION_MOUNT_PREFIX}) not found in "
+        f"filesystemConfigurations; {SESSION_STORAGE_MOUNT_PATH} is not isolated per session."
     )
     print(f"  filesystemConfigurations: {filesystem_configs or None}")
     return False
@@ -2687,7 +2659,7 @@ def create_agent_runtime_func(config, repository_name, image_tag):
             "filesystemConfigurations": session_storage_filesystem_configurations(config),
             "networkConfiguration": network_configuration,
             "roleArn": agent_runtime_role,
-            "platformVersion": "V1",
+            "platformVersion": "V2",
         }
         runtime_env = _agent_runtime_environment_variables(config)
         if runtime_env:
@@ -2814,7 +2786,7 @@ def update_agent_runtime_func(config, repository_name, agent_runtime_id, image_t
             "roleArn": agent_runtime_role,
             "networkConfiguration": network_configuration,
             "protocolConfiguration": {"serverProtocol": "HTTP"},
-            "platformVersion": "V1",
+            "platformVersion": "V2",
         }
         runtime_env = _agent_runtime_environment_variables(config)
         if runtime_env:
@@ -2853,10 +2825,10 @@ def create_agent_runtime():
             return False
         
         print(f"Using image tag: {image_tag}")
-        if _uses_s3_files_session_storage(config):
-            print("Session storage: S3 Files access point at /mnt/workspace (VPC mode)")
-        else:
-            print("Session storage: managed sessionStorage at /mnt/workspace (PUBLIC mode)")
+        print(
+            "Session storage: s3BucketMount users/{runtimeSessionId}/ at "
+            "/mnt/workspace (platform V2, PUBLIC mode)"
+        )
         
         # Check if agent runtime already exists (paginate — first page can miss older runtimes)
         client = boto3.client('bedrock-agentcore-control', region_name=aws_region)
@@ -2901,7 +2873,7 @@ def create_agent_runtime():
         ):
             print(
                 "Error: session storage filesystem configuration missing on agent runtime. "
-                "Re-run this installer after confirming s3_files_access_point_arn in config.json."
+                "Platform V2 and s3BucketMount are required; check the runtime and bucket name."
             )
             return False
 
