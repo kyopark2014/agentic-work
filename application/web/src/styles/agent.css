@@ -82,7 +82,9 @@ body,
 #root {
   margin: 0;
   height: 100%;
-  overflow-x: hidden;
+  height: 100dvh;
+  overflow: hidden;
+  overscroll-behavior: none;
   background: var(--bg-primary);
   color: var(--text-primary);
   font-family: var(--font);
@@ -97,7 +99,8 @@ select {
 
 .app-shell {
   display: flex;
-  height: 100vh;
+  height: 100%;
+  height: 100dvh;
   overflow: hidden;
 }
 
@@ -2206,6 +2209,7 @@ a.chat-attachment-open:focus-visible {
 
 .auth-screen {
   min-height: 100vh;
+  min-height: 100dvh;
   position: relative;
 }
 
@@ -2412,6 +2416,7 @@ a.chat-attachment-open:focus-visible {
 
 .boot-loading {
   min-height: 100vh;
+  min-height: 100dvh;
   display: flex;
   align-items: center;
   justify-content: center;

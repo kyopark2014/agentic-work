@@ -26,6 +26,7 @@ import { hasAuthenticatedConfig } from "./types";
 import { Sidebar, type DrawerKind } from "./components/Sidebar";
 import { ChatThread } from "./components/ChatThread";
 import { ChatInput } from "./components/ChatInput";
+import { VisualViewportShell } from "./components/VisualViewportShell";
 import { GoogleLoginModal } from "./components/GoogleLoginModal";
 import { Dashboard } from "./components/Dashboard";
 import {
@@ -943,6 +944,7 @@ export default function App() {
       className={`app-shell${sidebarOpen ? " sidebar-open" : ""}${sidebarResizing ? " is-resizing-sidebar" : ""}`}
       style={{ ["--sidebar-width" as string]: `${sidebarWidth}px` }}
     >
+      <VisualViewportShell />
       {sidebarOpen && (
         <button
           type="button"

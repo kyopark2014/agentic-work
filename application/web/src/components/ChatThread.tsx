@@ -9,6 +9,15 @@ function isNearBottom(el: HTMLElement): boolean {
   return el.scrollHeight - el.scrollTop - el.clientHeight <= SCROLL_THRESHOLD_PX;
 }
 
+/** Scroll only the chat pane. scrollIntoView also moves the document on mobile Chrome. */
+function scrollThreadToBottom(el: HTMLElement | null) {
+  if (!el) return;
+  el.scrollTop = el.scrollHeight;
+  if (window.scrollY !== 0 || document.documentElement.scrollTop !== 0) {
+    window.scrollTo(0, 0);
+  }
+}
+
 interface Props {
   messages: Message[];
   /** True while switching chats and fetching history. */
@@ -31,7 +40,6 @@ export function ChatThread({
   onMenuClick,
   footer,
 }: Props) {
-  const bottomRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const shouldAutoScrollRef = useRef(true);
 
@@ -52,14 +60,12 @@ export function ChatThread({
 
   useEffect(() => {
     shouldAutoScrollRef.current = true;
-    bottomRef.current?.scrollIntoView({ behavior: "auto" });
+    scrollThreadToBottom(scrollRef.current);
   }, [taskId]);
 
   useEffect(() => {
     if (!shouldAutoScrollRef.current) return;
-    bottomRef.current?.scrollIntoView({
-      behavior: streaming ? "auto" : "smooth",
-    });
+    scrollThreadToBottom(scrollRef.current);
   }, [messages, streamText, streamEvents, streaming]);
 
   const lastMessage = messages[messages.length - 1];
@@ -122,7 +128,6 @@ export function ChatThread({
                 </div>
               </div>
             )}
-          <div ref={bottomRef} />
         </div>
       </div>
       {footer}
