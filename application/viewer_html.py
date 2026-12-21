@@ -100,6 +100,44 @@ def add_heading_ids(html_body: str) -> str:
     )
 
 
+# Viewer pages ship no scripts; forbid them (and framing / form posts) outright
+# so a sanitizer miss still cannot execute code on the app origin.
+VIEWER_CSP = (
+    "default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data: https:; "
+    "base-uri 'none'; form-action 'none'; frame-ancestors 'self'"
+)
+VIEWER_HEADERS = {
+    "Content-Security-Policy": VIEWER_CSP,
+    "X-Content-Type-Options": "nosniff",
+}
+
+
+def sanitize_html(body: str) -> str:
+    """Allow-list sanitize rendered markdown. Fails closed (escapes) without nh3."""
+    try:
+        import nh3  # type: ignore
+    except Exception:
+        return html.escape(body or "")
+    return nh3.clean(
+        body or "",
+        tags={
+            "a", "blockquote", "br", "code", "del", "details", "summary", "em",
+            "h1", "h2", "h3", "h4", "h5", "h6", "hr", "img", "li", "ol", "p",
+            "pre", "strong", "sub", "sup", "table", "tbody", "td", "th",
+            "thead", "tr", "ul",
+        },
+        attributes={
+            "a": {"href", "title"},
+            "img": {"src", "alt", "title"},
+            "code": {"class"},
+            "td": {"align"},
+            "th": {"align"},
+        },
+        url_schemes={"http", "https", "mailto"},
+        link_rel="noopener noreferrer",
+    )
+
+
 def markdown_to_safe_html(text: str) -> str:
     """Best-effort Markdown → HTML without client JS (CSP-safe).
 
@@ -117,7 +155,9 @@ def markdown_to_safe_html(text: str) -> str:
         )
     except Exception:
         body = _simple_markdown_to_html(prepared)
-    return add_heading_ids(body)
+    # Raw HTML in user-controlled markdown (artifacts, uploads, documents) must
+    # never reach the app origin: sanitize first, then add heading ids.
+    return add_heading_ids(sanitize_html(body))
 
 
 _MARKDOWN_BODY_CSS = """

@@ -29,6 +29,7 @@ RUN pip install --upgrade "setuptools>=83.0.0" \
     requests \
     beautifulsoup4 \
     "markdown>=3.7" \
+    "nh3>=0.2.18" \
     "mcp>=2.1.1"
 
 COPY . .

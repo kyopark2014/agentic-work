@@ -16,6 +16,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from application.api.routes_auth import require_user_id
 from application import utils
 from application.viewer_html import (
+    VIEWER_HEADERS,
     build_csv_viewer_page,
     build_json_viewer_page,
     build_markdown_viewer_page,
@@ -211,7 +212,9 @@ def view_artifact(file_path: str, request: Request):
         page = build_csv_viewer_page(file_name, text, topbar_right_html=actions)
     else:
         page = build_markdown_viewer_page(file_name, text, topbar_right_html=actions)
-    return HTMLResponse(content=page, media_type="text/html; charset=utf-8")
+    return HTMLResponse(
+        content=page, media_type="text/html; charset=utf-8", headers=VIEWER_HEADERS
+    )
 
 
 @router.get("/download/{file_path:path}")

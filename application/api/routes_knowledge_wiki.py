@@ -7,6 +7,8 @@ from urllib.parse import unquote
 
 from fastapi import APIRouter, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, Response
+
+from application.viewer_html import VIEWER_HEADERS
 from pydantic import BaseModel, Field
 
 from application.api.routes_auth import require_user_id
@@ -378,4 +380,4 @@ def get_markdown(
             },
         )
     html_doc = svc.markdown_viewer_html(text, path.name)
-    return HTMLResponse(html_doc)
+    return HTMLResponse(html_doc, headers=VIEWER_HEADERS)

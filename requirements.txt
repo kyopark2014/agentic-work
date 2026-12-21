@@ -62,6 +62,7 @@ openai>=2.41.0
 opentelemetry-instrumentation-langchain
 pyyaml
 markdown>=3.5
+nh3>=0.2.18
 graphifyy
 pypdf
 pdfplumber
