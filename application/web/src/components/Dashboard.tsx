@@ -2,9 +2,12 @@ import { useCallback, useEffect, useState } from "react";
 import { api } from "../api";
 import type { DashboardStats } from "../types";
 import { AllowlistPanel } from "./AllowlistPanel";
+import { MenuIcon, SidebarToggleIcon } from "./SidebarIcons";
 
 interface Props {
   onBack: () => void;
+  onMenuClick?: () => void;
+  sidebarHidden?: boolean;
   currentUser: string;
 }
 
@@ -21,7 +24,7 @@ function formatWhen(value?: string | null): string {
   });
 }
 
-export function Dashboard({ onBack, currentUser }: Props) {
+export function Dashboard({ onBack, currentUser, onMenuClick, sidebarHidden = false }: Props) {
   const [mode, setMode] = useState<"stats" | "allowlist">("stats");
   const [stats, setStats] = useState<DashboardStats | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -52,13 +55,28 @@ export function Dashboard({ onBack, currentUser }: Props) {
   return (
     <div className="dashboard">
       <header className="dashboard-header">
-        <div>
+        <div className="dashboard-header-start">
+          <button
+            type="button"
+            className="menu-btn"
+            aria-label={sidebarHidden ? "사이드바 열기" : "메뉴 열기"}
+            title={sidebarHidden ? "사이드바 열기" : "메뉴 열기"}
+            onClick={onMenuClick}
+          >
+            {sidebarHidden ? (
+              <SidebarToggleIcon className="sidebar-icon" />
+            ) : (
+              <MenuIcon className="sidebar-icon" />
+            )}
+          </button>
+          <div>
           <h1>{mode === "allowlist" ? "등록" : "Dashboard"}</h1>
           <p>
             {mode === "allowlist"
               ? "로그인 허용 계정 관리"
               : "가입자 현황과 접속 현황"}
           </p>
+          </div>
         </div>
         <div className="dashboard-header-actions">
           <button

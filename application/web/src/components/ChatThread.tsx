@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, type ReactNode } from "react";
 import type { Message, ToolEvent } from "../types";
 import { MessageBubble, MessageFromRecord } from "./MessageBubble";
-import { MenuIcon } from "./SidebarIcons";
+import { MenuIcon, SidebarToggleIcon } from "./SidebarIcons";
 
 const SCROLL_THRESHOLD_PX = 64;
 
@@ -27,6 +27,7 @@ interface Props {
   streamEvents: ToolEvent[];
   taskTitle: string;
   onMenuClick?: () => void;
+  sidebarHidden?: boolean;
   footer?: ReactNode;
 }
 
@@ -38,6 +39,7 @@ export function ChatThread({
   streamEvents,
   taskTitle,
   onMenuClick,
+  sidebarHidden = false,
   footer,
 }: Props) {
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -84,10 +86,15 @@ export function ChatThread({
         <button
           type="button"
           className="menu-btn"
-          aria-label="메뉴 열기"
+          aria-label={sidebarHidden ? "사이드바 열기" : "메뉴 열기"}
+          title={sidebarHidden ? "사이드바 열기" : "메뉴 열기"}
           onClick={onMenuClick}
         >
-          <MenuIcon className="sidebar-icon" />
+          {sidebarHidden ? (
+            <SidebarToggleIcon className="sidebar-icon" />
+          ) : (
+            <MenuIcon className="sidebar-icon" />
+          )}
         </button>
         <span className="main-header-title">{taskTitle}</span>
       </header>
