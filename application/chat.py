@@ -184,6 +184,12 @@ def get_chat(extended_thinking=None):
     else:
         STOP_SEQUENCE = ""
                           
+    if bedrock_data_retention.requires_aws_review(modelId):
+        bedrock_data_retention.ensure_fable_data_retention(
+            modelId,
+            bedrock_region=bedrock_region,
+        )
+
     # bedrock   
     boto3_bedrock = boto3.client(
         service_name='bedrock-runtime',

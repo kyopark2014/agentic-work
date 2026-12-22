@@ -23,6 +23,8 @@ from lib.config import (
 # Friendly / UI names → LLM Gateway model ids (same as application map).
 # Unknown ids are passed through unchanged so any gateway model works.
 _MODEL_ALIASES: dict[str, str] = {
+    "Claude 5.6 Opus": "claude-opus-5-6",
+    "Claude 5.6 Sonnet": "claude-sonnet-5-6",
     "Claude 5.5 Opus": "claude-opus-5-5",
     "Claude 5.5 Sonnet": "claude-sonnet-5-5",
     "Claude 5.0 Sonnet": "claude-sonnet-5",
@@ -57,6 +59,8 @@ _MODEL_ALIASES: dict[str, str] = {
 
 # Gateway / short ids → Bedrock inference profile ids (langgraph info.py).
 _BEDROCK_MODEL_IDS: dict[str, str] = {
+    "claude-sonnet-5-6": "global.anthropic.claude-sonnet-5-6",
+    "claude-opus-5-6": "global.anthropic.claude-opus-5-6",
     "claude-haiku-4-5": "us.anthropic.claude-haiku-4-5-20251001-v1:0",
     "claude-haiku-4-5-20251001": "us.anthropic.claude-haiku-4-5-20251001-v1:0",
     "claude-sonnet-4-5": "us.anthropic.claude-sonnet-4-5-20250929-v1:0",
