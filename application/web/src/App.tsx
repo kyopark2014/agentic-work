@@ -505,6 +505,18 @@ export default function App() {
   }
 
   function handleSelectTask(id: string) {
+    if (!tasks.some((task) => task.id === id)) {
+      void api
+        .getTask(id)
+        .then((task) => {
+          setTasks((prev) =>
+            sortTasks([task, ...prev.filter((row) => row.id !== id)]),
+          );
+        })
+        .catch((err) => {
+          uiError("task:select failed", err);
+        });
+    }
     // Leave vault / MCP App fullscreen so the task chat is visible again.
     dismissMcpAppFullscreen();
     setView("chat");
