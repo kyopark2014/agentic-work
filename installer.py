@@ -1692,7 +1692,31 @@ def _ecs_agent_runtime_resource_arns() -> List[str]:
             seen.add(pattern_arn)
             arns.append(pattern_arn)
 
-    return arns
+    return _prune_covered_arns(arns)
+
+
+def _prune_covered_arns(arns: List[str]) -> List[str]:
+    """Drop ARNs already matched by a wildcard ARN elsewhere in the list.
+
+    IAM inline policies share a 10240-byte aggregate limit per role. Every
+    runtime is listed both as a concrete ARN (from config.json) and as a
+    ``name-*`` pattern, and ``name-*`` already matches ``name-<id>`` and
+    ``name-<id>/runtime-endpoint/*`` (``*`` spans ``/``). Removing the covered
+    entries keeps the effective permissions identical and the policy small.
+    Order of the remaining ARNs is preserved.
+    """
+    import fnmatch
+
+    wildcards = [a for a in arns if "*" in a]
+    kept: List[str] = []
+    for arn in arns:
+        covered = any(
+            w != arn and fnmatch.fnmatchcase(arn, w.replace("[", "[[]"))
+            for w in wildcards
+        )
+        if not covered:
+            kept.append(arn)
+    return kept
 
 
 def _get_ecs_task_inline_policies() -> List[Dict]:
