@@ -2707,25 +2707,15 @@ def load_multiple_mcp_server_parameters(mcp_json: dict):
                     "url": config.get("url"),
                     "headers": config.get("headers", {}),
                 }
-                if config.get("auth_type") == "aws_sigv4":
+                if config.get("auth_type") == "cognito_jwt":
+                    import cognito_jwt_auth
+
+                    connection["auth"] = cognito_jwt_auth.CognitoJwtAuth()
+                elif config.get("auth_type") == "aws_sigv4":
                     connection["auth"] = agentcore_sigv4_auth.AgentCoreSigV4Auth(
                         region=config.get("auth_region", "us-west-2"),
                         service=config.get("auth_service", "bedrock-agentcore"),
                     )
-                    if server_name in (
-                        "use-vault",
-                        "search-note",
-                        "llm-wiki",
-                        "knowledge-wiki",
-                        "aws-context",
-                    ):
-                        # Forward the ECS-minted per-user token; the MCP runtime
-                        # never signs for a user itself.
-                        import vault_token_auth
-
-                        connection["auth"] = vault_token_auth.VaultTokenAuth(
-                            connection["auth"]
-                        )
                 elif config.get("auth_type") == "google_drive_bearer":
                     import google_drive_bearer_auth
 

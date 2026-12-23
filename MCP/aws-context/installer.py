@@ -88,6 +88,10 @@ _CONTEXT_KEYS = (
     "ob_note_url",
     "ob_note_s3_bucket",
     "ob_note_s3_prefix",
+    "cognito_user_pool_id",
+    "cognito_region",
+    "cognito_client_id",
+    "cognito_allowed_client_ids",
 )
 
 
@@ -642,77 +646,58 @@ def find_agent_runtime_by_name(control, name: str) -> Optional[dict]:
             return None
 
 
-def put_runtime_resource_policy(
-    control,
-    *,
-    agent_runtime_arn: str,
-    account_id: str,
-) -> None:
-    policy = {
-        "Version": "2012-10-17",
-        "Statement": [
-            {
-                "Sid": "AllowInvokeFromAccount",
-                "Effect": "Allow",
-                "Principal": {"AWS": f"arn:aws:iam::{account_id}:root"},
-                "Action": [
-                    "bedrock-agentcore:InvokeAgentRuntime",
-                    "bedrock-agentcore:InvokeAgentRuntimeForUser",
-                ],
-                "Resource": agent_runtime_arn,
-            }
-        ],
-    }
+def remove_runtime_resource_policy(control, agent_runtime_arn: str) -> None:
     try:
-        control.put_resource_policy(
-            resourceArn=agent_runtime_arn,
-            policy=json.dumps(policy),
-        )
-        print("✓ Resource policy set on MCP Runtime")
+        control.delete_resource_policy(resourceArn=agent_runtime_arn)
+        print("✓ Removed resource policy from MCP Runtime")
     except ClientError as e:
-        print(f"Warning: Could not put resource policy: {e}")
+        if e.response["Error"]["Code"] != "ResourceNotFoundException":
+            raise
 
 
-def user_token_public_key(config: dict[str, Any]) -> str:
-    """Ed25519 PUBLIC key that verifies the ECS-minted per-user token.
+REQUEST_HEADER_CONFIGURATION = {"requestHeaderAllowlist": ["Authorization"]}
 
-    Derived exactly like application/runtime_identity.py; only the public half
-    reaches this runtime, so it can verify but never mint a token.
+
+def jwt_authorizer_configuration(config: dict[str, Any]) -> dict[str, Any]:
+    """Inbound CUSTOM_JWT authorizer pointing at agentic-work's Cognito user pool.
+
+    Tokens are Cognito ID tokens (they carry the email); ``aud`` is the app client
+    id, so ``allowedAudience`` is used rather than ``allowedClients``.
     """
-    import base64
-    import hashlib
-    import hmac
-
-    try:
-        from cryptography.hazmat.primitives import serialization
-        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-
-        project = config.get("projectName") or "agentcore"
-        secret = boto3.client(
-            "secretsmanager", region_name=config["region"]
-        ).get_secret_value(SecretId=f"{project}/session-signing-key")["SecretString"]
-        seed = hmac.new(
-            secret.strip().encode("utf-8"),
-            b"runtime-identity/ed25519/v1",
-            hashlib.sha256,
-        ).digest()
-        raw = Ed25519PrivateKey.from_private_bytes(seed).public_key().public_bytes(
-            serialization.Encoding.Raw, serialization.PublicFormat.Raw
+    pool = (config.get("cognito_user_pool_id") or "").strip()
+    region = (config.get("cognito_region") or config.get("region") or "us-west-2").strip()
+    audiences = [
+        a
+        for a in (
+            [str(x).strip() for x in (config.get("cognito_allowed_client_ids") or [])]
+            or [(config.get("cognito_client_id") or "").strip()]
         )
-        return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
-    except Exception as exc:
-        print(f"Warning: user token public key not derived: {exc}")
-        return ""
+        if a
+    ]
+    if not pool or not audiences:
+        raise RuntimeError(
+            "cognito_user_pool_id / cognito_client_id missing in config "
+            "(run agentic-work scripts/setup_cognito_gateway.py first)"
+        )
+    return {
+        "customJWTAuthorizer": {
+            "discoveryUrl": (
+                f"https://cognito-idp.{region}.amazonaws.com/{pool}"
+                "/.well-known/openid-configuration"
+            ),
+            "allowedAudience": audiences,
+        }
+    }
 
 
-USER_TOKEN_HEADER = "X-Amzn-Bedrock-AgentCore-Runtime-Custom-Vault-Token"
-REQUEST_HEADER_CONFIGURATION = {"requestHeaderAllowlist": [USER_TOKEN_HEADER]}
-
-
-def _user_token_env(config: dict[str, Any]) -> dict[str, str]:
-    pub = user_token_public_key(config)
-    # No key -> the server stays in observe mode (it cannot verify anything).
-    return {"USER_TOKEN_PUBKEY": pub} if pub else {}
+def _cognito_env(config: dict[str, Any]) -> dict[str, str]:
+    """The server re-verifies the forwarded ID token against this pool/audiences."""
+    cfg = jwt_authorizer_configuration(config)["customJWTAuthorizer"]
+    return {
+        "COGNITO_USER_POOL_ID": str(config["cognito_user_pool_id"]).strip(),
+        "COGNITO_REGION": (config.get("cognito_region") or config.get("region") or "us-west-2").strip(),
+        "COGNITO_ALLOWED_CLIENT_IDS": ",".join(cfg["allowedAudience"]),
+    }
 
 
 def _runtime_env(config: dict[str, Any]) -> dict[str, str]:
@@ -721,7 +706,7 @@ def _runtime_env(config: dict[str, Any]) -> dict[str, str]:
         "AWS_DEFAULT_REGION": config["region"],
         "PROJECT_NAME": config.get("projectName") or "aws-context",
         "AWS_CONTEXT_CONFIG": "/app/config.json",
-        **_user_token_env(config),
+        **_cognito_env(config),
     }
 
 
@@ -754,6 +739,7 @@ def create_agent_runtime_func(
             networkConfiguration={"networkMode": "PUBLIC"},
             roleArn=agent_runtime_role,
             protocolConfiguration={"serverProtocol": "MCP"},
+            authorizerConfiguration=jwt_authorizer_configuration(config),
             requestHeaderConfiguration=REQUEST_HEADER_CONFIGURATION,
             environmentVariables=_runtime_env(config),
             platformVersion="V2",
@@ -800,6 +786,7 @@ def update_agent_runtime_func(
             roleArn=agent_runtime_role,
             networkConfiguration={"networkMode": "PUBLIC"},
             protocolConfiguration={"serverProtocol": "MCP"},
+            authorizerConfiguration=jwt_authorizer_configuration(config),
             requestHeaderConfiguration=REQUEST_HEADER_CONFIGURATION,
             environmentVariables=_runtime_env(config),
             platformVersion="V2",
@@ -837,6 +824,8 @@ def create_agent_runtime() -> bool:
         print("\n2. Creating/updating Agent Runtime...")
         if existing:
             print(f"Updating agent runtime: {runtime_name}")
+            # AgentCore refuses authorizerConfiguration changes while a policy is attached.
+            remove_runtime_resource_policy(client, existing["agentRuntimeArn"])
             agent_runtime_arn = update_agent_runtime_func(
                 config, repository_name, existing["agentRuntimeId"], image_tag
             )
@@ -851,11 +840,6 @@ def create_agent_runtime() -> bool:
             return False
 
         url = mcp_runtime_url(agent_runtime_arn, aws_region)
-        put_runtime_resource_policy(
-            client,
-            agent_runtime_arn=agent_runtime_arn,
-            account_id=str(config["accountId"]),
-        )
 
         update_config("agent_runtime_arn", agent_runtime_arn)
         update_config("agent_runtime_name", runtime_name)
@@ -875,6 +859,118 @@ def create_agent_runtime() -> bool:
         return False
 
 
+AGENT_GATEWAY_NAME = "agent-gateway"
+AWS_CONTEXT_TARGET_NAME = "aws-context"
+GATEWAY_AWS_CONTEXT_POLICY = "agent-gateway-aws-context-for-agentic-work"
+
+
+def _list_all_gateways(control) -> list[dict[str, Any]]:
+    gateways: list[dict[str, Any]] = []
+    next_token = None
+    while True:
+        kwargs: dict[str, Any] = {}
+        if next_token:
+            kwargs["nextToken"] = next_token
+        response = control.list_gateways(**kwargs)
+        gateways.extend(response.get("items") or [])
+        next_token = response.get("nextToken")
+        if not next_token:
+            return gateways
+
+
+def _list_all_gateway_targets(control, gateway_id: str) -> list[dict[str, Any]]:
+    targets: list[dict[str, Any]] = []
+    next_token = None
+    while True:
+        kwargs: dict[str, Any] = {"gatewayIdentifier": gateway_id}
+        if next_token:
+            kwargs["nextToken"] = next_token
+        response = control.list_gateway_targets(**kwargs)
+        targets.extend(response.get("items") or [])
+        next_token = response.get("nextToken")
+        if not next_token:
+            return targets
+
+
+def _find_gateway_id(control, name: str) -> Optional[str]:
+    for gateway in _list_all_gateways(control):
+        if gateway.get("name") == name:
+            return gateway.get("gatewayId")
+    return None
+
+
+def _wait_gateway_target_ready(
+    control, gateway_id: str, target_id: str, *, timeout: int = 600
+) -> dict[str, Any]:
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        current = control.get_gateway_target(
+            gatewayIdentifier=gateway_id, targetId=target_id
+        )
+        status = current.get("status") or ""
+        if status == "READY":
+            return current
+        if status in ("FAILED", "UPDATE_UNSUCCESSFUL", "DELETE_UNSUCCESSFUL"):
+            raise RuntimeError(
+                f"gateway target {target_id} entered terminal status: {status}"
+            )
+        print(f"  Waiting for gateway target {AWS_CONTEXT_TARGET_NAME}: {status}")
+        time.sleep(8)
+    raise TimeoutError(f"Timed out waiting for gateway target {target_id}")
+
+
+def _delete_gateway_target_wait(control, gateway_id: str, target_id: str) -> None:
+    try:
+        control.delete_gateway_target(
+            gatewayIdentifier=gateway_id, targetId=target_id
+        )
+    except ClientError as exc:
+        if exc.response["Error"]["Code"] != "ResourceNotFoundException":
+            raise
+        return
+    for _ in range(40):
+        try:
+            control.get_gateway_target(
+                gatewayIdentifier=gateway_id, targetId=target_id
+            )
+            time.sleep(5)
+        except ClientError as exc:
+            if exc.response["Error"]["Code"] == "ResourceNotFoundException":
+                return
+            raise
+
+
+def _role_name_from_arn(role_arn: str) -> str:
+    return role_arn.rsplit("/", 1)[-1]
+
+
+def ensure_agent_gateway_target(**_kwargs) -> Optional[str]:
+    """aws-context is no longer an agent-gateway target (the gateway cannot forward
+    the caller's JWT). Detach any target/role grant left from earlier installs."""
+    config = load_config()
+    aws_region = config.get("region") or "us-west-2"
+    control = boto3.client("bedrock-agentcore-control", region_name=aws_region)
+    gateway_id = _find_gateway_id(control, AGENT_GATEWAY_NAME)
+    if not gateway_id:
+        return None
+    for target in _list_all_gateway_targets(control, gateway_id):
+        if target.get("name") == AWS_CONTEXT_TARGET_NAME:
+            print(f"Removing gateway target {AWS_CONTEXT_TARGET_NAME}: {target['targetId']}")
+            _delete_gateway_target_wait(control, gateway_id, target["targetId"])
+    role_arn = (control.get_gateway(gatewayIdentifier=gateway_id).get("roleArn") or "").strip()
+    if role_arn:
+        try:
+            boto3.client("iam").delete_role_policy(
+                RoleName=_role_name_from_arn(role_arn), PolicyName=GATEWAY_AWS_CONTEXT_POLICY
+            )
+            print(f"✓ Removed gateway role policy {GATEWAY_AWS_CONTEXT_POLICY}")
+        except ClientError as exc:
+            if exc.response["Error"]["Code"] != "NoSuchEntity":
+                raise
+    update_config("agentcore_aws_context_gateway_target_id", "")
+    return None
+
+
 # ============================================================================
 # Main
 # ============================================================================
@@ -884,7 +980,7 @@ def main(argv: list[str] | None = None) -> int:
     import argparse
 
     parser = argparse.ArgumentParser(
-        description="Deploy aws-context MCP as AgentCore Runtime (IAM auth)"
+        description="Deploy aws-context MCP as AgentCore Runtime (Cognito JWT auth)"
     )
     parser.parse_args(argv)
 
@@ -915,6 +1011,13 @@ def main(argv: list[str] | None = None) -> int:
             print(f"\nInstallation failed: Error occurred in step '{step_name}'.")
             print("   Previous steps completed, but installation was aborted.")
             return 1
+
+    print("\n4. Detaching aws-context from agent-gateway (JWT runtime, direct connection)...")
+    try:
+        ensure_agent_gateway_target()
+    except Exception as exc:
+        print(f"Installation failed: could not detach agent-gateway target: {exc}")
+        return 1
 
     print("\n" + "=" * 60)
     print("All installation steps completed successfully!")

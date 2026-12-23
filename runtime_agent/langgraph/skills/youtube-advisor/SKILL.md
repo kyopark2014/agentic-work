@@ -23,7 +23,23 @@ YouTube 영상의 자막을 가져와 **영어·한국어 스크립트 Markdown 
 | `show_translation_blocks` | `pending_translation`일 때 번역할 원문 블록 구간 조회. |
 | `render_transcript` | 빠진 언어의 번역을 적용해 영어+한국어 `markdown`을 완성. |
 
-완성된 `markdown`을 `{ARTIFACTS_DIR}/<video_id>.md`에 저장하고 `upload_file_to_s3`의 Download(presigned) URL을 답변에 넣습니다. 채팅에 스크립트 전문을 붙이지 않습니다.
+### 스크립트 첨부 (필수 — 생략 금지)
+
+MCP Apps 뷰어가 보이더라도 **파일 스크립트 첨부를 대체하지 않습니다.** 요약만 하고 `.md`를 만들지 않거나, `upload_file_to_s3` 없이 끝내면 안 됩니다. 사용자가 "요약만", "짧게"를 요청해도 스크립트 파일은 **항상** 생성·첨부합니다.
+
+```
+Task Progress (MCP):
+- [ ] 1. get_transcript(url=…)
+- [ ] 2. pending_translation이면 show_translation_blocks → 번역 → render_transcript
+- [ ] 3. 결과의 markdown(영어+한국어)이 비어 있지 않은지 확인
+- [ ] 4. write_file로 {ARTIFACTS_DIR}/<markdown_filename 또는 video_id>.md 에 명시 저장
+- [ ] 5. upload_file_to_s3 → Download(presigned) URL 확보
+- [ ] 6. 최종 답변에 `스크립트: [다운로드](Download URL)` 포함 후 요약
+```
+
+- `markdown`이 없거나 비어 있으면 요약을 시작하지 말고 2~3단계를 먼저 끝냅니다.
+- `write_file` 인자로 `markdown` 전체 내용을 **명시적으로** 전달하세요(경로만 만들고 내용을 비우지 않음).
+- CloudFront 주소는 넣지 않습니다. 채팅에 스크립트 전문을 붙이지 않습니다.
 
 MCP가 없을 때만 아래 로컬 스크립트 워크플로를 사용합니다.
 
@@ -68,11 +84,11 @@ python skills/youtube-advisor/scripts/get_transcript.py --render "<blocks_file>"
 
 번역 원칙: 의미를 살린 자연스러운 번역, 고유명사·제품명·코드는 원문 유지, 자동 자막의 명백한 오타는 문맥으로 교정, 블록 개수는 반드시 일치(다르면 오류가 납니다). 문서에 번역 안내가 자동으로 들어갑니다.
 
-MCP를 쓰는 경우 `get_transcript` / `render_transcript` 결과의 `markdown`을 `write_file`로 `{ARTIFACTS_DIR}/<video_id>.md`에 저장합니다. `pending_translation`이면 번역을 끝낸 뒤의 `markdown`만 저장합니다.
+MCP를 쓰는 경우 `get_transcript` / `render_transcript` 결과의 `markdown`을 `write_file`로 `{ARTIFACTS_DIR}/<video_id>.md`(또는 `markdown_filename`)에 **반드시** 저장합니다. `pending_translation`이면 번역·`render_transcript`를 끝낸 뒤의 `markdown`만 저장합니다. MCP 도구 응답만 보고 파일 생성을 건너뛰지 마세요.
 
-### 1-1. Markdown viewer로 보기
+### 1-1. 스크립트 파일 첨부 (필수)
 
-영어·한국어 스크립트 Markdown을 만든 뒤 **항상** viewer 링크를 제공합니다. 사용자에게 열지 묻지 않습니다.
+영어·한국어 스크립트 Markdown을 만든 뒤 **항상** 파일로 저장·업로드하고 링크를 제공합니다. 사용자에게 열지 묻지 않습니다. 이 단계 없이 최종 답변을 내지 마세요.
 
 - `upload_file_to_s3`로 `{ARTIFACTS_DIR}/<video_id>.md`를 올리고, 돌려받은 **Download(presigned) URL**을 링크로 제공합니다. CloudFront 주소는 넣지 않습니다.
 - 답변에는 `스크립트: [다운로드](Download URL)`를 넣습니다.
@@ -101,6 +117,7 @@ MCP를 쓰는 경우 `get_transcript` / `render_transcript` 결과의 `markdown`
 ### 4. 답변 형식
 
 사용자가 특별히 요청하지 않으면 다음 구조로 한국어로 답합니다. 요약 근거는 1단계 JSON의 `transcript`입니다.
+**`스크립트:` 링크 줄은 답변 형식과 무관하게 항상 포함**합니다(짧은 요약 요청이어도 동일).
 
 ```
 ## <영상 제목> — <채널>
@@ -114,7 +131,7 @@ MCP를 쓰는 경우 `get_transcript` / `render_transcript` 결과의 `markdown`
 ### 생각해볼 점      ← 한계, 주장의 검증 필요 부분 (필요할 때만)
 ```
 
-사용자가 "짧게", "3줄로", "이 부분만" 등을 요청하면 그에 맞춰 줄이고 위 구조를 강요하지 않습니다.
+사용자가 "짧게", "3줄로", "이 부분만" 등을 요청하면 요약 본문만 줄이고, 스크립트 파일 생성·업로드·링크는 생략하지 않습니다.
 후속 질문에는 이미 가져온 자막과 만든 Markdown을 재사용합니다(다시 가져오지 않음).
 
 ## AWS 환경 설정 (차단 회피)

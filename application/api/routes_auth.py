@@ -6,6 +6,7 @@ import urllib.parse
 import urllib.request
 
 from fastapi import APIRouter, HTTPException, Request, Response
+from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field
 
 try:
@@ -13,11 +14,13 @@ try:
     from application import session_cookie
     from application import cloudfront_cookies
     from application import allow_list
+    from application import cognito_auth
 except ImportError:
     import utils
     import session_cookie
     import cloudfront_cookies
     import allow_list
+    import cognito_auth
 
 logger = logging.getLogger("routes_auth")
 
@@ -28,11 +31,13 @@ TOKENINFO_URL = "https://oauth2.googleapis.com/tokeninfo"
 
 
 class SessionRequest(BaseModel):
+    # credential / access_token are accepted only to answer 410 to stale clients;
+    # sign-in is Cognito Hosted UI (Google federation).
     credential: str | None = Field(
-        default=None, description="Google ID Token (JWT)"
+        default=None, description="Removed: Google ID token"
     )
     access_token: str | None = Field(
-        default=None, description="Google OAuth access token"
+        default=None, description="Removed: Google OAuth access token"
     )
     user_id: str | None = Field(
         default=None,
@@ -124,31 +129,6 @@ def local_auth_bypass_enabled(request: Request) -> bool:
     ECS/production must not set ALLOW_LOCAL_AUTH_BYPASS (startup refuses).
     """
     return _env_bypass_flag()
-
-
-def verify_google_token(token: str, client_id: str) -> dict:
-    """Verify Google ID Token via tokeninfo (no extra dependency)."""
-    url = f"{TOKENINFO_URL}?id_token={token}"
-    req = urllib.request.Request(url)
-    try:
-        with urllib.request.urlopen(req, timeout=5) as resp:
-            idinfo = json.loads(resp.read().decode("utf-8"))
-    except urllib.error.HTTPError as e:
-        body = e.read().decode("utf-8", errors="replace")
-        raise ValueError(f"Token verification failed ({e.code}): {body}") from e
-    except Exception as e:
-        raise ValueError(f"Token verification request failed: {e}") from e
-
-    if idinfo.get("aud") != client_id:
-        raise ValueError(f"Invalid audience: {idinfo.get('aud')}")
-    if idinfo.get("iss") not in ("accounts.google.com", "https://accounts.google.com"):
-        raise ValueError(f"Invalid issuer: {idinfo.get('iss')}")
-    email = (idinfo.get("email") or "").strip()
-    if not email:
-        raise ValueError("Token does not contain email")
-    if idinfo.get("email_verified") in ("false", False):
-        raise ValueError("Email is not verified")
-    return idinfo
 
 
 def verify_google_access_token(token: str, client_id: str) -> dict:
@@ -346,45 +326,9 @@ def set_session(body: SessionRequest, request: Request, response: Response) -> S
     local_user_id = (body.user_id or "").strip()
 
     if credential or access_token:
-        try:
-            if credential:
-                idinfo = verify_google_token(credential, _google_client_id())
-            else:
-                idinfo = verify_google_access_token(access_token, _google_client_id())
-        except ValueError as e:
-            logger.warning("Google login rejected: %s", e)
-            raise HTTPException(status_code=401, detail="Invalid Google credential") from e
-
-        user_id = allow_list.require_allowed_user(idinfo["email"])
-        _set_user_cookie(response, request, user_id)
-        utils.ensure_user_artifacts_dir(user_id)
-        utils.ensure_user_skills_dir(user_id)
-        try:
-            utils.ensure_user_graph_dir(user_id)
-            utils.ensure_user_wiki_dir(user_id)
-            utils.ensure_user_documents_dir(user_id)
-        except Exception:
-            logger.exception("Failed to ensure graph dir for %s", user_id)
-        _kick_graph_job(user_id)
-        try:
-            from application import task_store
-
-            task_store.record_login(
-                user_id,
-                method="google",
-                name=(idinfo.get("name") or None),
-                picture=(idinfo.get("picture") or None),
-            )
-        except Exception:
-            logger.exception("Failed to record Google login event")
-
-        gateway_ready = _llm_gateway_ready()
-        logger.info("Google login success: %s (llm_gateway_ready=%s)", user_id, gateway_ready)
-        return _session_response(
-            user_id,
-            name=(idinfo.get("name") or None),
-            picture=(idinfo.get("picture") or None),
-            llm_gateway_ready=gateway_ready,
+        raise HTTPException(
+            status_code=410,
+            detail="Direct Google sign-in was removed; use /api/session/cognito/login",
         )
 
     if local_user_id:
@@ -420,7 +364,8 @@ def set_session(body: SessionRequest, request: Request, response: Response) -> S
         return _session_response(user_id, llm_gateway_ready=gateway_ready)
 
     raise HTTPException(
-        status_code=400, detail="credential, access_token, or user_id is required"
+        status_code=400,
+        detail="Sign in via /api/session/cognito/login (or user_id with local auth bypass)",
     )
 
 
@@ -504,6 +449,9 @@ def patch_session_settings(
 
 @router.delete("", status_code=204)
 def clear_session(request: Request, response: Response) -> None:
+    uid = get_optional_user_id(request)
+    if uid:
+        cognito_auth.clear(uid)
     secure = _cookie_secure(request)
     response.delete_cookie(
         key=SESSION_COOKIE,
@@ -537,10 +485,26 @@ def connect_google_drive(
 
     # Verify the token belongs to our OAuth client (rejects forged tokens).
     try:
-        verify_google_access_token(access_token, _google_client_id())
+        profile = verify_google_access_token(access_token, _google_client_id())
     except ValueError as e:
         logger.warning("Google Drive connect rejected: %s", e)
         raise HTTPException(status_code=401, detail="Invalid Google access token") from e
+
+    # The Drive account must be the signed-in user's own Google account, so one
+    # user cannot attach another account's Drive (or have it read as theirs).
+    # Local-bypass ids are not emails and have no Google identity to compare.
+    if "@" in user_id and not local_auth_bypass_enabled(request):
+        drive_email = (profile.get("email") or "").strip().lower()
+        if drive_email != user_id.strip().lower():
+            logger.warning(
+                "Google Drive connect rejected: account %s != signed-in user %s",
+                drive_email,
+                user_id,
+            )
+            raise HTTPException(
+                status_code=403,
+                detail="로그인한 계정과 같은 Google 계정으로 Drive를 연결하세요.",
+            )
 
     try:
         from application import google_drive_auth
@@ -720,6 +684,84 @@ def _register_oauth_mcp_routes(name: str) -> None:
 
 for _oauth_name in _OAUTH_MCP_MODULES:
     _register_oauth_mcp_routes(_oauth_name)
+
+
+# ------------------------------------------------ Cognito (Google federation) login
+def _cognito_redirect_uri(request: Request) -> str:
+    return _oauth_redirect_uri(request, "cognito")
+
+
+@router.get("/cognito/login")
+def cognito_login(request: Request) -> RedirectResponse:
+    """Start Google sign-in through the Cognito Hosted UI (Authorization Code + PKCE)."""
+    if not cognito_auth.is_configured():
+        raise HTTPException(status_code=503, detail="Cognito is not configured")
+    url = cognito_auth.build_login_url(_cognito_redirect_uri(request))
+    return RedirectResponse(url, status_code=302)
+
+
+@router.get("/cognito/logout")
+def cognito_logout(request: Request) -> RedirectResponse:
+    """End the Cognito Hosted UI session so the next login can pick another account."""
+    home = _cognito_redirect_uri(request).rsplit("/api/", 1)[0] + "/"
+    if not cognito_auth.is_configured() or is_loopback_request(request):
+        # logout_uri is only registered for the public URL.
+        return RedirectResponse("/", status_code=302)
+    return RedirectResponse(cognito_auth.build_logout_url(home), status_code=302)
+
+
+@router.get("/cognito/callback")
+def cognito_callback(
+    request: Request,
+    code: str | None = None,
+    state: str | None = None,
+    error: str | None = None,
+    error_description: str | None = None,
+) -> RedirectResponse:
+    def fail(msg: str) -> RedirectResponse:
+        return RedirectResponse(
+            "/?login_error=" + urllib.parse.quote(msg), status_code=302
+        )
+
+    if error or not code or not state:
+        logger.warning("Cognito login rejected: %s %s", error, error_description)
+        return fail("로그인에 실패했습니다.")
+    try:
+        claims = cognito_auth.finish_login(state, code)
+    except ValueError as e:
+        logger.warning("Cognito login rejected: %s", e)
+        return fail("로그인에 실패했습니다.")
+
+    try:
+        user_id = allow_list.require_allowed_user(claims["email"])
+    except HTTPException as e:
+        cognito_auth.clear(claims["email"].strip().lower())
+        return fail(str(e.detail))
+
+    redirect = RedirectResponse("/", status_code=302)
+    _set_user_cookie(redirect, request, user_id)
+    utils.ensure_user_artifacts_dir(user_id)
+    utils.ensure_user_skills_dir(user_id)
+    try:
+        utils.ensure_user_graph_dir(user_id)
+        utils.ensure_user_wiki_dir(user_id)
+        utils.ensure_user_documents_dir(user_id)
+    except Exception:
+        logger.exception("Failed to ensure graph dir for %s", user_id)
+    _kick_graph_job(user_id)
+    try:
+        from application import task_store
+
+        task_store.record_login(
+            user_id,
+            method="cognito-google",
+            name=(claims.get("name") or None),
+            picture=(claims.get("picture") or None),
+        )
+    except Exception:
+        logger.exception("Failed to record Cognito login event")
+    logger.info("Cognito (Google) login success: %s", user_id)
+    return redirect
 
 
 def require_user_id(request: Request) -> str:

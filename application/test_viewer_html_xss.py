@@ -25,4 +25,16 @@ def test_normal_markdown_survives():
 
 
 def test_page_is_wrapped():
-    assert "<script" not in build_markdown_viewer_page("a.md", "<script>x</script>").lower()
+    page = build_markdown_viewer_page("a.md", "<script>x</script>")
+    low = page.lower()
+    assert "<script>x" not in low
+    assert 'src="/share-viewer.js"' in page
+    assert low.count("<script") == 1
+
+
+def test_gfm_lists_and_mermaid_source_survive():
+    html = markdown_to_safe_html("- parent\n  - child\n    - grandchild\n\n```mermaid\nflowchart LR\n  A --> B\n```\n")
+    compact = html.replace("\n", "")
+    assert "<li>child<ul>" in compact and "grandchild" in compact
+    assert 'class="language-mermaid"' in html
+    assert "<br" not in html

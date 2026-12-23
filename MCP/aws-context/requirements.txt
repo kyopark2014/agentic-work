@@ -5,3 +5,4 @@ PyYAML>=6.0
 httpx
 requests
 cryptography>=42.0.0
+PyJWT[crypto]>=2.8.0

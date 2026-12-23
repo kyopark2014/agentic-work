@@ -197,7 +197,7 @@ def get_use_vault_mcp_url() -> str | None:
 
 
 def get_search_note_mcp_url() -> str | None:
-    """Streamable-HTTP URL for ob-note search-note AgentCore Runtime MCP (IAM SigV4)."""
+    """Streamable-HTTP URL for ob-note search-note AgentCore Runtime MCP (Cognito JWT inbound)."""
     configured = (
         config.get("search_note_mcp_url")
         or os.environ.get("search_note_mcp_url")
@@ -635,9 +635,8 @@ def load_config(mcp_type):
                 "use-vault": {
                     "type": "streamable_http",
                     "url": mcp_url,
-                    "auth_type": "aws_sigv4",
-                    "auth_region": auth_region,
-                    "auth_service": "bedrock-agentcore",
+                    # Runtime inbound auth is CUSTOM_JWT (agentic-work Cognito).
+                    "auth_type": "cognito_jwt",
                 }
             }
         }
@@ -650,21 +649,13 @@ def load_config(mcp_type):
                 "(config/env ARN/URL missing and ListAgentRuntimes discovery failed)."
             )
             return {}
-        auth_region = (
-            config.get("search_note_mcp_region")
-            or config.get("use_vault_mcp_region")
-            or config.get("region")
-            or region
-            or "us-west-2"
-        )
         return {
             "mcpServers": {
                 "search-note": {
                     "type": "streamable_http",
                     "url": mcp_url,
-                    "auth_type": "aws_sigv4",
-                    "auth_region": auth_region,
-                    "auth_service": "bedrock-agentcore",
+                    # Runtime inbound auth is CUSTOM_JWT (agentic-work Cognito).
+                    "auth_type": "cognito_jwt",
                 }
             }
         }
@@ -680,21 +671,14 @@ def load_config(mcp_type):
         # Prefer aws-context; keep search-context aliases for old UI selections.
         mcp_url = get_aws_context_mcp_url()
         if mcp_url:
-            auth_region = (
-                config.get("aws_context_mcp_region")
-                or config.get("region")
-                or region
-                or "us-west-2"
-            )
             logger.info("Using aws-context AgentCore Runtime: %s", mcp_url)
             return {
                 "mcpServers": {
                     "aws-context": {
                         "type": "streamable_http",
                         "url": mcp_url,
-                        "auth_type": "aws_sigv4",
-                        "auth_region": auth_region,
-                        "auth_service": "bedrock-agentcore",
+                        # Runtime inbound auth is CUSTOM_JWT (agentic-work Cognito).
+                        "auth_type": "cognito_jwt",
                     }
                 }
             }
@@ -743,18 +727,10 @@ def load_config(mcp_type):
                 "UI selection alone does not attach tools."
             )
             return {}
-        auth_region = (
-            config.get("knowledge_wiki_mcp_region")
-            or config.get("region")
-            or region
-            or "us-west-2"
-        )
         entry: dict = {"type": "streamable_http", "url": mcp_url}
-        # AgentCore Runtime needs SigV4; local http://127.0.0.1 does not.
+        # Runtime inbound auth is CUSTOM_JWT (agentic-work Cognito); local http needs none.
         if "127.0.0.1" not in mcp_url and "localhost" not in mcp_url:
-            entry["auth_type"] = "aws_sigv4"
-            entry["auth_region"] = auth_region
-            entry["auth_service"] = "bedrock-agentcore"
+            entry["auth_type"] = "cognito_jwt"
         return {"mcpServers": {"knowledge-wiki": entry}}
 
     elif mcp_type == "noaa":
@@ -805,17 +781,10 @@ def load_config(mcp_type):
                 "or set llm_wiki_mcp_url / LLM_WIKI_LOCAL."
             )
             return {}
-        auth_region = (
-            config.get("llm_wiki_mcp_region")
-            or config.get("region")
-            or region
-            or "us-west-2"
-        )
         entry: dict = {"type": "streamable_http", "url": mcp_url}
+        # Runtime inbound auth is CUSTOM_JWT (agentic-work Cognito); local http needs none.
         if "127.0.0.1" not in mcp_url and "localhost" not in mcp_url:
-            entry["auth_type"] = "aws_sigv4"
-            entry["auth_region"] = auth_region
-            entry["auth_service"] = "bedrock-agentcore"
+            entry["auth_type"] = "cognito_jwt"
         return {"mcpServers": {"llm-wiki": entry}}
 
     elif mcp_type == "pubmed":

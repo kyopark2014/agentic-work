@@ -7,6 +7,7 @@ RUN pip install --upgrade boto3 botocore \
  && pip install "PyYAML>=6.0" \
  && pip install "networkx>=3.2" \
  && pip install "cryptography>=42.0.0" \
+ && pip install "PyJWT[crypto]>=2.8.0" \
  && pip install "aws-opentelemetry-distro>=0.10.0"
 
 ENV PYTHONPATH=/app

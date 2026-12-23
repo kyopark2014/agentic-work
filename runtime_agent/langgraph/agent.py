@@ -151,7 +151,7 @@ async def agent_langgraph(payload):
             _payload_log["google_drive_access_token"] = "***"
         if _payload_log.get("notion_access_token"):
             _payload_log["notion_access_token"] = "***"
-        for _secret_key in ("identity_token", "schedule_token", "vault_token"):
+        for _secret_key in ("identity_token", "schedule_token", "cognito_jwt"):
             if _payload_log.get(_secret_key):
                 _payload_log[_secret_key] = "***"
         if _payload_log.get("mcp_oauth_tokens"):
@@ -247,9 +247,9 @@ async def agent_langgraph(payload):
     else:
         os.environ.pop("SCHEDULE_USER_TOKEN", None)
 
-    import vault_token_auth
+    import cognito_jwt_auth
 
-    vault_token_auth.set_vault_token(payload.get("vault_token"))
+    cognito_jwt_auth.set_cognito_jwt(payload.get("cognito_jwt"))
 
     task_id = (payload.get("task_id") or "").strip()
     if task_id:

@@ -2528,8 +2528,11 @@ def append_tool_guidance_to_prompt(
             "상세 규칙은 "
             'get_skill_instructions(plugin_name="base", skill_name="my-youtube-advisor")로 '
             "로드하세요. scripts/get_transcript.py나 Bash로 대체하지 마세요. "
-            "스크립트는 영어와 한국어를 모두 담은 Markdown으로 만들고 "
-            "ARTIFACTS_DIR에 저장한 뒤 upload_file_to_s3로 올려 Download(presigned) URL을 답변에 넣으세요. "
+            "필수: 영어+한국어 markdown 스크립트를 명시적으로 생성한 뒤 "
+            "write_file로 ARTIFACTS_DIR/<video_id>.md에 저장하고 upload_file_to_s3로 올려 "
+            "Download(presigned) URL을 답변의 `스크립트:` 링크에 넣으세요. "
+            "pending_translation이면 render_transcript까지 끝낸 markdown만 저장하세요. "
+            "MCP Apps 뷰어만으로 첨부를 대체하거나, 요약만 하고 .md 저장·업로드를 생략하지 마세요. "
             "CloudFront 주소는 넣지 마세요. 채팅에 스크립트 전문을 붙이지 마세요."
         )
 

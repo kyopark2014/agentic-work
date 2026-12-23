@@ -22,6 +22,7 @@ RUN pip install --upgrade "setuptools>=83.0.0" \
     uvicorn[standard] \
     boto3 \
     cryptography \
+    "PyJWT[crypto]>=2.8.0" \
     langchain_aws \
     langchain-openai \
     "openai>=2.41.0" \

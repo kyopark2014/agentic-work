@@ -44,6 +44,7 @@ reportlab
 nova-act
 sseclient-py
 cryptography
+PyJWT[crypto]>=2.8.0
 
 # agentic-work specific
 Pillow

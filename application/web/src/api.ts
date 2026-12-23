@@ -270,16 +270,6 @@ export interface GoogleDriveStatus {
 
 export const api = {
   getSession: () => request<SessionInfo | null>("/api/session"),
-  setSession: (credential: string) =>
-    request<SessionInfo>("/api/session", {
-      method: "POST",
-      body: JSON.stringify({ credential }),
-    }),
-  setSessionWithAccessToken: (access_token: string) =>
-    request<SessionInfo>("/api/session", {
-      method: "POST",
-      body: JSON.stringify({ access_token }),
-    }),
   setLocalSession: (user_id: string) =>
     request<SessionInfo>("/api/session", {
       method: "POST",

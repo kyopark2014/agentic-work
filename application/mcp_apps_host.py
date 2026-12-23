@@ -289,8 +289,8 @@ async def remote_session(server: str, user_id: str | None):
     """Open an MCP ClientSession to a hosted MCP for iframe resource/tool proxying.
 
     OAuth servers (Notion/Canva) use the user's own token; IAM servers use the
-    ECS task role (SigV4). use-vault also needs the per-user VaultUser token,
-    because the runtime no longer signs vault calls with the shared HMAC.
+    ECS task role (SigV4). use-vault's runtime is CUSTOM_JWT, so it is called with the
+    user's Cognito ID token instead.
     Public servers (excalidraw) need no credentials.
     """
     import asyncio
@@ -329,14 +329,14 @@ async def remote_session(server: str, user_id: str | None):
             url, region = await asyncio.to_thread(agentcore_mcp.use_vault_endpoint)
         auth: Any = agentcore_mcp.SigV4Auth(region)
         if server == "use-vault":
-            from application import runtime_identity
+            from application import cognito_auth
 
-            # Fullscreen / iframe tool calls never pass through the agent runtime,
-            # so ECS mints the same short-lived token the runtime would forward.
-            auth = agentcore_mcp.VaultTokenHeaderAuth(
-                runtime_identity.mint_vault_token(user_id),
-                auth,
-            )
+            # use-vault runtime has CUSTOM_JWT inbound auth (agentic-work Cognito):
+            # iframe / fullscreen calls authenticate as the user, not via SigV4.
+            token = await asyncio.to_thread(cognito_auth.get_id_token, user_id)
+            if not token:
+                raise ValueError("Cognito sign-in required for use-vault")
+            auth = agentcore_mcp.BearerAuth(token)
         http = create_mcp_http_client(auth=auth, timeout=None)
         async with http:
             async with streamable_http_client(url, http_client=http) as streams:

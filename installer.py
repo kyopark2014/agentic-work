@@ -5960,6 +5960,31 @@ def get_or_create_agentcore_websearch_gateway(gateway_service_role_arn: str) -> 
     }
 
 
+def _ensure_aws_context_agent_gateway_target() -> None:
+    """Attach the aws-context MCP runtime as an agent-gateway target."""
+    installer_path = os.path.join(
+        os.path.dirname(os.path.abspath(__file__)),
+        "MCP",
+        "aws-context",
+        "installer.py",
+    )
+    if not os.path.isfile(installer_path):
+        logger.warning("aws-context MCP installer missing; skip agent-gateway target")
+        return
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(
+        "aws_context_mcp_installer", installer_path
+    )
+    if spec is None or spec.loader is None:
+        logger.warning("Could not load aws-context MCP installer for gateway target")
+        return
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    logger.info("Detaching aws-context from agent-gateway (JWT runtime)")
+    module.ensure_agent_gateway_target()
+
+
 def _apply_websearch_gateway_config(
     env: Dict[str, str],
     agentcore_websearch_gateway_info: Optional[Dict[str, str]] = None,
@@ -6925,6 +6950,25 @@ def write_application_config(config_data: Dict, *, merge_existing: bool = True) 
         return False
 
 
+def ensure_cognito_federation() -> None:
+    """Run scripts/setup_cognito_gateway.py once (idempotent; skips when configured)."""
+    import importlib.util
+
+    script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "scripts", "setup_cognito_gateway.py")
+    spec = importlib.util.spec_from_file_location("setup_cognito_gateway", script)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    cfg = load_application_config()
+    if not cfg.get("sharing_url"):
+        logger.warning("Cognito setup skipped: sharing_url missing in application/config.json")
+        return
+    module.setup(
+        skip_if_done=True,
+        interactive=True,
+        config_path=__import__('pathlib').Path(_application_config_path()),
+    )
+
+
 def load_application_config() -> Dict:
     """Load application/config.json (merged deploy source of truth)."""
     config_path = _application_config_path()
@@ -7705,7 +7749,15 @@ def _promote_ecr_image_tag(
     media_type = image.get("imageManifestMediaType")
     if media_type:
         put_params["imageManifestMediaType"] = media_type
-    ecr_client.put_image(**put_params)
+    try:
+        ecr_client.put_image(**put_params)
+    except ClientError as e:
+        # An identical rebuild yields the same digest, so ``target_tag`` already
+        # points at this manifest: the desired state, not a failure.
+        if e.response.get("Error", {}).get("Code") != "ImageAlreadyExistsException":
+            raise
+        logger.info(f"  ✓ ECR tag {target_tag} already points at {source_tag}")
+        return
     logger.info(f"  ✓ Promoted ECR tag {source_tag} -> {target_tag}")
 
 
@@ -10377,6 +10429,8 @@ def main():
         ):
             if key == "acl_enabled" or cfg.get(key):
                 logger.info("  %s: %s", key, cfg.get(key))
+        if not args.skip_aws_context_mcp:
+            _ensure_aws_context_agent_gateway_target()
         return
     
     # If --run-setup flag is provided, run setup script via SSM
@@ -10525,6 +10579,9 @@ def main():
             )
         else:
             logger.info("Skipping Managed KB / AWS Context (--skip-aws-context)")
+
+        if not args.skip_aws_context and not args.skip_aws_context_mcp:
+            _ensure_aws_context_agent_gateway_target()
         
         # 5. Create VPC
         vpc_info = create_vpc()
@@ -10632,6 +10689,9 @@ def main():
             prepare_s3files_for_ecs(
                 vpc_info, s3_files_app_data_info, ecs_task_role_name
             )
+
+        # Cognito (Google federation) is created once; skipped when already configured.
+        ensure_cognito_federation()
 
         repository_uri = create_ecr_repository()
         image_build_tag = None

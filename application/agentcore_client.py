@@ -111,14 +111,14 @@ class AgentCoreService:
             return ""
 
     @staticmethod
-    def _vault_token(user_id) -> str:
-        """Per-user ob-note vault token (forwarded by the runtime to MCP)."""
+    def _cognito_jwt(user_id) -> str:
+        """Per-user Cognito ID token forwarded to the JWT-protected MCP runtimes (has email)."""
         try:
-            from application import runtime_identity
+            from application import cognito_auth
 
-            return runtime_identity.mint_vault_token(user_id)
+            return cognito_auth.get_id_token(user_id)
         except Exception as exc:
-            logger.warning("vault token not minted: %s", exc)
+            logger.warning("cognito jwt not obtained: %s", exc)
             return ""
 
     @staticmethod
@@ -195,7 +195,7 @@ class AgentCoreService:
                 "runtime_session_id": runtime_session_id,
                 "task_id": task_id or "",
                 "schedule_token": self._schedule_token(user_id, task_id),
-                "vault_token": self._vault_token(user_id),
+                "cognito_jwt": self._cognito_jwt(user_id),
                 "identity_token": self._identity_token(
                     user_id, runtime_session_id, task_id
                 ),
@@ -318,8 +318,8 @@ class AgentCoreService:
                 payload_log["schedule_token"] = "***"
             if payload_log.get("identity_token"):
                 payload_log["identity_token"] = "***"
-            if payload_log.get("vault_token"):
-                payload_log["vault_token"] = "***"
+            if payload_log.get("cognito_jwt"):
+                payload_log["cognito_jwt"] = "***"
             if payload_log.get("notion_access_token"):
                 payload_log["notion_access_token"] = "***"
             if payload_log.get("mcp_oauth_tokens"):

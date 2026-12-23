@@ -2,7 +2,7 @@
 """
 Unified uninstallation script for aws-context MCP.
 
-Sequentially deletes: AgentCore runtime → ECR repository → IAM role.
+Sequentially deletes: agent-gateway target → AgentCore runtime → ECR repository → IAM role.
 Does NOT delete the parent Agent Context / Glue / KB connections
 (those are managed by agentic-work ``aws_context_stack`` / uninstaller).
 
@@ -53,7 +53,11 @@ LOCAL_DROP_KEYS = (
     "mcp_url",
     "latest_image_tag",
     "ecr_repository",
+    "agentcore_aws_context_gateway_target_id",
 )
+AGENT_GATEWAY_NAME = "agent-gateway"
+AWS_CONTEXT_TARGET_NAME = "aws-context"
+GATEWAY_AWS_CONTEXT_POLICY = "agent-gateway-aws-context-for-agentic-work"
 
 
 def load_config() -> Optional[dict[str, Any]]:
@@ -222,6 +226,98 @@ def wait_for_runtime_deletion(
         except Exception as e:
             print(f"Error checking runtime status: {e}")
             return False
+
+
+def _list_all_gateways(control) -> list[dict[str, Any]]:
+    gateways: list[dict[str, Any]] = []
+    next_token = None
+    while True:
+        kwargs: dict[str, Any] = {}
+        if next_token:
+            kwargs["nextToken"] = next_token
+        response = control.list_gateways(**kwargs)
+        gateways.extend(response.get("items") or [])
+        next_token = response.get("nextToken")
+        if not next_token:
+            return gateways
+
+
+def _list_all_gateway_targets(control, gateway_id: str) -> list[dict[str, Any]]:
+    targets: list[dict[str, Any]] = []
+    next_token = None
+    while True:
+        kwargs: dict[str, Any] = {"gatewayIdentifier": gateway_id}
+        if next_token:
+            kwargs["nextToken"] = next_token
+        response = control.list_gateway_targets(**kwargs)
+        targets.extend(response.get("items") or [])
+        next_token = response.get("nextToken")
+        if not next_token:
+            return targets
+
+
+def delete_agent_gateway_target() -> bool:
+    """Remove the aws-context target from the shared agent-gateway. Keep the gateway."""
+    print(f"\n{'=' * 60}")
+    print("Deleting agent-gateway aws-context target")
+    print(f"{'=' * 60}")
+    try:
+        config = load_config() or {}
+        aws_region = config.get("region") or "us-west-2"
+        control = boto3.client("bedrock-agentcore-control", region_name=aws_region)
+        gateway_id = None
+        gateway_role_arn = ""
+        for gateway in _list_all_gateways(control):
+            if gateway.get("name") == AGENT_GATEWAY_NAME:
+                gateway_id = gateway.get("gatewayId")
+                break
+        if not gateway_id:
+            print(f"  {AGENT_GATEWAY_NAME} not found — skip target deletion")
+            return True
+
+        detail = control.get_gateway(gatewayIdentifier=gateway_id)
+        gateway_role_arn = (detail.get("roleArn") or "").strip()
+        target = next(
+            (
+                t
+                for t in _list_all_gateway_targets(control, gateway_id)
+                if t.get("name") == AWS_CONTEXT_TARGET_NAME
+            ),
+            None,
+        )
+        if target and target.get("targetId"):
+            target_id = target["targetId"]
+            control.delete_gateway_target(
+                gatewayIdentifier=gateway_id, targetId=target_id
+            )
+            print(f"✓ Deleted gateway target {AWS_CONTEXT_TARGET_NAME}: {target_id}")
+            for _ in range(40):
+                remaining = [
+                    t
+                    for t in _list_all_gateway_targets(control, gateway_id)
+                    if t.get("name") == AWS_CONTEXT_TARGET_NAME
+                ]
+                if not remaining:
+                    break
+                time.sleep(5)
+        else:
+            print(f"  gateway target {AWS_CONTEXT_TARGET_NAME} not found")
+
+        if gateway_role_arn:
+            role_name = gateway_role_arn.rsplit("/", 1)[-1]
+            iam = boto3.client("iam")
+            try:
+                iam.delete_role_policy(
+                    RoleName=role_name, PolicyName=GATEWAY_AWS_CONTEXT_POLICY
+                )
+                print(f"✓ Removed gateway role policy {GATEWAY_AWS_CONTEXT_POLICY}")
+            except ClientError as exc:
+                if exc.response["Error"]["Code"] != "NoSuchEntity":
+                    print(f"Warning: could not delete gateway role policy: {exc}")
+        return True
+    except Exception as exc:
+        print(f"Error deleting agent-gateway target: {exc}")
+        return False
 
 
 def delete_agent_runtime() -> bool:
@@ -493,7 +589,7 @@ def main() -> int:
     if not args.yes:
         print("\n" + "=" * 60)
         print(
-            "WARNING: This will delete aws-context MCP runtime, ECR, and IAM role"
+            "WARNING: This will delete aws-context MCP gateway target, runtime, ECR, and IAM role"
         )
         print("=" * 60)
         response = input("\nAre you sure you want to continue? (yes/no): ")
@@ -502,6 +598,7 @@ def main() -> int:
             return 0
 
     steps = [
+        ("Deleting agent-gateway target", delete_agent_gateway_target),
         ("Deleting AgentCore runtime", delete_agent_runtime),
         ("Deleting ECR repository", delete_ecr_repository),
         ("Deleting IAM role", delete_iam_resources),

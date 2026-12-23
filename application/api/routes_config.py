@@ -10,7 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 
 try:
-    from application import utils
+    from application import cognito_auth, utils
     from application.api.routes_auth import (
         get_optional_user_id,
         local_auth_bypass_enabled,
@@ -19,6 +19,7 @@ try:
     from application.api.routes_admin import is_admin_user, require_admin
     from application.llm_gateway_models import ui_models_for_gateway_ids
 except ImportError:
+    import cognito_auth  # type: ignore
     import utils
     from routes_auth import (  # type: ignore
         get_optional_user_id,
@@ -258,6 +259,7 @@ def get_config(request: Request):
         "projectName": config.get("projectName", "agent"),
         "google_client_id": (config.get("google_client_id") or "").strip(),
         "local_auth_bypass": local_auth_bypass_enabled(request),
+        "cognito_login": cognito_auth.is_configured(),
     }
 
     session_user = get_optional_user_id(request)

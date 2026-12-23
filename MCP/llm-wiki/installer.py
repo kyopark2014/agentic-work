@@ -86,6 +86,9 @@ def load_config() -> dict[str, Any]:
             config.setdefault("sharing_url", sharing)
         if parent.get("s3_bucket"):
             config.setdefault("s3_bucket", parent["s3_bucket"])
+        for _k in ("cognito_user_pool_id", "cognito_region", "cognito_client_id", "cognito_allowed_client_ids"):
+            if parent.get(_k):
+                config[_k] = parent[_k]
         if parent.get("region"):
             config["region"] = parent["region"]
 
@@ -178,46 +181,49 @@ def role_name_for(config: dict[str, Any]) -> str:
     return name
 
 
-def user_token_public_key(config: dict[str, Any]) -> str:
-    """Ed25519 PUBLIC key that verifies the ECS-minted per-user token.
+REQUEST_HEADER_CONFIGURATION = {"requestHeaderAllowlist": ["Authorization"]}
 
-    Derived exactly like application/runtime_identity.py; only the public half
-    reaches this runtime, so it can verify but never mint a token.
+
+def jwt_authorizer_configuration(config: dict[str, Any]) -> dict[str, Any]:
+    """Inbound CUSTOM_JWT authorizer pointing at agentic-work's Cognito user pool.
+
+    Tokens are Cognito ID tokens (they carry the email); ``aud`` is the app client
+    id, so ``allowedAudience`` is used rather than ``allowedClients``.
     """
-    import base64
-    import hashlib
-    import hmac
-
-    try:
-        from cryptography.hazmat.primitives import serialization
-        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-
-        project = config.get("projectName") or "agentcore"
-        secret = boto3.client(
-            "secretsmanager", region_name=config["region"]
-        ).get_secret_value(SecretId=f"{project}/session-signing-key")["SecretString"]
-        seed = hmac.new(
-            secret.strip().encode("utf-8"),
-            b"runtime-identity/ed25519/v1",
-            hashlib.sha256,
-        ).digest()
-        raw = Ed25519PrivateKey.from_private_bytes(seed).public_key().public_bytes(
-            serialization.Encoding.Raw, serialization.PublicFormat.Raw
+    pool = (config.get("cognito_user_pool_id") or "").strip()
+    region = (config.get("cognito_region") or config.get("region") or "us-west-2").strip()
+    audiences = [
+        a
+        for a in (
+            [str(x).strip() for x in (config.get("cognito_allowed_client_ids") or [])]
+            or [(config.get("cognito_client_id") or "").strip()]
         )
-        return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
-    except Exception as exc:
-        print(f"Warning: user token public key not derived: {exc}")
-        return ""
+        if a
+    ]
+    if not pool or not audiences:
+        raise RuntimeError(
+            "cognito_user_pool_id / cognito_client_id missing in config "
+            "(run agentic-work scripts/setup_cognito_gateway.py first)"
+        )
+    return {
+        "customJWTAuthorizer": {
+            "discoveryUrl": (
+                f"https://cognito-idp.{region}.amazonaws.com/{pool}"
+                "/.well-known/openid-configuration"
+            ),
+            "allowedAudience": audiences,
+        }
+    }
 
 
-USER_TOKEN_HEADER = "X-Amzn-Bedrock-AgentCore-Runtime-Custom-Vault-Token"
-REQUEST_HEADER_CONFIGURATION = {"requestHeaderAllowlist": [USER_TOKEN_HEADER]}
-
-
-def _user_token_env(config: dict[str, Any]) -> dict[str, str]:
-    pub = user_token_public_key(config)
-    # No key -> the server stays in observe mode (it cannot verify anything).
-    return {"USER_TOKEN_PUBKEY": pub} if pub else {}
+def _cognito_env(config: dict[str, Any]) -> dict[str, str]:
+    """The server re-verifies the forwarded ID token against this pool/audiences."""
+    cfg = jwt_authorizer_configuration(config)["customJWTAuthorizer"]
+    return {
+        "COGNITO_USER_POOL_ID": str(config["cognito_user_pool_id"]).strip(),
+        "COGNITO_REGION": (config.get("cognito_region") or config.get("region") or "us-west-2").strip(),
+        "COGNITO_ALLOWED_CLIENT_IDS": ",".join(cfg["allowedAudience"]),
+    }
 
 
 def runtime_environment_variables(config: dict[str, Any]) -> dict[str, str]:
@@ -233,7 +239,7 @@ def runtime_environment_variables(config: dict[str, Any]) -> dict[str, str]:
     if s3_bucket:
         env_vars["S3_BUCKET"] = s3_bucket
         env_vars["LLM_WIKI_S3_BUCKET"] = s3_bucket
-    env_vars.update(_user_token_env(config))
+    env_vars.update(_cognito_env(config))
     return env_vars
 
 
@@ -627,35 +633,14 @@ def find_agent_runtime_by_name(control, name: str) -> Optional[dict]:
             return None
 
 
-def put_runtime_resource_policy(
-    control,
-    *,
-    agent_runtime_arn: str,
-    account_id: str,
-) -> None:
-    policy = {
-        "Version": "2012-10-17",
-        "Statement": [
-            {
-                "Sid": "AllowInvokeFromAccount",
-                "Effect": "Allow",
-                "Principal": {"AWS": f"arn:aws:iam::{account_id}:root"},
-                "Action": [
-                    "bedrock-agentcore:InvokeAgentRuntime",
-                    "bedrock-agentcore:InvokeAgentRuntimeForUser",
-                ],
-                "Resource": agent_runtime_arn,
-            }
-        ],
-    }
+def remove_runtime_resource_policy(control, agent_runtime_arn: str) -> None:
+    """AgentCore refuses authorizerConfiguration changes while a policy is attached."""
     try:
-        control.put_resource_policy(
-            resourceArn=agent_runtime_arn,
-            policy=json.dumps(policy),
-        )
-        print("✓ Resource policy set on MCP Runtime")
+        control.delete_resource_policy(resourceArn=agent_runtime_arn)
+        print("✓ Removed resource policy from MCP Runtime")
     except ClientError as e:
-        print(f"Warning: Could not put resource policy: {e}")
+        if e.response["Error"]["Code"] != "ResourceNotFoundException":
+            raise
 
 
 def create_agent_runtime_func(
@@ -689,6 +674,7 @@ def create_agent_runtime_func(
             networkConfiguration={"networkMode": "PUBLIC"},
             roleArn=agent_runtime_role,
             protocolConfiguration={"serverProtocol": "MCP"},
+            authorizerConfiguration=jwt_authorizer_configuration(config),
             requestHeaderConfiguration=REQUEST_HEADER_CONFIGURATION,
             environmentVariables=env_vars,
             platformVersion="V2",
@@ -737,6 +723,7 @@ def update_agent_runtime_func(
             roleArn=agent_runtime_role,
             networkConfiguration={"networkMode": "PUBLIC"},
             protocolConfiguration={"serverProtocol": "MCP"},
+            authorizerConfiguration=jwt_authorizer_configuration(config),
             requestHeaderConfiguration=REQUEST_HEADER_CONFIGURATION,
             environmentVariables=env_vars,
             platformVersion="V2",
@@ -774,6 +761,8 @@ def create_agent_runtime() -> bool:
         print("\n2. Creating/updating Agent Runtime...")
         if existing:
             print(f"Updating agent runtime: {runtime_name}")
+            # AgentCore refuses authorizerConfiguration changes while a policy is attached.
+            remove_runtime_resource_policy(client, existing["agentRuntimeArn"])
             agent_runtime_arn = update_agent_runtime_func(
                 config, repository_name, existing["agentRuntimeId"], image_tag
             )
@@ -788,11 +777,6 @@ def create_agent_runtime() -> bool:
             return False
 
         url = mcp_runtime_url(agent_runtime_arn, aws_region)
-        put_runtime_resource_policy(
-            client,
-            agent_runtime_arn=agent_runtime_arn,
-            account_id=str(config["accountId"]),
-        )
 
         update_config("agent_runtime_arn", agent_runtime_arn)
         update_config("agent_runtime_name", runtime_name)
