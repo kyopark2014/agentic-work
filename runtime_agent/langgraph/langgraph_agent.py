@@ -1557,11 +1557,14 @@ def view_image(filepath: str, prompt: str) -> str:
 
 def get_builtin_tools() -> list:
     """Return the list of built-in tools for the skill-aware agent."""
+    from web_fetch_tools import WEB_FETCH_TOOLS
 
     if sharing_url:
-        return [execute_code, write_file, read_file, view_image, grep, bash, upload_file_to_s3, get_current_time]
+        base = [execute_code, write_file, read_file, view_image, grep, bash, upload_file_to_s3, get_current_time]
     else:
-        return [execute_code, write_file, read_file, view_image, grep, bash, get_current_time]
+        base = [execute_code, write_file, read_file, view_image, grep, bash, get_current_time]
+    # web_fetch is always available (in-process, no MCP server / UI toggle).
+    return base + list(WEB_FETCH_TOOLS)
 
 def _assistant_text_content(msg: AIMessage) -> str:
     content = msg.content

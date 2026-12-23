@@ -1566,6 +1566,15 @@ def _ecs_agent_runtime_resource_arns() -> List[str]:
                 seen.add(last30days_endpoint)
                 arns.append(last30days_endpoint)
 
+        tavily_search_runtime_arn = (config.get("tavily_search_mcp_runtime_arn") or "").strip()
+        if tavily_search_runtime_arn and tavily_search_runtime_arn not in seen:
+            seen.add(tavily_search_runtime_arn)
+            arns.append(tavily_search_runtime_arn)
+            tavily_search_endpoint = f"{tavily_search_runtime_arn}/runtime-endpoint/*"
+            if tavily_search_endpoint not in seen:
+                seen.add(tavily_search_endpoint)
+                arns.append(tavily_search_endpoint)
+
         youtube_advisor_runtime_arn = (config.get("youtube_advisor_mcp_runtime_arn") or "").strip()
         if youtube_advisor_runtime_arn and youtube_advisor_runtime_arn not in seen:
             seen.add(youtube_advisor_runtime_arn)
@@ -1657,6 +1666,16 @@ def _ecs_agent_runtime_resource_arns() -> List[str]:
         (
             f"arn:aws:bedrock-agentcore:{region}:{account_id}:"
             f"runtime/last30days-*/runtime-endpoint/*"
+        ),
+        f"arn:aws:bedrock-agentcore:{region}:{account_id}:runtime/tavily_search",
+        f"arn:aws:bedrock-agentcore:{region}:{account_id}:runtime/tavily_search-*",
+        (
+            f"arn:aws:bedrock-agentcore:{region}:{account_id}:"
+            f"runtime/tavily_search/runtime-endpoint/*"
+        ),
+        (
+            f"arn:aws:bedrock-agentcore:{region}:{account_id}:"
+            f"runtime/tavily_search-*/runtime-endpoint/*"
         ),
         f"arn:aws:bedrock-agentcore:{region}:{account_id}:runtime/youtube_advisor",
         f"arn:aws:bedrock-agentcore:{region}:{account_id}:runtime/youtube_advisor-*",

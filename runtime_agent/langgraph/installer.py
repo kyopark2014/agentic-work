@@ -115,6 +115,11 @@ def _discover_youtube_advisor_runtime(region: str) -> tuple[str, str] | tuple[No
     return _discover_ob_note_mcp_runtime(region, ("youtube_advisor",))
 
 
+def _discover_tavily_search_runtime(region: str) -> tuple[str, str] | tuple[None, None]:
+    """Return ``(arn, streamable-http url)`` for tavily-search MCP, if present."""
+    return _discover_ob_note_mcp_runtime(region, ("tavily_search",))
+
+
 def _discover_aws_context_runtime(region: str) -> tuple[str, str] | tuple[None, None]:
     """Return ``(arn, streamable-http url)`` for agentic-work-context MCP."""
     return _discover_ob_note_mcp_runtime(region, ("agentic_work_context",))
@@ -171,6 +176,9 @@ def _merge_application_config(config: dict) -> dict:
         "youtube_advisor_mcp_url",
         "youtube_advisor_mcp_runtime_arn",
         "youtube_advisor_mcp_region",
+        "tavily_search_mcp_url",
+        "tavily_search_mcp_runtime_arn",
+        "tavily_search_mcp_region",
         "agentic_work_context_mcp_url",
         "agentic_work_context_mcp_runtime_arn",
         "agentic_work_context_mcp_region",
@@ -305,6 +313,32 @@ def _merge_application_config(config: dict) -> dict:
                     "youtube_advisor_mcp_runtime_arn": arn,
                     "youtube_advisor_mcp_url": url,
                     "youtube_advisor_mcp_region": youtube_advisor_region,
+                }
+            )
+
+    tavily_search_region = (
+        updated.get("tavily_search_mcp_region")
+        or updated.get("region")
+        or vault_region
+        or "us-west-2"
+    )
+    # Ensure tavily-search MCP endpoint is present for the agent runtime image.
+    if not (
+        updated.get("tavily_search_mcp_url")
+        or updated.get("tavily_search_mcp_runtime_arn")
+    ):
+        arn, url = _discover_tavily_search_runtime(tavily_search_region)
+        if arn and url:
+            updated["tavily_search_mcp_runtime_arn"] = arn
+            updated["tavily_search_mcp_url"] = url
+            updated["tavily_search_mcp_region"] = tavily_search_region
+            changed = True
+            print(f"✓ Discovered tavily-search MCP runtime: {arn}")
+            _persist_app_mcp_keys(
+                {
+                    "tavily_search_mcp_runtime_arn": arn,
+                    "tavily_search_mcp_url": url,
+                    "tavily_search_mcp_region": tavily_search_region,
                 }
             )
 
@@ -784,6 +818,16 @@ def _project_agent_runtime_resource_arns(config) -> list:
     if youtube_advisor_arn and youtube_advisor_arn not in arns:
         arns.append(youtube_advisor_arn)
         endpoint = f"{youtube_advisor_arn}/runtime-endpoint/*"
+        if endpoint not in arns:
+            arns.append(endpoint)
+
+    # Remote tavily-search MCP (agent-runtime IAM MCP)
+    tavily_search_arn = (config.get("tavily_search_mcp_runtime_arn") or "").strip()
+    for tavily_search_name in ("tavily_search",):
+        arns.extend(_runtime_arns(tavily_search_name))
+    if tavily_search_arn and tavily_search_arn not in arns:
+        arns.append(tavily_search_arn)
+        endpoint = f"{tavily_search_arn}/runtime-endpoint/*"
         if endpoint not in arns:
             arns.append(endpoint)
 
@@ -2713,6 +2757,8 @@ def _agent_runtime_environment_variables(config: dict) -> dict[str, str]:
         ("last30days_mcp_region", "LAST30DAYS_MCP_REGION"),
         ("youtube_advisor_mcp_url", "YOUTUBE_ADVISOR_MCP_URL"),
         ("youtube_advisor_mcp_region", "YOUTUBE_ADVISOR_MCP_REGION"),
+        ("tavily_search_mcp_url", "TAVILY_SEARCH_MCP_URL"),
+        ("tavily_search_mcp_region", "TAVILY_SEARCH_MCP_REGION"),
         ("agentic_work_context_mcp_url", "AWS_CONTEXT_MCP_URL"),
         ("agentic_work_context_mcp_region", "AWS_CONTEXT_MCP_REGION"),
         ("llm_wiki_mcp_url", "LLM_WIKI_MCP_URL"),
