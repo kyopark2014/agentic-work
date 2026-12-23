@@ -755,7 +755,7 @@ runtime_agent/langgraph/
 | **인증·모델** | `agentcore_sigv4_auth.py`, `bedrock_data_retention.py`, `info.py` | Gateway SigV4, Mantle bearer token, 모델 프로필 |
 | **설정·배포** | `utils.py`, `installer.py`, `config.json` | AWS 리소스 연동, Secrets Manager, Runtime/IAM 배포 |
 
-**MCP 목록 (`mcp.list`)**: aws documentation, trade info, websearch, web_fetch, tavily, notion, memory
+**MCP 목록 (`mcp.list`)**: aws document, trade info, websearch, web_fetch, tavily, notion, memory
 
 **Skill 목록 (`skills.list`)**: docx, pdf, pptx, xlsx, skill-creator, seoul-subway, korea-weather, my-schedule, myslide, qa-adviser, …  
 (vault는 로컬 skill이 아니라 **use-vault MCP + Skills over MCP** — `skills-over-mcp.md` 참고)

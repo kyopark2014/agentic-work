@@ -563,7 +563,7 @@ def get_tavily_search_mcp_url() -> str | None:
 
 
 def load_config(mcp_type):
-    if mcp_type == "aws documentation":
+    if mcp_type == "aws document":
         mcp_type = "aws_documentation"    
     elif mcp_type == "trade info":
         mcp_type = "trade_info"
