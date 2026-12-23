@@ -2723,7 +2723,7 @@ def main():
         action="store_true",
         help=(
             "Delete only the AWS Context stack (Managed KB agentic-work-managed-kb, "
-            "Agent Context, Glue/KB connections, Context IAM, aws-context MCP)."
+            "Agent Context, Glue/KB connections, Context IAM, agentic-work-context MCP)."
         ),
     )
     parser.add_argument(

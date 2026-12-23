@@ -13,7 +13,7 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
-CLIENT_DIR = ROOT / "MCP" / "aws-context"
+CLIENT_DIR = ROOT / "MCP" / "agentic-work-context"
 if str(CLIENT_DIR) not in sys.path:
     sys.path.insert(0, str(CLIENT_DIR))
 

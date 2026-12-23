@@ -116,8 +116,8 @@ def _discover_youtube_advisor_runtime(region: str) -> tuple[str, str] | tuple[No
 
 
 def _discover_aws_context_runtime(region: str) -> tuple[str, str] | tuple[None, None]:
-    """Return ``(arn, streamable-http url)`` for agentic-work aws-context MCP."""
-    return _discover_ob_note_mcp_runtime(region, ("aws_context",))
+    """Return ``(arn, streamable-http url)`` for agentic-work-context MCP."""
+    return _discover_ob_note_mcp_runtime(region, ("agentic_work_context",))
 
 
 def _discover_llm_wiki_runtime(region: str) -> tuple[str, str] | tuple[None, None]:
@@ -171,9 +171,9 @@ def _merge_application_config(config: dict) -> dict:
         "youtube_advisor_mcp_url",
         "youtube_advisor_mcp_runtime_arn",
         "youtube_advisor_mcp_region",
-        "aws_context_mcp_url",
-        "aws_context_mcp_runtime_arn",
-        "aws_context_mcp_region",
+        "agentic_work_context_mcp_url",
+        "agentic_work_context_mcp_runtime_arn",
+        "agentic_work_context_mcp_region",
         "llm_wiki_mcp_url",
         "llm_wiki_mcp_runtime_arn",
         "llm_wiki_mcp_region",
@@ -309,15 +309,16 @@ def _merge_application_config(config: dict) -> dict:
             )
 
     aws_context_region = (
-        updated.get("aws_context_mcp_region")
+        updated.get("agentic_work_context_mcp_region")
+        or updated.get("aws_context_mcp_region")
         or updated.get("region")
         or vault_region
         or "us-west-2"
     )
-    # Ensure aws-context MCP endpoint is present for the agent runtime image.
+    # Ensure agentic-work-context MCP endpoint is present for the agent runtime image.
     if not (
-        updated.get("aws_context_mcp_url")
-        or updated.get("aws_context_mcp_runtime_arn")
+        updated.get("agentic_work_context_mcp_url")
+        or updated.get("agentic_work_context_mcp_runtime_arn")
     ):
         # Prefer agentic-work aws_context_config.json (local install sync).
         aws_ctx_cfg = os.path.normpath(
@@ -328,11 +329,16 @@ def _merge_application_config(config: dict) -> dict:
                 with open(aws_ctx_cfg, encoding="utf-8") as f:
                     aws_data = json.load(f)
                 url = (
-                    aws_data.get("aws_context_mcp_url")
+                    aws_data.get("agentic_work_context_mcp_url")
+                    or aws_data.get("aws_context_mcp_url")
                     or aws_data.get("mcp_url")
                     or ""
                 ).strip()
-                arn = (aws_data.get("aws_context_mcp_runtime_arn") or "").strip()
+                arn = (
+                    aws_data.get("agentic_work_context_mcp_runtime_arn")
+                    or aws_data.get("aws_context_mcp_runtime_arn")
+                    or ""
+                ).strip()
                 if url or arn:
                     if not url and arn:
                         encoded = arn.replace(":", "%3A").replace("/", "%2F")
@@ -341,47 +347,48 @@ def _merge_application_config(config: dict) -> dict:
                             f".amazonaws.com/runtimes/{encoded}/invocations"
                             f"?qualifier=DEFAULT"
                         )
-                    updated["aws_context_mcp_runtime_arn"] = arn or updated.get(
-                        "aws_context_mcp_runtime_arn", ""
+                    updated["agentic_work_context_mcp_runtime_arn"] = arn or updated.get(
+                        "agentic_work_context_mcp_runtime_arn", ""
                     )
-                    updated["aws_context_mcp_url"] = url
-                    updated["aws_context_mcp_region"] = (
-                        aws_data.get("aws_context_mcp_region")
+                    updated["agentic_work_context_mcp_url"] = url
+                    updated["agentic_work_context_mcp_region"] = (
+                        aws_data.get("agentic_work_context_mcp_region")
+                        or aws_data.get("aws_context_mcp_region")
                         or aws_data.get("region")
                         or aws_context_region
                     )
                     changed = True
-                    print(f"✓ Loaded aws-context MCP from {aws_ctx_cfg}")
+                    print(f"✓ Loaded agentic-work-context MCP from {aws_ctx_cfg}")
                     _persist_app_mcp_keys(
                         {
-                            "aws_context_mcp_runtime_arn": updated[
-                                "aws_context_mcp_runtime_arn"
+                            "agentic_work_context_mcp_runtime_arn": updated[
+                                "agentic_work_context_mcp_runtime_arn"
                             ],
-                            "aws_context_mcp_url": url,
-                            "aws_context_mcp_region": updated[
-                                "aws_context_mcp_region"
+                            "agentic_work_context_mcp_url": url,
+                            "agentic_work_context_mcp_region": updated[
+                                "agentic_work_context_mcp_region"
                             ],
                         }
                     )
             except Exception as e:
-                print(f"Warning: failed reading aws-context config: {e}")
+                print(f"Warning: failed reading agentic-work-context config: {e}")
 
     if not (
-        updated.get("aws_context_mcp_url")
-        or updated.get("aws_context_mcp_runtime_arn")
+        updated.get("agentic_work_context_mcp_url")
+        or updated.get("agentic_work_context_mcp_runtime_arn")
     ):
         arn, url = _discover_aws_context_runtime(aws_context_region)
         if arn and url:
-            updated["aws_context_mcp_runtime_arn"] = arn
-            updated["aws_context_mcp_url"] = url
-            updated["aws_context_mcp_region"] = aws_context_region
+            updated["agentic_work_context_mcp_runtime_arn"] = arn
+            updated["agentic_work_context_mcp_url"] = url
+            updated["agentic_work_context_mcp_region"] = aws_context_region
             changed = True
-            print(f"✓ Discovered aws-context MCP runtime: {arn}")
+            print(f"✓ Discovered agentic-work-context MCP runtime: {arn}")
             _persist_app_mcp_keys(
                 {
-                    "aws_context_mcp_runtime_arn": arn,
-                    "aws_context_mcp_url": url,
-                    "aws_context_mcp_region": aws_context_region,
+                    "agentic_work_context_mcp_runtime_arn": arn,
+                    "agentic_work_context_mcp_url": url,
+                    "agentic_work_context_mcp_region": aws_context_region,
                 }
             )
 
@@ -714,7 +721,7 @@ def _project_agent_runtime_resource_arns(config) -> list:
     stay separate because IAM ``*`` does not need to span the slash. This keeps
     the managed policy under the 6144-byte PolicySize quota.
     Also includes remote MCP Runtimes (use-vault / search-note / korea-weather /
-    last30days / youtube-advisor / aws-context) when configured.
+    last30days / youtube-advisor / agentic-work-context) when configured.
     """
     region = config["region"]
     account_id = config["accountId"]
@@ -780,9 +787,13 @@ def _project_agent_runtime_resource_arns(config) -> list:
         if endpoint not in arns:
             arns.append(endpoint)
 
-    # Remote aws-context MCP (agentic-work Agent Context)
-    search_context_arn = (config.get("aws_context_mcp_runtime_arn") or "").strip()
-    for search_context_name in ("aws_context",):
+    # Remote agentic-work-context MCP (agentic-work Agent Context)
+    search_context_arn = (
+        config.get("agentic_work_context_mcp_runtime_arn")
+        or config.get("aws_context_mcp_runtime_arn")
+        or ""
+    ).strip()
+    for search_context_name in ("agentic_work_context",):
         arns.extend(_runtime_arns(search_context_name))
     if search_context_arn and search_context_arn not in arns:
         arns.append(search_context_arn)
@@ -1224,7 +1235,7 @@ def create_bedrock_agentcore_invoke_policy(config):
     """Invoke/list Agent Runtimes + Gateway (split for PolicySize quota).
 
     Includes this project's runtime plus remote MCP runtimes
-    (use-vault / search-note / korea-weather / last30days / youtube-advisor / aws-context)
+    (use-vault / search-note / korea-weather / last30days / youtube-advisor / agentic-work-context)
     from ``_project_agent_runtime_resource_arns``.
     """
     account_id = config["accountId"]
@@ -2702,8 +2713,8 @@ def _agent_runtime_environment_variables(config: dict) -> dict[str, str]:
         ("last30days_mcp_region", "LAST30DAYS_MCP_REGION"),
         ("youtube_advisor_mcp_url", "YOUTUBE_ADVISOR_MCP_URL"),
         ("youtube_advisor_mcp_region", "YOUTUBE_ADVISOR_MCP_REGION"),
-        ("aws_context_mcp_url", "AWS_CONTEXT_MCP_URL"),
-        ("aws_context_mcp_region", "AWS_CONTEXT_MCP_REGION"),
+        ("agentic_work_context_mcp_url", "AWS_CONTEXT_MCP_URL"),
+        ("agentic_work_context_mcp_region", "AWS_CONTEXT_MCP_REGION"),
         ("llm_wiki_mcp_url", "LLM_WIKI_MCP_URL"),
         ("llm_wiki_mcp_region", "LLM_WIKI_MCP_REGION"),
         ("knowledge_wiki_mcp_url", "KNOWLEDGE_WIKI_MCP_URL"),

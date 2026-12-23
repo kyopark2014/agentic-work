@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Unified uninstallation script for aws-context MCP.
+Unified uninstallation script for agentic-work-context MCP.
 
 Sequentially deletes: agent-gateway target → AgentCore runtime → ECR repository → IAM role.
 Does NOT delete the parent Agent Context / Glue / KB connections
@@ -9,8 +9,8 @@ Does NOT delete the parent Agent Context / Glue / KB connections
 Format follows ob-note/MCP/use-vault uninstaller.
 
 Usage:
-  cd MCP/aws-context && python uninstaller.py
-  cd MCP/aws-context && python uninstaller.py --yes
+  cd MCP/agentic-work-context && python uninstaller.py
+  cd MCP/agentic-work-context && python uninstaller.py --yes
 """
 
 from __future__ import annotations
@@ -34,9 +34,9 @@ aws_context_config_path = str(_repo_root / "aws_context_config.json")
 application_config_path = str(_repo_root / "application" / "config.json")
 langgraph_config_path = str(_repo_root / "runtime_agent" / "langgraph" / "config.json")
 
-RUNTIME_PREFIX = "aws_context"
-ROLE_SLUG = "aws-context-mcp"
-CONFIG_PREFIX = "aws_context_mcp"
+RUNTIME_PREFIX = "agentic_work_context"
+ROLE_SLUG = "agentic-work-context-mcp"
+CONFIG_PREFIX = "agentic_work_context_mcp"
 PARENT_DROP_KEYS = (
     f"{CONFIG_PREFIX}_runtime_arn",
     f"{CONFIG_PREFIX}_url",
@@ -44,20 +44,32 @@ PARENT_DROP_KEYS = (
     f"{CONFIG_PREFIX}_ecr_repository",
     f"{CONFIG_PREFIX}_image_tag",
     f"{CONFIG_PREFIX}_region",
+    "aws_context_mcp_runtime_arn",
+    "aws_context_mcp_url",
+    "aws_context_mcp_role",
+    "aws_context_mcp_ecr_repository",
+    "aws_context_mcp_image_tag",
+    "aws_context_mcp_region",
+    "use_context_mcp_runtime_arn",
+    "use_context_mcp_url",
+    "use_context_mcp_role",
+    "use_context_mcp_ecr_repository",
+    "use_context_mcp_image_tag",
+    "use_context_mcp_region",
 )
 LOCAL_DROP_KEYS = (
     "agent_runtime_arn",
     "agent_runtime_name",
     "agent_runtime_role",
-    "aws_context_mcp_url",
+    "agentic_work_context_mcp_url",
     "mcp_url",
     "latest_image_tag",
     "ecr_repository",
     "agentcore_aws_context_gateway_target_id",
 )
 AGENT_GATEWAY_NAME = "agent-gateway"
-AWS_CONTEXT_TARGET_NAME = "aws-context"
-GATEWAY_AWS_CONTEXT_POLICY = "agent-gateway-aws-context-for-agentic-work"
+AWS_CONTEXT_TARGET_NAME = "agentic-work-context"
+GATEWAY_AWS_CONTEXT_POLICY = "agent-gateway-agentic-work-context-for-agentic-work"
 
 
 def load_config() -> Optional[dict[str, Any]]:
@@ -154,7 +166,12 @@ def clear_config_keys() -> None:
         except Exception as e:
             print(f"Warning: failed to clean local config: {e}")
 
-    for path in (parent_config_path, aws_context_config_path, application_config_path):
+    for path in (
+        parent_config_path,
+        aws_context_config_path,
+        application_config_path,
+        langgraph_config_path,
+    ):
         if not os.path.isfile(path):
             continue
         try:
@@ -257,9 +274,9 @@ def _list_all_gateway_targets(control, gateway_id: str) -> list[dict[str, Any]]:
 
 
 def delete_agent_gateway_target() -> bool:
-    """Remove the aws-context target from the shared agent-gateway. Keep the gateway."""
+    """Remove the agentic-work-context target from the shared agent-gateway. Keep the gateway."""
     print(f"\n{'=' * 60}")
-    print("Deleting agent-gateway aws-context target")
+    print("Deleting agent-gateway agentic-work-context target")
     print(f"{'=' * 60}")
     try:
         config = load_config() or {}
@@ -559,7 +576,7 @@ def delete_iam_resources() -> bool:
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="aws-context MCP AgentCore Uninstaller"
+        description="agentic-work-context MCP AgentCore Uninstaller"
     )
     parser.add_argument(
         "--yes",
@@ -571,7 +588,7 @@ def main() -> int:
     os.chdir(script_dir)
 
     print("\n" + "=" * 60)
-    print("aws-context MCP — AgentCore Runtime Uninstallation")
+    print("agentic-work-context MCP — AgentCore Runtime Uninstallation")
     print("=" * 60)
 
     config = load_config()
@@ -589,7 +606,7 @@ def main() -> int:
     if not args.yes:
         print("\n" + "=" * 60)
         print(
-            "WARNING: This will delete aws-context MCP gateway target, runtime, ECR, and IAM role"
+            "WARNING: This will delete agentic-work-context MCP gateway target, runtime, ECR, and IAM role"
         )
         print("=" * 60)
         response = input("\nAre you sure you want to continue? (yes/no): ")

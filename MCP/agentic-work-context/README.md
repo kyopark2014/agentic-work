@@ -1,25 +1,25 @@
-# aws-context MCP (Skills over MCP)
+# agentic-work-context MCP (Skills over MCP)
 
 agentic-work 전용 AWS Context MCP입니다.  
 Managed KB(`agentic-work-managed-kb`, S3 ACL) + Glue `businfo`/`businfo_parquet`를 도구로 노출합니다.
 
-형제 프로젝트 `aws-context/MCP/search-context`와 **이름·Runtime·ECR을 분리**해 충돌을 피합니다.
+형제 프로젝트 `aws-context/MCP/aws-context`와 **이름·Runtime·ECR을 분리**해 충돌을 피합니다.
 
 | 항목 | 값 |
 |------|-----|
-| MCP name | `aws-context` |
-| Runtime / ECR | `aws_context` |
-| Config keys | `aws_context_mcp_*` |
-| Skill | `skills/my-aws-context/SKILL.md` (`name: my-aws-context`) |
+| MCP name | `agentic-work-context` |
+| Runtime / ECR | `agentic_work_context` |
+| Config keys | `agentic_work_context_mcp_*` |
+| Skill | `skills/my-agentic-work-context/SKILL.md` (`name: my-agentic-work-context`) |
 
 상세: [`../../aws-context.md`](../../aws-context.md)
 
 ## Tools ↔ AWS Context / Bedrock API
 
-`aws-context`는 AWS가 호스팅하는 공식 Context MCP(`context___*`)를 그대로 프록시하지 않고,  
+`agentic-work-context`는 AWS가 호스팅하는 공식 Context MCP(`context___*`)를 그대로 프록시하지 않고,  
 **agentic-work-context**에 고정된 조회용 래퍼를 제공합니다. ACL Managed KB는 Context API에 TIP가 없을 때 비므로, 필요 시 Bedrock `Retrieve` + `userContext`로 보강합니다.
 
-| aws-context tool | 호출 API | 의미 |
+| agentic-work-context tool | 호출 API | 의미 |
 |------------------|----------|------|
 | `context_status` | `GetAgentContext` (+ config ARN) | Agent Context·Connection 상태와 Glue/KB ARN을 한눈에 확인. 어떤 컨텍스트·테이블이 연결됐는지 모를 때 먼저 호출. |
 | `context_search` | `SearchAgentContext` (+ 선택적 Bedrock `Retrieve`) | 지식 그래프에서 자연어/키워드로 엔티티를 검색해 관련도 순으로 반환. 테이블·컬럼·문서 엔티티의 **출발점(`nodeId`)** 을 찾을 때 사용. `user_id`(ACL 이메일)가 있으면 Managed KB 히트를 `kbItems`로 보강. |
@@ -39,7 +39,7 @@ Managed KB(`agentic-work-managed-kb`, S3 ACL) + Glue `businfo`/`businfo_parquet`
 ### 공식 AWS Context MCP와의 차이
 
 공식 MCP(`https://context-mcp.<region>.api.aws/mcp`)는 `context___SearchAgentContext` 등 전체 API를 노출하며, 매 호출에 `agentContextId`가 필요합니다.  
-`aws-context`는 그 중 **조회에 쓰는 핵심만** 감싸고 Agent Context를 config에 고정합니다.
+`agentic-work-context`는 그 중 **조회에 쓰는 핵심만** 감싸고 Agent Context를 config에 고정합니다.
 
 공식에만 있고 여기 없는 예: `AgenticRetrieveStream`, `PutTrace`, ChangeSet/Curation(`CreateChangeSet`, `AcceptCurationProposal` 등), `ListAgentContexts`.
 
@@ -53,47 +53,47 @@ cd ../..   # agentic-work root
 python3 installer.py --aws-context-only
 
 # MCP만
-cd MCP/aws-context
+cd MCP/agentic-work-context
 python3 installer.py
 # python3 uninstaller.py --yes
 ```
 
-설치 후 `aws_context_config.json` · `application/config.json` · `runtime_agent/langgraph/config.json`에 `aws_context_mcp_*` 키가 동기화됩니다.
+설치 후 `aws_context_config.json` · `application/config.json` · `runtime_agent/langgraph/config.json`에 `agentic_work_context_mcp_*` 키가 동기화됩니다.
 
 ## Local stdio
 
 ```bash
-cd MCP/aws-context
+cd MCP/agentic-work-context
 pip install -r requirements.txt
-MCP_TRANSPORT=stdio python mcp_server_aws_context.py
+MCP_TRANSPORT=stdio python mcp_server_agentic_work_context.py
 ```
 
 ## Test
 
-`test_aws_context.py`로 MCP 도구를 스모크 테스트합니다. AWS 자격증명(`us-west-2`)이 필요합니다.
+`test_agentic_work_context.py`로 MCP 도구를 스모크 테스트합니다. AWS 자격증명(`us-west-2`)이 필요합니다.
 
 ```bash
-cd MCP/aws-context
+cd MCP/agentic-work-context
 pip install -r requirements.txt
 
 # 기본: AgentCore Runtime (streamable-http + SigV4)
-python test_aws_context.py
+python test_agentic_work_context.py
 
 # 로컬 in-process (MCP 없이 context_client / 도구 함수 직접 호출)
-python test_aws_context.py --local
+python test_agentic_work_context.py --local
 
 # 로컬 HTTP MCP (별도 터미널에서 서버 기동 후)
-#   python mcp_server_aws_context.py
-python test_aws_context.py --http
+#   python mcp_server_agentic_work_context.py
+python test_agentic_work_context.py --http
 
 # 검색어 / AgenticRetrieve / ACL user 지정
-python test_aws_context.py --query "Entra ID" --message "Entra ID?" \
+python test_agentic_work_context.py --query "Entra ID" --message "Entra ID?" \
   --user-id kyopark2014@gmail.com
 
 # 로컬 ACL 문서 검증
-python test_aws_context.py --local --query "Entra ID" --message "Entra ID?"
+python test_agentic_work_context.py --local --query "Entra ID" --message "Entra ID?"
 ```
 
 Managed KB는 `aclEnabled`입니다. `user_id`(로그인 이메일) 또는 config `context_acl_user`가 없으면 KB 문서가 0건입니다.
 
-검증 도구는 위 **Tools ↔ API** 표와 동일합니다 (+ skill 카탈로그 `my-aws-context`).
+검증 도구는 위 **Tools ↔ API** 표와 동일합니다 (+ skill 카탈로그 `my-agentic-work-context`).

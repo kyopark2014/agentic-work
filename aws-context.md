@@ -8,7 +8,7 @@ Documents multimodal OCR · `original_url` · Reference **원본 문서** 표시
 
 ## 한 줄 요약
 
-설치 시 **Managed Knowledge Base(S3 ACL)** + **Glue `businfo`** 를 하나의 Agent Context에 묶고, Agent UI는 **aws-context MCP**로 Search / Traverse / ExecuteSql / AgenticRetrieve / KB Retrieve를 호출합니다.  
+설치 시 **Managed Knowledge Base(S3 ACL)** + **Glue `businfo`** 를 하나의 Agent Context에 묶고, Agent UI는 **agentic-work-context MCP**로 Search / Traverse / ExecuteSql / AgenticRetrieve / KB Retrieve를 호출합니다.  
 문서 ACL은 **`kyopark2014@gmail.com`만 ALLOW** 합니다. Context API에는 TIP가 없어 이메일을 실어 보내지 못하므로, aws-context는 **Bedrock `Retrieve` + `userContext.userId`** 로 ACL 문서를 보강합니다.  
 Documents는 업로드 시 **멀티모달 OCR → markdown**을 KB에 넣고, sidecar metadata의 **`original_url`**로 원본(`docs/`)을 연결합니다.  
 문서 질의 응답의 **`sources[]`**에는 `url`(markdown)과 `original_url`(원본)이 함께 실리며, Agent UI는 `### Reference`에 markdown 링크 + **`[원본 문서]`** 를 붙입니다.
@@ -32,7 +32,7 @@ python3 uninstaller.py --skip-aws-context --yes
 ```
 
 설정·ID는 `aws_context_config.json`에 저장되고, `application/config.json` · `runtime_agent/langgraph/config.json`에도 미러링됩니다.  
-aws-context MCP 설정은 `MCP/aws-context/config.json`이며, parent에서 `sharing_url` 등도 동기화합니다.
+agentic-work-context MCP 설정은 `MCP/agentic-work-context/config.json`이며, parent에서 `sharing_url` 등도 동기화합니다.
 
 ---
 
@@ -50,7 +50,7 @@ aws-context MCP 설정은 `MCP/aws-context/config.json`이며, parent에서 `sha
 | KB connection | `agentic-work-managed-kb` | Managed KB → Context |
 | Agent Context | `agentic-work-context` | Glue + KB 매핑 + ontology |
 | Context IAM | `role-context-*-for-agentic-work` | ingestion / data-access (`sts:SetContext` 포함) |
-| aws-context MCP | Runtime `aws_context` | AgentCore Streamable HTTP + SigV4 |
+| agentic-work-context MCP | Runtime `aws_context` | AgentCore Streamable HTTP + SigV4 |
 | 공유 URL | `application/config.json` → `sharing_url` | S3 문서·원본 → HTTPS Reference 링크 |
 
 **uninstaller가 지우지 않는 것:** `analytics-for-bus-schedule` 라이브 `businfo` 파이프라인, Documents `docs/`·`markdown/` 원본.
@@ -159,7 +159,7 @@ sequenceDiagram
 - 원본: Glue `businfo.businfo` (Firehose JSON)
 - 질의: Athena CTAS `businfo_parquet` → `ExecuteSql`
 
-### 3. aws-context MCP 도구
+### 3. agentic-work-context MCP 도구
 
 | MCP 도구 | 백엔드 | 용도 |
 |----------|--------|------|
@@ -229,7 +229,7 @@ sequenceDiagram
 1. [policy.md](https://…/markdown/policy.md), …요약… [원본 문서](https://…/docs/policy.pdf)
 ```
 
-스킬 지침(`MCP/aws-context/skills/my-aws-context/SKILL.md`)도 모델이 `sources`의 title/url만 인용하도록 강제합니다.
+스킬 지침(`MCP/agentic-work-context/skills/my-agentic-work-context/SKILL.md`)도 모델이 `sources`의 title/url만 인용하도록 강제합니다.
 
 ### 코드
 
@@ -238,16 +238,16 @@ sequenceDiagram
 | `application/services/documents_service.py` | OCR·`docs/`·`markdown/`·`original_url` metadata |
 | `application/documents/pdf2text.py` | 멀티모달 OCR |
 | `application/services/documents_kb.py` | ACL DS sync (`markdown/` prefix) |
-| `MCP/aws-context/context_client.py` | `_sources_for_groundness`, `original_url` 복원, `_s3_uri_to_http` |
-| `MCP/aws-context/mcp_server_aws_context.py` | 도구 docstring (`sources` + `original_url`) |
-| `MCP/aws-context/skills/my-aws-context/SKILL.md` | Groundness 규칙 |
+| `MCP/agentic-work-context/context_client.py` | `_sources_for_groundness`, `original_url` 복원, `_s3_uri_to_http` |
+| `MCP/agentic-work-context/mcp_server_agentic_work_context.py` | 도구 docstring (`sources` + `original_url`) |
+| `MCP/agentic-work-context/skills/my-agentic-work-context/SKILL.md` | Groundness 규칙 |
 | `application/tool_result_parsers.py` | `[원본 문서]` Reference 렌더 |
 | `runtime_agent/langgraph/chat.py` | Reference 섹션 생성 |
 
 배포 후 Runtime 이미지에 반영하려면:
 
 ```bash
-cd MCP/aws-context && python3 installer.py
+cd MCP/agentic-work-context && python3 installer.py
 ```
 
 ---
@@ -272,7 +272,7 @@ KB policy에 `bedrock:Retrieve` · `GetDocumentContent` · `GetKnowledgeBase` �
 
 ```text
 Agent UI (Google 로그인)
-  → LangGraph + aws-context MCP (AgentCore, SigV4)
+  → LangGraph + agentic-work-context MCP (AgentCore, SigV4)
     → (A) context API — Search / Traverse / ExecuteSql / AgenticRetrieve
     → (B) bedrock-agent-runtime Retrieve(userContext.userId=이메일)
 ```
@@ -296,11 +296,11 @@ MCP IAM은 Runtime의 API 호출 권한만 제어합니다. 문서 필터는 Bed
 |------|------|
 | `aws_context_stack.py` | Managed KB+ACL, Glue, Agent Context, IAM, MCP 호출 |
 | `installer.py` / `uninstaller.py` | `--aws-context-only` / `--skip-aws-context` |
-| `MCP/aws-context/` | Context MCP Runtime |
-| `MCP/aws-context/context_client.py` | Context API + ACL retrieve + **sources / original_url** |
-| `MCP/aws-context/mcp_server_aws_context.py` | MCP 도구 |
-| `test_aws_context.py` | root ACL 스모크 |
-| `MCP/aws-context/test_aws_context.py` | Runtime/local 도구 스모크 |
+| `MCP/agentic-work-context/` | Context MCP Runtime |
+| `MCP/agentic-work-context/context_client.py` | Context API + ACL retrieve + **sources / original_url** |
+| `MCP/agentic-work-context/mcp_server_agentic_work_context.py` | MCP 도구 |
+| `test_agentic_work_context.py` | root ACL 스모크 |
+| `MCP/agentic-work-context/test_agentic_work_context.py` | Runtime/local 도구 스모크 |
 | `application/services/documents_service.py` | Documents 업로드·OCR·metadata |
 | `application/services/documents_kb.py` | per-user DS (`agentic-work-{user}-s3`) ensure + ingestion |
 | `application/utils.py` | markdown metadata + ACL |
@@ -315,9 +315,9 @@ MCP IAM은 Runtime의 API 호출 권한만 제어합니다. 문서 필터는 Bed
 2. `python3 installer.py --aws-context-only` (또는 풀 설치)  
 3. Documents Configure → **Foundation Model Parser(ON)** → Sync → S3 `docs/` + `markdown/` + `.metadata.json`(`original_url`) 확인  
 4. Managed KB ingestion (콘솔/API) — scanned가 `markdown/` 파일 수와 맞는지 확인  
-5. `cd MCP/aws-context && python3 installer.py`  
-6. 검증: `python test_aws_context.py` 또는  
-   `cd MCP/aws-context && python test_aws_context.py --local --query "Entra ID" --message "Entra ID?"`  
+5. `cd MCP/agentic-work-context && python3 installer.py`  
+6. 검증: `python test_agentic_work_context.py` 또는  
+   `cd MCP/agentic-work-context && python test_agentic_work_context.py --local --query "Entra ID" --message "Entra ID?"`  
 7. Agent UI에서 aws-context로 SQL + 문서 질의 → 답변 아래 **Reference**(markdown + **[원본 문서]**) 확인  
 
 ---
@@ -328,6 +328,6 @@ MCP IAM은 Runtime의 API 호출 권한만 제어합니다. 문서 필터는 Bed
 - [User-level access with TIP](https://docs.aws.amazon.com/context/latest/userguide/identity-user-level-access.html)
 - [ACL-aware retrieval (`userContext`)](https://docs.aws.amazon.com/bedrock/latest/userguide/kb-test-retrieve-acl.html)
 - [S3 document-level ACLs](https://docs.aws.amazon.com/bedrock/latest/userguide/kb-managed-ds-s3-acl.html)
-- aws-context: [`MCP/aws-context/README.md`](MCP/aws-context/README.md)
+- aws-context: [`MCP/agentic-work-context/README.md`](MCP/agentic-work-context/README.md)
 - Documents OCR: [`document-ocr.md`](document-ocr.md)
 - 형제: [`../aws-context/README.md`](../aws-context/README.md) — [Documents multimodal OCR · 원본 문서](../aws-context/README.md#documents--multimodal-ocr--원본-문서-표시)

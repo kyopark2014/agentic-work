@@ -5961,15 +5961,15 @@ def get_or_create_agentcore_websearch_gateway(gateway_service_role_arn: str) -> 
 
 
 def _ensure_aws_context_agent_gateway_target() -> None:
-    """Attach the aws-context MCP runtime as an agent-gateway target."""
+    """Attach the agentic-work-context MCP runtime as an agent-gateway target."""
     installer_path = os.path.join(
         os.path.dirname(os.path.abspath(__file__)),
         "MCP",
-        "aws-context",
+        "agentic-work-context",
         "installer.py",
     )
     if not os.path.isfile(installer_path):
-        logger.warning("aws-context MCP installer missing; skip agent-gateway target")
+        logger.warning("agentic-work-context MCP installer missing; skip agent-gateway target")
         return
     import importlib.util
 
@@ -5977,11 +5977,11 @@ def _ensure_aws_context_agent_gateway_target() -> None:
         "aws_context_mcp_installer", installer_path
     )
     if spec is None or spec.loader is None:
-        logger.warning("Could not load aws-context MCP installer for gateway target")
+        logger.warning("Could not load agentic-work-context MCP installer for gateway target")
         return
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    logger.info("Detaching aws-context from agent-gateway (JWT runtime)")
+    logger.info("Detaching agentic-work-context from agent-gateway (JWT runtime)")
     module.ensure_agent_gateway_target()
 
 
@@ -10373,7 +10373,7 @@ def main():
         action="store_true",
         help=(
             "Install only the AWS Context stack (Managed KB, Glue businfo, "
-            "Agent Context, aws-context MCP). Requires the storage S3 bucket."
+            "Agent Context, agentic-work-context MCP). Requires the storage S3 bucket."
         ),
     )
     parser.add_argument(
@@ -10384,7 +10384,7 @@ def main():
     parser.add_argument(
         "--skip-aws-context-mcp",
         action="store_true",
-        help="When installing AWS Context, skip aws-context MCP Runtime deploy.",
+        help="When installing AWS Context, skip agentic-work-context MCP Runtime deploy.",
     )
     acl_group = parser.add_mutually_exclusive_group()
     acl_group.add_argument(
@@ -10425,7 +10425,7 @@ def main():
             "context_knowledge_base_id",
             "context_acl_user",
             "acl_enabled",
-            "aws_context_mcp_url",
+            "agentic_work_context_mcp_url",
         ):
             if key == "acl_enabled" or cfg.get(key):
                 logger.info("  %s: %s", key, cfg.get(key))
@@ -10789,10 +10789,11 @@ def main():
             logger.info(
                 f"  AWS Context ACL user: {aws_context_cfg.get('context_acl_user')}"
             )
-            if aws_context_cfg.get("aws_context_mcp_url"):
-                logger.info(
-                    f"  aws-context MCP: {aws_context_cfg.get('aws_context_mcp_url')}"
-                )
+            mcp_url = aws_context_cfg.get(
+                "agentic_work_context_mcp_url"
+            ) or aws_context_cfg.get("aws_context_mcp_url")
+            if mcp_url:
+                logger.info(f"  agentic-work-context MCP: {mcp_url}")
         if agentcore_websearch_gateway_info:
             logger.info(
                 f"  AgentCore Web Search Gateway: "

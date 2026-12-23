@@ -2513,11 +2513,15 @@ def append_tool_guidance_to_prompt(
             "추측으로 설치 절차를 만들지 마세요."
         )
 
-    if "aws-context" in selected or "search-context" in selected:
+    if selected & {
+        "agentic-work-context",
+        "aws-context",
+        "search-context",
+    }:
         extras.append(
-            "AWS Context(Managed KB + Glue businfo) 조회는 aws-context MCP의 "
-            "context_* 도구를 사용하세요. 상세 규칙은 skill://my-aws-context 또는 "
-            "Skills over MCP로 로드한 my-aws-context 스킬을 따르세요. "
+            "AWS Context(Managed KB + Glue businfo) 조회는 agentic-work-context MCP의 "
+            "context_* 도구를 사용하세요. 상세 규칙은 skill://my-agentic-work-context 또는 "
+            "Skills over MCP로 로드한 my-agentic-work-context 스킬을 따르세요. "
             "스키마는 context_search, 수치는 context_execute_sql(businfo_parquet), "
             "문서 근거는 context_agentic_retrieve를 우선하고 추측으로 값을 만들지 마세요."
         )
@@ -2636,8 +2640,9 @@ async def create_agent(
         ("knowledge_wiki", "knowledge-wiki"),
         ("llm-wiki", "llm-wiki"),
         ("wiki", "llm-wiki"),
-        ("aws-context", "aws-context"),
-        ("search-context", "aws-context"),
+        ("agentic-work-context", "agentic-work-context"),
+        ("aws-context", "agentic-work-context"),
+        ("search-context", "agentic-work-context"),
     ):
         if alias in requested and canonical not in loaded_names:
             logger.warning(

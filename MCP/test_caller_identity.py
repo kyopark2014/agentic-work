@@ -1,4 +1,4 @@
-"""wiki / aws-context MCP servers take the caller from a verified Cognito ID token."""
+"""wiki / agentic-work-context MCP servers take the caller from a verified Cognito ID token."""
 
 from __future__ import annotations
 
@@ -45,7 +45,7 @@ def _token(key=KEY, **over):
     return jwt.encode({k: v for k, v in claims.items() if v is not None}, key, algorithm="RS256")
 
 
-@pytest.fixture(params=["llm-wiki", "knowledge-wiki", "aws-context"])
+@pytest.fixture(params=["llm-wiki", "knowledge-wiki", "agentic-work-context"])
 def ci(request, monkeypatch):
     monkeypatch.setenv("COGNITO_USER_POOL_ID", POOL)
     monkeypatch.setenv("COGNITO_REGION", REGION)

@@ -7,8 +7,8 @@ Creates:
      data sources (``agentic-work-{user}-s3``, e.g. ``agentic-work-kyopark2014-s3``)
   2) Glue Data Catalog connection to analytics-for-bus-schedule ``businfo``
   3) Agent Context mapping both connections + IAM ingestion/data-access roles
-  4) aws-context MCP AgentCore Runtime
-     (``MCP/aws-context``)
+  4) agentic-work-context MCP AgentCore Runtime
+     (``MCP/agentic-work-context``)
 
 Does NOT delete analytics-for-bus-schedule live pipelines or the legacy
 customer-managed OpenSearch Knowledge Base named ``agentic-work``.
@@ -38,10 +38,10 @@ APP_CONFIG_PATH = ROOT / "application" / "config.json"
 LANGGRAPH_CONFIG_PATH = ROOT / "runtime_agent" / "langgraph" / "config.json"
 BUS_CONFIG_PATH = ROOT.parent / "analytics-for-bus-schedule" / "config.json"
 AWS_CONTEXT_INSTALLER = (
-    ROOT / "MCP" / "aws-context" / "installer.py"
+    ROOT / "MCP" / "agentic-work-context" / "installer.py"
 )
 AWS_CONTEXT_UNINSTALLER = (
-    ROOT / "MCP" / "aws-context" / "uninstaller.py"
+    ROOT / "MCP" / "agentic-work-context" / "uninstaller.py"
 )
 
 project_name = "agentic-work"
@@ -1276,7 +1276,7 @@ def create_agent_context(
 
 def persist_config(cfg: Dict[str, Any]) -> None:
     save_json(CONFIG_PATH, cfg)
-    # Mirror keys used by Agent UI / aws-context MCP.
+    # Mirror keys used by Agent UI / agentic-work-context MCP.
     mirror_keys = {
         k: cfg[k]
         for k in (
@@ -1308,12 +1308,12 @@ def persist_config(cfg: Dict[str, Any]) -> None:
             "glue_table_arn",
             "glue_query_table",
             "glue_query_table_arn",
-            "aws_context_mcp_runtime_arn",
-            "aws_context_mcp_url",
-            "aws_context_mcp_region",
-            "aws_context_mcp_role",
-            "aws_context_mcp_ecr_repository",
-            "aws_context_mcp_image_tag",
+            "agentic_work_context_mcp_runtime_arn",
+            "agentic_work_context_mcp_url",
+            "agentic_work_context_mcp_region",
+            "agentic_work_context_mcp_role",
+            "agentic_work_context_mcp_ecr_repository",
+            "agentic_work_context_mcp_image_tag",
         )
         if k in cfg
     }
@@ -1327,7 +1327,7 @@ def deploy_aws_context_mcp() -> int:
     if not AWS_CONTEXT_INSTALLER.is_file():
         logger.error("Missing %s", AWS_CONTEXT_INSTALLER)
         return 1
-    logger.info("[context] Deploying aws-context MCP (%s)", AWS_CONTEXT_INSTALLER)
+    logger.info("[context] Deploying agentic-work-context MCP (%s)", AWS_CONTEXT_INSTALLER)
     result = subprocess.run(
         [sys.executable, str(AWS_CONTEXT_INSTALLER)],
         cwd=str(AWS_CONTEXT_INSTALLER.parent),
@@ -1451,7 +1451,7 @@ def install_aws_context_stack(
             "notes": (
                 (
                     "S3 global ACL ALLOW only for context_acl_user. "
-                    "aws-context MCP uses service credentials (no end-user TIP). "
+                    "agentic-work-context MCP uses service credentials (no end-user TIP). "
                     "User-scoped Context retrieval requires Trusted Identity Propagation."
                 )
                 if acl_on
@@ -1466,7 +1466,10 @@ def install_aws_context_stack(
 
     existing = load_json(CONFIG_PATH)
     for key, value in existing.items():
-        if key.startswith("aws_context_mcp_") and key not in cfg:
+        if (
+            key.startswith("agentic_work_context_mcp_")
+            or key.startswith("aws_context_mcp_")
+        ) and key not in cfg:
             cfg[key] = value
 
     persist_config(cfg)
@@ -1474,23 +1477,23 @@ def install_aws_context_stack(
     if not skip_aws_context:
         rc = deploy_aws_context_mcp()
         if rc != 0:
-            logger.warning("aws-context MCP deploy returned %s", rc)
+            logger.warning("agentic-work-context MCP deploy returned %s", rc)
         else:
             # Reload MCP keys mirrored by the MCP installer into langgraph config.
             lg = load_json(LANGGRAPH_CONFIG_PATH)
             for key in (
-                "aws_context_mcp_runtime_arn",
-                "aws_context_mcp_url",
-                "aws_context_mcp_region",
-                "aws_context_mcp_role",
-                "aws_context_mcp_ecr_repository",
-                "aws_context_mcp_image_tag",
+                "agentic_work_context_mcp_runtime_arn",
+                "agentic_work_context_mcp_url",
+                "agentic_work_context_mcp_region",
+                "agentic_work_context_mcp_role",
+                "agentic_work_context_mcp_ecr_repository",
+                "agentic_work_context_mcp_image_tag",
             ):
                 if lg.get(key):
                     cfg[key] = lg[key]
             persist_config(cfg)
     else:
-        logger.info("Skipping aws-context MCP deploy")
+        logger.info("Skipping agentic-work-context MCP deploy")
 
     logger.info("✓ AWS Context stack installed (agent_context_id=%s)", cfg["agent_context_id"])
     return cfg
@@ -1566,7 +1569,7 @@ def uninstall_aws_context_stack(
 
     print("Will delete (agentic-work AWS Context stack):")
     if not skip_aws_context:
-        print("  - aws-context MCP AgentCore Runtime / ECR / IAM (agentic-work)")
+        print("  - agentic-work-context MCP AgentCore Runtime / ECR / IAM (agentic-work)")
     print(f"  - Agent Context '{AGENT_CONTEXT_NAME}'")
     print(f"  - Connections '{GLUE_CONNECTION_NAME}', '{KB_CONNECTION_NAME}'")
     print(f"  - Context IAM roles: {', '.join(CONTEXT_ROLE_NAMES)}")
@@ -1689,6 +1692,8 @@ def uninstall_aws_context_stack(
         "context_knowledge_base_id",
         "context_knowledge_base_arn",
         "context_data_source_id",
+        "agentic_work_context_mcp_runtime_arn",
+        "agentic_work_context_mcp_url",
         "aws_context_mcp_runtime_arn",
         "aws_context_mcp_url",
     ):

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-aws-context MCP smoke test.
+agentic-work-context MCP smoke test.
 
 Modes:
   (default)  AgentCore Runtime over streamable-http + SigV4 (config.json ARN)
@@ -8,11 +8,11 @@ Modes:
   --http     Connect to a local MCP server at http://127.0.0.1:8000/mcp
 
 Examples:
-  python test_aws_context.py
-  python test_aws_context.py --local
-  python test_aws_context.py --http
-  python test_aws_context.py --query businfo --message "버스 도착 데이터 건수는?"
-  python test_aws_context.py --local --query "Entra ID" --message "Entra ID?" \\
+  python test_agentic_work_context.py
+  python test_agentic_work_context.py --local
+  python test_agentic_work_context.py --http
+  python test_agentic_work_context.py --query businfo --message "버스 도착 데이터 건수는?"
+  python test_agentic_work_context.py --local --query "Entra ID" --message "Entra ID?" \\
     --user-id kyopark2014@gmail.com
 """
 from __future__ import annotations
@@ -32,7 +32,7 @@ logging.basicConfig(
     format="%(filename)s:%(lineno)d | %(message)s",
     handlers=[logging.StreamHandler(sys.stderr)],
 )
-logger = logging.getLogger("test-aws-context")
+logger = logging.getLogger("test-agentic-work-context")
 
 script_dir = os.path.dirname(os.path.abspath(__file__))
 config_path = os.path.join(script_dir, "config.json")
@@ -208,11 +208,11 @@ def run_local(query: str, message: str, user_id: str = "") -> int:
     acl_user = resolve_test_acl_user(user_id)
 
     print("\n" + "=" * 60)
-    print("aws-context — LOCAL (in-process tools)")
+    print("agentic-work-context — LOCAL (in-process tools)")
     print("=" * 60)
     print(f"acl_user={acl_user!r}")
 
-    import mcp_server_aws_context as srv
+    import mcp_server_agentic_work_context as srv
 
     failures = 0
     node_id: str | None = None
@@ -348,10 +348,10 @@ def run_local(query: str, message: str, user_id: str = "") -> int:
         entries = getattr(skills, "_entries", [])
         names = [e.name for e in entries]
         print(f"  skills={names}")
-        if "my-aws-context" in names:
+        if "my-agentic-work-context" in names:
             print("  PASS")
         else:
-            print("  FAIL: my-aws-context skill not loaded")
+            print("  FAIL: my-agentic-work-context skill not loaded")
             failures += 1
     except Exception as e:
         print(f"  FAIL: {e}")
@@ -498,7 +498,7 @@ def resolve_mcp_url(config: dict[str, Any]) -> tuple[str, str]:
     """Return (mcp_url, region) from config.json."""
     region = (config.get("region") or "us-west-2").strip()
     mcp_url = (
-        config.get("aws_context_mcp_url")
+        config.get("agentic_work_context_mcp_url")
         or config.get("mcp_url")
         or ""
     ).strip()
@@ -508,7 +508,7 @@ def resolve_mcp_url(config: dict[str, Any]) -> tuple[str, str]:
     agent_arn = (config.get("agent_runtime_arn") or "").strip()
     if not agent_arn:
         raise RuntimeError(
-            "aws_context_mcp_url / mcp_url / agent_runtime_arn missing in config.json. "
+            "agentic_work_context_mcp_url / mcp_url / agent_runtime_arn missing in config.json. "
             "Deploy with installer.py first, or use --local / --http."
         )
     encoded_arn = agent_arn.replace(":", "%3A").replace("/", "%2F")
@@ -536,7 +536,7 @@ async def run_mcp_session(
     acl_user = resolve_test_acl_user(user_id)
 
     print("\n" + "=" * 60)
-    print("aws-context — MCP client test")
+    print("agentic-work-context — MCP client test")
     print("=" * 60)
     print(f"URL: {mcp_url}")
     print(f"acl_user={acl_user!r}")
@@ -550,7 +550,7 @@ async def run_mcp_session(
                 "params": {
                     "protocolVersion": "2024-11-05",
                     "capabilities": {},
-                    "clientInfo": {"name": "test-aws-context", "version": "1.0.0"},
+                    "clientInfo": {"name": "test-agentic-work-context", "version": "1.0.0"},
                 },
             }
         ).encode("utf-8")
@@ -604,10 +604,10 @@ async def run_mcp_session(
                     print(f"\nResources ({len(uris)}):")
                     for uri in uris[:20]:
                         print(f"  - {uri}")
-                    if any("skill://my-aws-context/" in u for u in uris):
+                    if any("skill://my-agentic-work-context/" in u for u in uris):
                         print("  PASS: skill resource listed")
                     else:
-                        print("  WARN: skill://my-aws-context/… not in list_resources")
+                        print("  WARN: skill://my-agentic-work-context/… not in list_resources")
                 except Exception as e:
                     print(f"\nlist_resources skipped/failed: {e}")
 
@@ -749,7 +749,7 @@ async def run_http(query: str, message: str, url: str, user_id: str = "") -> int
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Test aws-context MCP (AWS Context)")
+    parser = argparse.ArgumentParser(description="Test agentic-work-context MCP (AWS Context)")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument(
         "--local",

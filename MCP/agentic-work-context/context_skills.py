@@ -1,4 +1,4 @@
-"""Skills over MCP extension for aws-context (SEP-2640).
+"""Skills over MCP extension for agentic-work-context (SEP-2640).
 
 Serves Agent Skills from ``skills/<name>/`` beside this package via
 ``skills/list``, ``skills/get``, and ``resources/read`` on ``skill://`` URIs.
@@ -20,7 +20,7 @@ from mcp.server.mcpserver.resources import TextResource
 from mcp_types import PaginatedRequestParams, RequestParams
 from pydantic import Field
 
-logger = logging.getLogger("aws-context.skills")
+logger = logging.getLogger("agentic-work-context.skills")
 
 EXTENSION_ID = "io.modelcontextprotocol/skills"
 DEFAULT_TTL_MS = 300_000

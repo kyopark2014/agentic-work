@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Unified installation script for aws-context MCP (AgentCore Runtime, IAM auth).
+Unified installation script for agentic-work-context MCP (AgentCore Runtime, IAM auth).
 
 Sequentially: IAM role → Docker/ECR → AgentCore runtime (+ resource policy).
 Format follows ob-note/MCP/use-vault installer.
@@ -11,7 +11,7 @@ Prerequisites:
   - Docker + AWS CLI available
 
 Usage:
-  cd MCP/aws-context && python installer.py
+  cd MCP/agentic-work-context && python installer.py
 """
 
 from __future__ import annotations
@@ -36,11 +36,11 @@ logging.basicConfig(
     format="%(filename)s:%(lineno)d | %(message)s",
     handlers=[logging.StreamHandler(sys.stderr)],
 )
-logger = logging.getLogger("aws-context-installer")
+logger = logging.getLogger("agentic-work-context-installer")
 
 script_dir = os.path.dirname(os.path.abspath(__file__))
 config_path = os.path.join(script_dir, "config.json")
-# agentic-work/MCP/aws-context → parents[1] = agentic-work root
+# agentic-work/MCP/agentic-work-context → parents[1] = agentic-work root
 _repo_root = Path(script_dir).resolve().parents[1]
 aws_context_config_path = str(_repo_root / "aws_context_config.json")
 application_config_path = str(_repo_root / "application" / "config.json")
@@ -51,13 +51,13 @@ langgraph_config_path = str(
 parent_config_path = application_config_path
 
 MCP_DESCRIPTION = (
-    "AWS Context aws-context Streamable HTTP MCP for agentic-work "
+    "AWS Context agentic-work-context Streamable HTTP MCP for agentic-work "
     "(Managed KB ACL docs + Glue businfo via Context API)"
 )
-# Distinct from sibling aws-context project's ``search_context`` runtime/ECR.
-RUNTIME_PREFIX = "aws_context"
-ROLE_SLUG = "aws-context-mcp"
-CONFIG_PREFIX = "aws_context_mcp"
+# Distinct from sibling aws-context project's ``aws_context`` runtime/ECR.
+RUNTIME_PREFIX = "agentic_work_context"
+ROLE_SLUG = "agentic-work-context-mcp"
+CONFIG_PREFIX = "agentic_work_context_mcp"
 
 # Keys copied from aws_context_config.json into the MCP image config.
 _CONTEXT_KEYS = (
@@ -178,10 +178,23 @@ def update_config(key: str, value: Any) -> bool:
         return False
 
 
+_LEGACY_MCP_PREFIXES = ("aws_context_mcp", "use_context_mcp")
+
+
 def _mirror_mcp_keys(path: str, config: dict[str, Any]) -> None:
     parent = _read_dict(path)
+    for prefix in _LEGACY_MCP_PREFIXES:
+        for suffix in (
+            "_runtime_arn",
+            "_url",
+            "_role",
+            "_ecr_repository",
+            "_image_tag",
+            "_region",
+        ):
+            parent.pop(f"{prefix}{suffix}", None)
     parent[f"{CONFIG_PREFIX}_runtime_arn"] = config.get("agent_runtime_arn")
-    parent[f"{CONFIG_PREFIX}_url"] = config.get("aws_context_mcp_url") or config.get(
+    parent[f"{CONFIG_PREFIX}_url"] = config.get("agentic_work_context_mcp_url") or config.get(
         "mcp_url"
     )
     parent[f"{CONFIG_PREFIX}_role"] = config.get("agent_runtime_role")
@@ -196,7 +209,7 @@ def _mirror_mcp_keys(path: str, config: dict[str, Any]) -> None:
 
 
 def sync_parent_config(config: dict[str, Any]) -> None:
-    """Mirror aws-context MCP keys into agentic-work configs."""
+    """Mirror agentic-work-context MCP keys into agentic-work configs."""
     for path in (
         aws_context_config_path,
         application_config_path,
@@ -217,7 +230,7 @@ def mcp_runtime_url(agent_runtime_arn: str, region: str) -> str:
 
 
 def runtime_repository_name(config: dict[str, Any]) -> str:
-    """ECR / Agent Runtime name: ``aws_context`` (agentic-work)."""
+    """ECR / Agent Runtime name: ``agentic_work_context`` (agentic-work)."""
     return RUNTIME_PREFIX.replace("-", "_")
 
 
@@ -363,7 +376,7 @@ def create_bedrock_agentcore_role(config: dict[str, Any]) -> Optional[str]:
     trust = create_trust_policy_for_bedrock(config)
     policy = inline_policy_document(config)
     policy_name = (
-        f"{ROLE_SLUG}-inline-for-{config.get('projectName') or 'aws-context'}"[:128]
+        f"{ROLE_SLUG}-inline-for-{config.get('projectName') or 'agentic-work'}"[:128]
     )
 
     try:
@@ -380,7 +393,7 @@ def create_bedrock_agentcore_role(config: dict[str, Any]) -> Optional[str]:
             resp = iam.create_role(
                 RoleName=name,
                 AssumeRolePolicyDocument=json.dumps(trust),
-                Description="Execution role for aws-context MCP AgentCore Runtime",
+                Description="Execution role for agentic-work-context MCP AgentCore Runtime",
             )
             role_arn = resp["Role"]["Arn"]
             print(f"✓ New role created: {role_arn}")
@@ -704,7 +717,7 @@ def _runtime_env(config: dict[str, Any]) -> dict[str, str]:
     return {
         "AWS_REGION": config["region"],
         "AWS_DEFAULT_REGION": config["region"],
-        "PROJECT_NAME": config.get("projectName") or "aws-context",
+        "PROJECT_NAME": config.get("projectName") or "agentic-work",
         "AWS_CONTEXT_CONFIG": "/app/config.json",
         **_cognito_env(config),
     }
@@ -843,7 +856,7 @@ def create_agent_runtime() -> bool:
 
         update_config("agent_runtime_arn", agent_runtime_arn)
         update_config("agent_runtime_name", runtime_name)
-        update_config("aws_context_mcp_url", url)
+        update_config("agentic_work_context_mcp_url", url)
         update_config("mcp_url", url)
         update_config("latest_image_tag", image_tag)
         update_config("ecr_repository", repository_name)
@@ -860,8 +873,8 @@ def create_agent_runtime() -> bool:
 
 
 AGENT_GATEWAY_NAME = "agent-gateway"
-AWS_CONTEXT_TARGET_NAME = "aws-context"
-GATEWAY_AWS_CONTEXT_POLICY = "agent-gateway-aws-context-for-agentic-work"
+AWS_CONTEXT_TARGET_NAME = "agentic-work-context"
+GATEWAY_AWS_CONTEXT_POLICY = "agent-gateway-agentic-work-context-for-agentic-work"
 
 
 def _list_all_gateways(control) -> list[dict[str, Any]]:
@@ -945,7 +958,7 @@ def _role_name_from_arn(role_arn: str) -> str:
 
 
 def ensure_agent_gateway_target(**_kwargs) -> Optional[str]:
-    """aws-context is no longer an agent-gateway target (the gateway cannot forward
+    """agentic-work-context is no longer an agent-gateway target (the gateway cannot forward
     the caller's JWT). Detach any target/role grant left from earlier installs."""
     config = load_config()
     aws_region = config.get("region") or "us-west-2"
@@ -980,14 +993,14 @@ def main(argv: list[str] | None = None) -> int:
     import argparse
 
     parser = argparse.ArgumentParser(
-        description="Deploy aws-context MCP as AgentCore Runtime (Cognito JWT auth)"
+        description="Deploy agentic-work-context MCP as AgentCore Runtime (Cognito JWT auth)"
     )
     parser.parse_args(argv)
 
     os.chdir(script_dir)
 
     print("\n" + "=" * 60)
-    print("aws-context MCP — AgentCore Runtime Installation")
+    print("agentic-work-context MCP — AgentCore Runtime Installation")
     print("=" * 60)
 
     config = load_config()
@@ -1012,7 +1025,7 @@ def main(argv: list[str] | None = None) -> int:
             print("   Previous steps completed, but installation was aborted.")
             return 1
 
-    print("\n4. Detaching aws-context from agent-gateway (JWT runtime, direct connection)...")
+    print("\n4. Detaching agentic-work-context from agent-gateway (JWT runtime, direct connection)...")
     try:
         ensure_agent_gateway_target()
     except Exception as exc:
@@ -1026,7 +1039,7 @@ def main(argv: list[str] | None = None) -> int:
     config = load_config()
     role_arn = config.get("agent_runtime_role")
     arn = config.get("agent_runtime_arn")
-    url = config.get("aws_context_mcp_url") or config.get("mcp_url")
+    url = config.get("agentic_work_context_mcp_url") or config.get("mcp_url")
 
     if role_arn:
         print(f"\nCreated AgentCore Runtime Role ARN: {role_arn}")

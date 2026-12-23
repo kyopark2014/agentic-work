@@ -1,4 +1,4 @@
-"""AWS Context API helpers for aws-context MCP."""
+"""AWS Context API helpers for agentic-work-context MCP."""
 
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ from typing import Any
 import boto3
 from botocore.config import Config
 
-logger = logging.getLogger("aws-context.client")
+logger = logging.getLogger("agentic-work-context.client")
 
 _ROOT = Path(__file__).resolve().parent
 _REPO_ROOT = _ROOT.parent.parent  # agentic-work/
@@ -40,7 +40,7 @@ def load_config() -> dict[str, Any]:
     if not path.is_file():
         raise FileNotFoundError(
             f"config.json not found at {path}. Run agentic-work installer "
-            "(--aws-context-only) then MCP/aws-context/installer.py, "
+            "(--aws-context-only) then MCP/agentic-work-context/installer.py, "
             "or set AWS_CONTEXT_CONFIG."
         )
     with path.open(encoding="utf-8") as f:

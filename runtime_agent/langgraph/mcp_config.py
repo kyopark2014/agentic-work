@@ -27,10 +27,12 @@ workingDir = os.path.dirname(os.path.abspath(__file__))
 # 상위 디렉토리의 contents 폴더 경로 추가
 parent_dir = os.path.dirname(workingDir)
 contents_dir = os.path.join(parent_dir, "contents")
-# agentic-work/MCP/aws-context (Skills over MCP for AWS Context)
+# agentic-work/MCP/agentic-work-context (Skills over MCP for AWS Context)
 _agentic_work_root = os.path.dirname(parent_dir)
-aws_context_dir = os.path.join(_agentic_work_root, "MCP", "aws-context")
-aws_context_server = os.path.join(aws_context_dir, "mcp_server_aws_context.py")
+aws_context_dir = os.path.join(_agentic_work_root, "MCP", "agentic-work-context")
+aws_context_server = os.path.join(
+    aws_context_dir, "mcp_server_agentic_work_context.py"
+)
 aws_context_local_config = os.path.join(aws_context_dir, "config.json")
 _aws_context_config = os.path.join(_agentic_work_root, "aws_context_config.json")
 logger.info(f"workingDir: {workingDir}")
@@ -54,7 +56,7 @@ def last30days_mcp_headers() -> dict[str, str]:
 
 
 def _resolve_aws_context_config_path() -> str | None:
-    """Prefer a real Agent Context config.json for local stdio aws-context."""
+    """Prefer a real Agent Context config.json for local stdio agentic-work-context."""
     env = (os.environ.get("AWS_CONTEXT_CONFIG") or "").strip()
     if env and os.path.isfile(env):
         return env
@@ -104,7 +106,7 @@ def get_agentcore_gateway_mcp_url(gateway_name: str, gateway_region: str) -> str
 
 _VAULT_RUNTIME_NAMES = ("use_vault",)
 _SEARCH_NOTE_RUNTIME_NAMES = ("search_note",)
-_AWS_CONTEXT_RUNTIME_NAMES = ("aws_context",)
+_AWS_CONTEXT_RUNTIME_NAMES = ("agentic_work_context",)
 _KOREA_WEATHER_RUNTIME_NAMES = ("korea_weather",)
 _LAST30DAYS_RUNTIME_NAMES = ("last30days",)
 _YOUTUBE_ADVISOR_RUNTIME_NAMES = ("youtube_advisor",)
@@ -145,7 +147,7 @@ def _find_search_note_runtime_arn(vault_region: str) -> str | None:
 
 
 def _find_aws_context_runtime_arn(vault_region: str) -> str | None:
-    """Discover the agentic-work aws-context AgentCore Runtime ARN by name prefix."""
+    """Discover the agentic-work-context AgentCore Runtime ARN by name prefix."""
     return _find_agent_runtime_arn(vault_region, _AWS_CONTEXT_RUNTIME_NAMES)
 
 
@@ -308,10 +310,20 @@ def get_knowledge_wiki_mcp_url() -> str | None:
     return None
 
 
+def _mcp_cfg_value(data: dict, *keys: str) -> str:
+    for key in keys:
+        value = (data.get(key) or "").strip() if isinstance(data.get(key), str) else data.get(key)
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    return ""
+
+
 def get_aws_context_mcp_url() -> str | None:
-    """Streamable-HTTP URL for agentic-work aws-context AgentCore Runtime MCP."""
+    """Streamable-HTTP URL for agentic-work-context AgentCore Runtime MCP."""
     configured = (
-        config.get("aws_context_mcp_url")
+        config.get("agentic_work_context_mcp_url")
+        or config.get("aws_context_mcp_url")
+        or os.environ.get("agentic_work_context_mcp_url")
         or os.environ.get("aws_context_mcp_url")
         or os.environ.get("AWS_CONTEXT_MCP_URL")
         or ""
@@ -329,27 +341,43 @@ def get_aws_context_mcp_url() -> str | None:
         try:
             with open(aws_ctx_cfg, encoding="utf-8") as f:
                 data = json.load(f)
-            url = (
-                (data.get("aws_context_mcp_url") or data.get("mcp_url") or "")
-                .strip()
+            url = _mcp_cfg_value(
+                data,
+                "agentic_work_context_mcp_url",
+                "aws_context_mcp_url",
+                "mcp_url",
             )
             if url:
                 return url
-            arn = (data.get("aws_context_mcp_runtime_arn") or "").strip()
-            r = data.get("aws_context_mcp_region") or data.get("region") or region
+            arn = _mcp_cfg_value(
+                data,
+                "agentic_work_context_mcp_runtime_arn",
+                "aws_context_mcp_runtime_arn",
+            )
+            r = (
+                data.get("agentic_work_context_mcp_region")
+                or data.get("aws_context_mcp_region")
+                or data.get("region")
+                or region
+            )
             if arn:
                 return _runtime_mcp_url_from_arn(arn, r or "us-west-2")
         except Exception as e:
-            logger.warning("Failed reading aws_context_config for aws-context: %s", e)
+            logger.warning(
+                "Failed reading aws_context_config for agentic-work-context: %s", e
+            )
 
     r = (
-        config.get("aws_context_mcp_region")
+        config.get("agentic_work_context_mcp_region")
+        or config.get("aws_context_mcp_region")
         or config.get("region")
         or region
         or "us-west-2"
     )
     arn = (
-        config.get("aws_context_mcp_runtime_arn")
+        config.get("agentic_work_context_mcp_runtime_arn")
+        or config.get("aws_context_mcp_runtime_arn")
+        or os.environ.get("agentic_work_context_mcp_runtime_arn")
         or os.environ.get("aws_context_mcp_runtime_arn")
         or os.environ.get("AWS_CONTEXT_MCP_RUNTIME_ARN")
         or ""
@@ -357,9 +385,9 @@ def get_aws_context_mcp_url() -> str | None:
     if not arn:
         arn = _find_aws_context_runtime_arn(r) or ""
         if arn:
-            logger.info(f"Discovered aws-context runtime: {arn}")
-            config["aws_context_mcp_runtime_arn"] = arn
-            config["aws_context_mcp_region"] = r
+            logger.info(f"Discovered agentic-work-context runtime: {arn}")
+            config["agentic_work_context_mcp_runtime_arn"] = arn
+            config["agentic_work_context_mcp_region"] = r
     if not arn:
         return None
     return _runtime_mcp_url_from_arn(arn, r)
@@ -661,20 +689,21 @@ def load_config(mcp_type):
         }
 
     elif mcp_type in (
+        "agentic-work-context",
+        "agentic_work_context",
         "aws-context",
         "aws_context",
         "search-context",
         "search_context",
-        "aws-context",
         "context",
     ):
-        # Prefer aws-context; keep search-context aliases for old UI selections.
+        # Canonical name is agentic-work-context; keep old aliases for saved tasks.
         mcp_url = get_aws_context_mcp_url()
         if mcp_url:
-            logger.info("Using aws-context AgentCore Runtime: %s", mcp_url)
+            logger.info("Using agentic-work-context AgentCore Runtime: %s", mcp_url)
             return {
                 "mcpServers": {
-                    "aws-context": {
+                    "agentic-work-context": {
                         "type": "streamable_http",
                         "url": mcp_url,
                         # Runtime inbound auth is CUSTOM_JWT (agentic-work Cognito).
@@ -684,7 +713,7 @@ def load_config(mcp_type):
             }
         if not os.path.isfile(aws_context_server):
             logger.error(
-                "aws-context MCP skipped: AgentCore URL missing and local "
+                "agentic-work-context MCP skipped: AgentCore URL missing and local "
                 "server not found at %s",
                 aws_context_server,
             )
@@ -692,7 +721,7 @@ def load_config(mcp_type):
         cfg_path = _resolve_aws_context_config_path()
         if not cfg_path:
             logger.error(
-                "aws-context MCP skipped: Agent Context config.json not found. "
+                "agentic-work-context MCP skipped: Agent Context config.json not found. "
                 "Run installer.py --aws-context-only or set AWS_CONTEXT_CONFIG."
             )
             return {}
@@ -705,12 +734,12 @@ def load_config(mcp_type):
         if existing:
             env["PYTHONPATH"] = f"{aws_context_dir}{os.pathsep}{existing}"
         logger.info(
-            "Using local aws-context stdio MCP (AgentCore not installed) cfg=%s",
+            "Using local agentic-work-context stdio MCP (AgentCore not installed) cfg=%s",
             cfg_path,
         )
         return {
             "mcpServers": {
-                "aws-context": {
+                "agentic-work-context": {
                     "command": sys.executable or "python3",
                     "args": [aws_context_server],
                     "env": env,

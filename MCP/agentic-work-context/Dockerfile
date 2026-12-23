@@ -16,4 +16,4 @@ EXPOSE 8000
 
 COPY . .
 
-CMD ["opentelemetry-instrument", "python", "-m", "mcp_server_aws_context"]
+CMD ["opentelemetry-instrument", "python", "-m", "mcp_server_agentic_work_context"]

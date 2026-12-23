@@ -27,20 +27,30 @@
   "cloudfront_distribution_id": null,
   "acl_enabled": true,
   "access_control": {
-    "mode": "open",
+    "mode": "managed_kb_s3_acl",
     "acl_enabled": true,
     "acl_user": "kyopark2014@gmail.com",
     "tip_enabled": false,
-    "notes": "Managed KB ACL enabled so per-user Documents stay isolated in the shared KB. Recreate data sources with installer --enable-kb-acl if they were created with aclEnabled=false."
+    "notes": "S3 global ACL ALLOW only for context_acl_user. aws-context MCP uses service credentials (no end-user TIP). User-scoped Context retrieval requires Trusted Identity Propagation."
   },
   "ob_docs_url": "https://vault.my-agentic-ai.click",
   "ob_note_s3_bucket": "storage-for-ob-note-262976740991-us-west-2",
   "ob_note_s3_prefix": "kyopark2014/vault/",
-  "agent_runtime_role": "arn:aws:iam::262976740991:role/role-aws-context-mcp-for-agentic-work-us-west-2",
-  "latest_image_tag": "20261221165344",
-  "ecr_repository": "aws_context",
-  "agent_runtime_arn": "arn:aws:bedrock-agentcore:us-west-2:262976740991:runtime/aws_context-mBY96XAo9p",
-  "agent_runtime_name": "aws_context",
-  "aws_context_mcp_url": "https://bedrock-agentcore.us-west-2.amazonaws.com/runtimes/arn%3Aaws%3Abedrock-agentcore%3Aus-west-2%3A262976740991%3Aruntime%2Faws_context-mBY96XAo9p/invocations?qualifier=DEFAULT",
-  "mcp_url": "https://bedrock-agentcore.us-west-2.amazonaws.com/runtimes/arn%3Aaws%3Abedrock-agentcore%3Aus-west-2%3A262976740991%3Aruntime%2Faws_context-mBY96XAo9p/invocations?qualifier=DEFAULT"
+  "agentcore_websearch_gateway_id": "agent-gateway-ijrghlyzdu",
+  "cognito_user_pool_id": "us-west-2_gwxnvTW6S",
+  "cognito_region": "us-west-2",
+  "cognito_client_id": "77tia7egek7gi83dgnkukvjos7",
+  "cognito_allowed_client_ids": [
+    "5lkaouu8hmmn54orp6101i14tj",
+    "77tia7egek7gi83dgnkukvjos7",
+    "7j9rh1q11jpm7a2lbaupr5tgvm"
+  ],
+  "agent_runtime_role": "arn:aws:iam::262976740991:role/role-agentic-work-context-mcp-for-agentic-work-us-west-2",
+  "latest_image_tag": "20261223130632",
+  "ecr_repository": "agentic_work_context",
+  "agent_runtime_arn": "arn:aws:bedrock-agentcore:us-west-2:262976740991:runtime/agentic_work_context-V9Om5wABWj",
+  "agent_runtime_name": "agentic_work_context",
+  "agentic_work_context_mcp_url": "https://bedrock-agentcore.us-west-2.amazonaws.com/runtimes/arn%3Aaws%3Abedrock-agentcore%3Aus-west-2%3A262976740991%3Aruntime%2Fagentic_work_context-V9Om5wABWj/invocations?qualifier=DEFAULT",
+  "mcp_url": "https://bedrock-agentcore.us-west-2.amazonaws.com/runtimes/arn%3Aaws%3Abedrock-agentcore%3Aus-west-2%3A262976740991%3Aruntime%2Fagentic_work_context-V9Om5wABWj/invocations?qualifier=DEFAULT",
+  "agentcore_aws_context_gateway_target_id": ""
 }
