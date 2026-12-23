@@ -155,14 +155,14 @@ Endpoint 는 private subnet 에 배치되며, ECS security group 과 Agent Runti
 | **Web_fetch MCP** | `npx -y mcp-server-fetch-typescript` 가 **npm registry** (`registry.npmjs.org`) 접속 필요 |
 | **외부 URL fetch** | web_fetch·일반 HTTP 도구가 public 인터넷 대상에 접근 |
 
-Websearch gateway 는 installer 가 `AGENTCORE_GATEWAY_REGION = "us-west-2"` 에 `managed-agent` 이름으로 생성합니다 (`gw-websearch` 와는 별개).
+Websearch gateway 는 installer 가 `AGENTCORE_GATEWAY_REGION = "us-west-2"` 에 `agent-gateway` 이름으로 생성합니다 (`gw-websearch` 와는 별개).
 
 #### Websearch / Web_fetch 동작 경로
 
 **Websearch** ([runtime_agent/langgraph/mcp_config.py](./runtime_agent/langgraph/mcp_config.py) → `websearch`):
 
 1. (선택) `bedrock-agentcore-control` us-west-2 에서 gateway URL 조회  
-2. `https://managed-agent-*.gateway.bedrock-agentcore.us-west-2.amazonaws.com/mcp` 로 MCP streamable HTTP 연결 (SigV4)
+2. `https://agent-gateway-*.gateway.bedrock-agentcore.us-west-2.amazonaws.com/mcp` 로 MCP streamable HTTP 연결 (SigV4)
 
 **Web_fetch** (`mcp_config.py` → `web_fetch`):
 
@@ -2170,8 +2170,6 @@ assume-role이면 data access에는 세션 ARN이 아니라 기본 role ARN(예:
 - 네트워크만 열어 두고 data access를 느슨하게 두는 구성
 
 레거시 collection에 `root`가 남아 있으면 Dashboards는 열리지만 least privilege에 맞지 않습니다. 신규 배포는 `root` 없이 installer가 넣는 principal만 사용하세요.
-
-> `use_aws` MCP로 임의 AWS API를 호출하려면 Runtime 역할에 해당 서비스 권한을 **별도**로 추가해야 합니다. 기본 정책은 앱 필수 경로만 허용합니다.
 
 ## Guardrail
 

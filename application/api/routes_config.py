@@ -17,7 +17,6 @@ try:
         require_user_id,
     )
     from application.api.routes_admin import is_admin_user, require_admin
-    from application.admin_only_mcp import restrict_admin_only_mcp
     from application.llm_gateway_models import ui_models_for_gateway_ids
 except ImportError:
     import utils
@@ -27,7 +26,6 @@ except ImportError:
         require_user_id,
     )
     from routes_admin import is_admin_user, require_admin  # type: ignore
-    from admin_only_mcp import restrict_admin_only_mcp  # type: ignore
     from llm_gateway_models import ui_models_for_gateway_ids  # type: ignore
 
 
@@ -275,7 +273,6 @@ def get_config(request: Request):
     logger.info("Loaded skills (%d)", len(skill_options))
     # Canva MCP is disabled (see canva_auth.DISABLED / canva-mcp.md).
     mcp_options = [m for m in load_capability_list("mcp.list") if str(m).strip().lower() != "canva"]
-    mcp_options = restrict_admin_only_mcp(mcp_options, session_user)
     # Prefer per-user settings.json; fall back to favorite_tools.json.
     default_skills, default_mcp = utils.get_user_tool_defaults(session_user)
     default_skills = [s for s in default_skills if s in skill_options]

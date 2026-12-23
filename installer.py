@@ -29,7 +29,7 @@ from bedrock_agentcore.memory import MemoryClient
 project_name = "agentic-work" # at least 3 characters
 region = "us-west-2"
 AGENTCORE_GATEWAY_REGION = "us-west-2"
-AGENTCORE_WEBSEARCH_GATEWAY_NAME = "managed-agent"
+AGENTCORE_WEBSEARCH_GATEWAY_NAME = "agent-gateway"
 AGENTCORE_WEBSEARCH_TARGET_NAME = "websearch"
 # Web-search gateway targets use targetConfiguration.mcp.connector (added in boto3 1.43.32).
 MIN_BOTO3_VERSION_FOR_AGENTCORE_CONNECTOR = "1.43.32"
@@ -5755,7 +5755,7 @@ def create_agentcore_websearch_gateway_role() -> str:
 
 
 def _find_existing_agentcore_websearch_gateway() -> Optional[Dict[str, str]]:
-    """Return gateway info when managed-agent and its websearch target already exist."""
+    """Return gateway info when agent-gateway and its websearch target already exist."""
     gateway_id = None
     for gateway in _list_all_agentcore_gateways():
         if gateway.get("name") == AGENTCORE_WEBSEARCH_GATEWAY_NAME:
@@ -5919,7 +5919,7 @@ def _ensure_websearch_gateway_target(gateway_id: str) -> str:
 
 
 def get_or_create_agentcore_websearch_gateway(gateway_service_role_arn: str) -> Dict[str, str]:
-    """Create managed-agent gateway with the managed web-search connector in us-west-2."""
+    """Create agent-gateway gateway with the managed web-search connector in us-west-2."""
     logger.info("[2/10] Creating AgentCore Web Search gateway")
 
     gateway_id = None

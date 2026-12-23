@@ -82,7 +82,7 @@ def get_agentcore_gateway_mcp_url(gateway_name: str, gateway_region: str) -> str
         or os.environ.get("agentcore_websearch_gateway_url")
         or ""
     ).strip()
-    if gateway_name == "managed-agent" and configured_url:
+    if gateway_name == "agent-gateway" and configured_url:
         logger.info(f"Using configured AgentCore gateway URL for {gateway_name}")
         return configured_url.rstrip("/")
 
@@ -508,16 +508,6 @@ def load_config(mcp_type):
             }
         }
 
-    elif mcp_type == "use-aws":
-        return {
-            "mcpServers": {
-                "use-aws": {
-                    "command": "python",
-                    "args": [f"{workingDir}/mcp_server_use_aws.py"]
-                }
-            }
-        }
-
     elif mcp_type == "aws_documentation":
         # Prefer preinstalled binary (pip / uv tool install) over uvx so
         # each agent init does not re-resolve and install 40+ packages.
@@ -606,17 +596,17 @@ def load_config(mcp_type):
             or "us-west-2"
         )
         gateway_url = get_agentcore_gateway_mcp_url(
-            "managed-agent", gateway_region
+            "agent-gateway", gateway_region
         )
         if not gateway_url:
             logger.info(
                 "AgentCore gateway websearch MCP skipped: "
-                f"managed-agent not found in {gateway_region}."
+                f"agent-gateway not found in {gateway_region}."
             )
             return {}
         return {
             "mcpServers": {
-                "managed-agent": {
+                "agent-gateway": {
                     "type": "streamable_http",
                     "url": gateway_url,
                     "auth_type": "aws_sigv4",
@@ -985,6 +975,20 @@ def load_config(mcp_type):
                     "type": "streamable_http",
                     "url": "https://drivemcp.googleapis.com/mcp/v1",
                     "auth_type": "google_drive_bearer",
+                }
+            }
+        }
+
+    elif mcp_type in ("agent-gateway", "managed_agent_gateway"):
+        # AgentCore Gateway (IAM / SigV4), us-west-2.
+        return {
+            "mcpServers": {
+                "agent-gateway": {
+                    "type": "streamable_http",
+                    "url": "https://agent-gateway-ijrghlyzdu.gateway.bedrock-agentcore.us-west-2.amazonaws.com/mcp",
+                    "auth_type": "aws_sigv4",
+                    "auth_region": "us-west-2",
+                    "auth_service": "bedrock-agentcore",
                 }
             }
         }
