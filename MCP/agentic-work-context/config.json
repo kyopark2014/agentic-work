@@ -46,7 +46,7 @@
     "7j9rh1q11jpm7a2lbaupr5tgvm"
   ],
   "agent_runtime_role": "arn:aws:iam::262976740991:role/role-agentic-work-context-mcp-for-agentic-work-us-west-2",
-  "latest_image_tag": "20261223214737",
+  "latest_image_tag": "20261224104955",
   "ecr_repository": "agentic_work_context",
   "agent_runtime_arn": "arn:aws:bedrock-agentcore:us-west-2:262976740991:runtime/agentic_work_context-V9Om5wABWj",
   "agent_runtime_name": "agentic_work_context",
