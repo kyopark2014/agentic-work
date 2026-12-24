@@ -113,8 +113,18 @@ _YOUTUBE_ADVISOR_RUNTIME_NAMES = ("youtube_advisor",)
 _TAVILY_SEARCH_RUNTIME_NAMES = ("tavily_search",)
 
 
+# (region, names) -> ARN. Only successful lookups are cached, so a transient
+# ListAgentRuntimes failure or a not-yet-deployed runtime is retried next request.
+# Runtime ARNs do not change for the life of a deployed runtime process.
+_RUNTIME_ARN_CACHE: dict[tuple[str, tuple[str, ...]], str] = {}
+
+
 def _find_agent_runtime_arn(vault_region: str, names: tuple[str, ...]) -> str | None:
-    """Discover an AgentCore Runtime ARN by exact name or name prefix."""
+    """Discover an AgentCore Runtime ARN by exact name or name prefix (cached)."""
+    cache_key = (vault_region, tuple(names))
+    cached = _RUNTIME_ARN_CACHE.get(cache_key)
+    if cached:
+        return cached
     try:
         client = boto3.client("bedrock-agentcore-control", region_name=vault_region)
         token = None
@@ -128,6 +138,7 @@ def _find_agent_runtime_arn(vault_region: str, names: tuple[str, ...]) -> str | 
                 if any(name == n or name.startswith(n) for n in names):
                     arn = (item.get("agentRuntimeArn") or "").strip()
                     if arn:
+                        _RUNTIME_ARN_CACHE[cache_key] = arn
                         return arn
             token = page.get("nextToken")
             if not token:

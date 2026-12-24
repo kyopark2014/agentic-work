@@ -95,6 +95,69 @@
 - **배포와 재측정**: `runtime_agent/langgraph`는 런타임 컨테이너에 들어가므로 이미지를 다시 빌드해 배포해야 효과가 납니다. 배포하지 않았고, 개선 후 cold start도 재측정하지 않았습니다. 배포 후 `Registered MCP App UI ...` 로그가 정상으로 나오는지 확인해야 합니다(같은 MCP 클라이언트에서 `read_resource`를 동시에 호출하는 동작은 가짜 adapter로만 확인했습니다).
 - **`HOST_FETCHED_SERVERS` 확대**: 웹 호스트(`application/mcp_app_resources.py`, `mcp_apps_host.py`)는 서버 이름별로 읽는 경로가 하드코딩돼 있고 `agent-gateway`는 어디에도 없습니다. 목록에 단순히 추가하면 날씨 UI가 뜨지 않으므로, gateway 도구를 원래 서버 이름(`korea-weather`)으로 매핑해 등록하는 방법 등을 포함해 검토 중입니다. 이 경우 프런트엔드가 `mcpServer` 값을 쓰는 곳도 확인해야 합니다.
 
+## 개선2
+
+개선1 이후 변경(workspace 디렉터리 확인 1회화, skill 중복 탐색 제거, `memory` stdio MCP를 in-process `recall_memory` 도구로 교체, `graph memory` 이름을 `conversation-map`으로 변경)을 AgentCore Runtime에 배포하고 같은 조건으로 다시 측정했습니다.
+
+### 배포와 측정
+
+- 런타임 `agentic_work-ONs8NHAp5u`를 v127(이미지 `20261224101658`)로 배포했고 READY가 된 뒤 측정했습니다.
+- 로컬 앱에서 새 사용자(`coldstart-d2`)로 `서울 날씨?`를 첫 요청으로 보냈습니다. MCP는 `agent-gateway`, `use-vault`, `agentic-work-context`, `conversation-map`을 선택했고 Memory는 켰습니다.
+- 첫 요청은 클라이언트 기준 **44초**, 같은 task의 두 번째 요청(`부산은?`)은 **12초**였습니다.
+- 측정은 각 1회입니다. 개선 전 실제 브라우저 요청(약 59초, 같은 조건이 아님)과 단순 비교하면 안 됩니다. 이번에는 `use-vault`와 `agentic-work-context`가 둘 다 실패했고, 그 시도에 쓰인 시간이 결과에 섞여 있습니다.
+
+### 런타임 로그 기준 구간 (UTC 01:27, 첫 요청)
+
+| 구간 | 시간 | 내용 |
+|---|---|---|
+| 요청 수신 → agent 빌드 시작 | 약 2.1초 | artifacts·skills 디렉터리 확인은 각 1번만 로그에 남았습니다(개선 확인) |
+| checkpoint 복구 + SQLite 초기화 | 약 2.9초 | 빌드 시작(`07.365`) 후 2.6초가 지나서야 S3 `404`(`09.992`)가 로그에 찍힙니다 |
+| 내장 도구 준비 (SQLite 초기화 → `builtin_tools` 로그) | 약 2.2초 | 이 구간에 어떤 호출이 있는지 로그가 없어 원인 미확인입니다. `list_agent_runtimes`는 아닙니다(아래 후보 2) |
+| MCP 초기화 | **약 18.2초** (12.4 → 30.5) | 가장 긴 서버가 전체를 결정했습니다 |
+| skill 탐색 + 프롬프트 구성 | 약 1.0초 | 28개 skill을 한 번만 탐색했습니다(개선 확인) |
+| LLM 1회차 | 약 2.5초 | `cache_creation=30170` |
+| 도구 실행(날씨) + LLM 2회차 | 약 11.0초 | 도구 약 4.7초, 2회차 생성 약 6초 |
+
+### 확인된 개선
+
+- **`memory` stdio 서버가 사라졌습니다.** 개선 전 같은 요청에서 이 서버 하나가 약 31.4초를 썼습니다. 지금은 `recall_memory`가 내장 도구(`builtin_tools count: 13 (memory_enabled=True)`)로 등록되고 실제로 호출되어 약 4.7초에 완료됐습니다(AgentCore Memory 조회).
+- **`agent-gateway` UI 읽기**: `Registered MCP App UI ...` 3건이 같은 시각(`18.321`)에 등록되고 `Cached 3 ...`이 나왔습니다. 읽기는 한 번이었습니다.
+- **디렉터리·skill 중복 로그 제거**: `user artifacts dir ready`, `user skills dir ready`, `Skill discovered`가 각각 1번씩만 찍혔습니다.
+
+### 남은 병목: `conversation-map` stdio 약 18초
+
+- MCP 초기화 약 18.2초 동안 `agent-gateway`는 `14.655`에 끝났고, `conversation-map`이 `30.541`에야 초기화됐습니다. 이 서버가 전체 대기를 결정했습니다.
+- 같은 서버를 로컬 python3.13에서 stdio로 띄워 `initialize`까지 재면 **0.38초**입니다. 모듈 import도 mcp 패키지 약 0.35초가 대부분입니다. 코드 자체가 느린 것이 아니라 **AgentCore microVM에서 Python 서브프로세스를 새로 띄우는 비용**(디스크·CPU, 동시에 도는 다른 MCP 연결)이 큽니다. 개선 전 `memory`가 31초, aws-documentation이 10~23초였던 것과 같은 패턴입니다.
+- 이 서버가 하는 일은 `graph.json`을 읽는 것뿐이라 subprocess가 필요 없습니다.
+
+### 개선 후보 (아직 적용하지 않음)
+
+1. **`conversation-map`을 in-process `@tool`로 전환** (예상 효과: cold start 약 18초 감소).
+   - `recall_memory`와 같은 방식입니다. 사용자는 `identity_tool_interceptor.get_current_user_id()`로 읽고, 환경변수 `AGENTCORE_USER_ID`를 쓰지 않습니다.
+   - 등록 조건은 Settings의 Knowledge Graph(`knowledge_graph_enabled`)로 합니다. 지금은 stdio 서버에 `KNOWLEDGE_GRAPH_ENABLED` 환경변수를 넘겨 서버가 스스로 거부하는 구조입니다.
+   - `mcp_conversation_map.recall_conversation_map`이 이미 순수 함수라 감싸는 코드는 작습니다. 동기 함수이므로 `asyncio.to_thread`로 실행합니다.
+   - 확인할 것: UI 타임라인이 `mcpServer: conversation-map`에 의존하는지, 에이전트 캐시 키에 `knowledge_graph_enabled`가 이미 들어 있는지(`_active_knowledge_graph`가 있어 들어 있는 것으로 보입니다).
+2. **runtime ARN 조회 결과 캐시** (적용함, 이번 cold start에는 효과 없음).
+   - `mcp_config._find_agent_runtime_arn`에 프로세스 단위 캐시(`_RUNTIME_ARN_CACHE`, 키는 region+이름)를 넣었습니다. 성공한 조회만 저장하므로 일시 실패나 아직 배포되지 않은 runtime은 다음 요청에서 다시 시도합니다. `test_runtime_arn_cache.py`가 캐시 적중, region·이름별 분리, 실패 미저장을 확인하고, 캐시를 빼면 3개가 모두 실패합니다.
+   - **배포된 런타임은 `list_agent_runtimes`를 호출하지 않았습니다.** 런타임 `config.json`에 `agentic_work_context_mcp_url`이 이미 들어 있어 `get_aws_context_mcp_url()`이 URL을 바로 반환합니다. 해당 시간대 로그에 `Discovered ...`나 `Error discovering ...`가 없었고 CloudWatch에도 `ListAgentRuntimes` 문자열이 없었습니다. 처음에 이 구간을 ARN 조회로 추정한 것은 틀렸습니다.
+   - 따라서 캐시 효과는 `config.json`에 URL·ARN이 없는 경우(로컬 실행, 설정 누락, `llm-wiki`·`last30days` 등 이름 조회 경로)에 한정됩니다. 로컬에서 재면 조회 한 번이 0.6초입니다.
+   - 실제 2.2초 구간(SQLite 초기화 `10.229` → `builtin_tools` 로그 `12.386`)은 `get_builtin_tools()`와 `memory_tool` import가 지배할 가능성이 큽니다. 로컬에서 `web_fetch_tools` import는 0.47초, `memory_tool` import는 0.47초였고 둘 다 대부분 `langchain_core` import입니다. microVM에서는 더 느릴 수 있지만 측정하지 않았습니다. 구간별 타이머 로그를 넣어 확인하는 것이 먼저입니다.
+3. **S3 checkpoint 404 확인을 건너뛰기** (예상 효과: 약 2.6초).
+   - 새 session에서는 S3에 객체가 있을 수 없는데 `download_file`이 먼저 `404`를 받아야 끝납니다. 로그상 빌드 시작(`07.365`)부터 404(`09.992`)까지 2.6초가 걸렸고 boto3 클라이언트 생성과 첫 호출이 이 안에 들어 있습니다. 클라이언트 생성 비용과 실제 네트워크 왕복을 나눠서 재야 정확합니다. 새 session인지 알 수 있는 정보(첫 요청인지, 이전 turn이 있는지)가 payload에 있는지 확인이 필요합니다.
+4. **`use-vault`, `agentic-work-context` 실패 원인 조사** (성능이 아니라 정상 동작 문제).
+   - 둘 다 AgentCore Runtime 호출이 `401 Unauthorized`로 끝났고 `Server returned an error response`로 로드에 실패했습니다. 로컬 `ALLOW_LOCAL_AUTH_BYPASS=1` 세션에서 보낸 요청이라 사용자 JWT(`CUSTOM_JWT`)가 없어서 생긴 현상일 가능성이 큽니다. 실제 로그인 세션에서도 그런지는 확인하지 못했습니다. 이번 cold start 수치에는 이 둘이 빠져 있다는 점만 주의하면 됩니다.
+5. **2회차 LLM 입력이 큼** (확인 필요, 원인 미확정).
+   - 1회차 입력은 30,174토큰, 2회차는 56,066토큰이라 도구 결과 2건(`recall_memory`, `korea-weather___get_weather`)으로 약 25.9K토큰이 늘었습니다. 도구 결과 한 건의 상한은 `TOOL_RESULT_MAX_TOKENS = 10_000`이라 두 건이면 최대 약 20K가 되는데, 늘어난 양이 이보다 큽니다.
+   - 클라이언트로 나간 스트림의 `tool_result.data`는 8,000자로 잘린 값이라 모델이 본 입력과 같다고 볼 수 없습니다. 그래서 각 결과가 모델에 몇 토큰으로 들어갔는지는 이번 로그만으로 분해하지 못했습니다.
+   - 2회차 응답 생성에 약 6초가 걸렸고 이 구간이 cold start 이후에도 응답 시간을 좌우합니다. `recall_memory`가 반환하는 항목 수(`max_results`)와 결과 크기부터 확인하는 것이 순서입니다.
+
+### 한계
+
+- 측정은 로컬 앱 → 배포된 런타임 구성이고, 사용자 인증이 로컬 우회라 `use-vault`와 `agentic-work-context`가 로드되지 않았습니다. 실제 브라우저 요청과 같은 조건이 아닙니다.
+- 표의 구간 시간은 로그 시각 차이이며, 구간 사이의 겹침은 반영하지 않았습니다.
+- `conversation-map` 18초의 원인이 서브프로세스 기동 자체인지, 동시에 연결하는 다른 MCP와의 경합인지는 이번 측정만으로 구분하지 못했습니다. 로컬 단독 기동이 0.38초였다는 사실만 확인했습니다.
+- 개선1에 적었던 `HOST_FETCHED_SERVERS`와 `aws-documentation` 관련 과제는 이번 배포에 포함되지 않았습니다.
+
 ## 측정으로 남은 부작용
 
 - 로컬 DynamoDB(:8001)에 `coldstart-test` 사용자와 task 1건이 생겼습니다.
