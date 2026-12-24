@@ -44,7 +44,7 @@ _MESSAGES_BY_CREATED_INDEX = "task_id-created_at-index"
 # DynamoDB items are capped at 400 KB, but the messages table has an LSI that projects
 # ALL attributes and the limit applies to the item plus its index copy (~200 KB each).
 # 190 KB leaves ~10 KB for the other attributes and DynamoDB item overhead.
-_MAX_ITEM_PAYLOAD_BYTES = 190_000
+_MAX_ITEM_PAYLOAD_BYTES = 380_000
 
 _local = threading.local()
 _tables_ready = False
