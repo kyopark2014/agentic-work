@@ -2427,12 +2427,12 @@ def append_tool_guidance_to_prompt(
         {str(name).lower() for name in (mcp_servers or []) if name}
         & {"last30days", "last-30-days", "last_30_days"}
     )
-    if not mcp_servers and not extras and not last30days_selected:
+    if not mcp_servers and not extras and not last30days_selected and not memory_enabled:
         return system_prompt
 
     selected = {name.lower() for name in (mcp_servers or [])}
 
-    if "memory" in selected:
+    if memory_enabled:
         extras.append(skill.MEMORY_RECALL_GUIDANCE)
 
     parallel_tools: list[str] = []
@@ -2625,7 +2625,12 @@ async def create_agent(
 
     # builtin tools
     tools = langgraph_agent.get_builtin_tools()
-    logger.info(f"builtin_tools count: {len(tools)}")
+    if memory_enabled:
+        # In-process tool (was a stdio MCP server that cost ~30s of cold start).
+        import memory_tool
+
+        tools = tools + [memory_tool.recall_memory]
+    logger.info(f"builtin_tools count: {len(tools)} (memory_enabled={memory_enabled})")
         
     # mcp
     mcp_json = mcp_config.load_selected_config(mcp_servers)
@@ -2656,7 +2661,6 @@ async def create_agent(
     # Pass current user_id to per-user MCP servers via process env.
     scoped_user_id = user_id if user_id else "default"
     for server_name in (
-        "memory",
         "graph memory",
     ):
         params = server_params.get(server_name)
@@ -2833,6 +2837,7 @@ _active_agent_session = None
 _active_drive_authed = False
 _active_notion_authed = False
 _active_knowledge_graph = None
+_active_memory = None
 _cached_tools = None
 _cached_system_prompt = None
 _compiled_checkpointer = None
@@ -2877,7 +2882,7 @@ async def get_or_create_agent(
     """
     global app, agent_config, active_mcp_servers, active_skills, current_id
     global _active_agent_session, _active_drive_authed, _active_notion_authed
-    global _active_knowledge_graph, _cached_tools, _cached_system_prompt
+    global _active_knowledge_graph, _active_memory, _cached_tools, _cached_system_prompt
     global _compiled_checkpointer
 
     session_id = runtime_session_id or _checkpoint_session_id()
@@ -2898,6 +2903,7 @@ async def get_or_create_agent(
             and active_skills == skill_list
             and current_id == user_id
             and _active_knowledge_graph == knowledge_graph_enabled
+            and _active_memory == memory_enabled
             and (not drive_needed or _active_drive_authed == drive_authed)
             and (not notion_needed or _active_notion_authed == notion_authed)
         )
@@ -2935,6 +2941,7 @@ async def get_or_create_agent(
         _active_drive_authed = drive_authed if drive_needed else False
         _active_notion_authed = notion_authed if notion_needed else False
         _active_knowledge_graph = knowledge_graph_enabled
+        _active_memory = memory_enabled
 
         app, agent_config = await create_agent(mcp_servers, skill_list, runtime_session_id)
         configurable = (agent_config or {}).get("configurable") or {}

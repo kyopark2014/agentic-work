@@ -807,18 +807,9 @@ def load_config(mcp_type):
         }
 
     elif mcp_type == "memory":
-        return {
-            "mcpServers": {
-                "memory": {
-                    "command": "python",
-                    "args": [f"{workingDir}/mcp_server_memory.py"],
-                    "env": {
-                        "PYTHONPATH": workingDir,
-                        # AGENTCORE_USER_ID is injected at runtime in chat.create_agent()
-                    },
-                }
-            }
-        }
+        # Legacy selection saved in old tasks/settings. recall_memory is now an in-process
+        # tool gated by the Settings Memory toggle (memory_tool.py), not an MCP server.
+        return {}
 
     elif mcp_type == "graph memory":
         return {
