@@ -43,7 +43,8 @@ _MESSAGES_BY_CREATED_INDEX = "task_id-created_at-index"
 
 # DynamoDB items are capped at 400 KB, but the messages table has an LSI that projects
 # ALL attributes and the limit applies to the item plus its index copy (~200 KB each).
-_MAX_ITEM_PAYLOAD_BYTES = 180_000
+# 190 KB leaves ~10 KB for the other attributes and DynamoDB item overhead.
+_MAX_ITEM_PAYLOAD_BYTES = 190_000
 
 _local = threading.local()
 _tables_ready = False
@@ -366,9 +367,21 @@ def _fit_payload(
         return content, images_json, events_json
 
     try:
-        from application.tool_events_slim import slim_tool_events
+        from application.tool_events_slim import (
+            drop_mcp_apps_until_fit,
+            slim_tool_events,
+        )
 
-        events_json = json.dumps(slim_tool_events(tool_events), ensure_ascii=False)
+        slim = slim_tool_events(tool_events)
+        events_json = json.dumps(slim, ensure_ascii=False)
+        if size() > _MAX_ITEM_PAYLOAD_BYTES:
+            # Keep the timeline cards; drop the largest MCP App payloads first.
+            def fits(candidate: list[dict[str, Any]]) -> bool:
+                nonlocal events_json
+                events_json = json.dumps(candidate, ensure_ascii=False)
+                return size() <= _MAX_ITEM_PAYLOAD_BYTES
+
+            drop_mcp_apps_until_fit(slim, fits)
     except Exception:
         events_json = "[]"
     if size() > _MAX_ITEM_PAYLOAD_BYTES:

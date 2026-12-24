@@ -100,6 +100,33 @@ def slim_tool_events(events: list[dict[str, Any]] | None) -> list[dict[str, Any]
     return out
 
 
+def _approx_size(value: Any) -> int:
+    try:
+        return len(json.dumps(value, ensure_ascii=False, default=str).encode("utf-8"))
+    except (TypeError, ValueError):
+        return 0
+
+
+def drop_mcp_apps_until_fit(events: list[dict[str, Any]], fits: Any) -> None:
+    """Drop ``mcpApp`` from the largest events until ``fits(events)`` is true.
+
+    Mutates ``events`` in place. A dropped payload leaves ``mcpAppOmitted`` so the
+    UI can say the interactive view was not stored, while the tool card stays.
+    """
+    if fits(events):
+        return
+    candidates = sorted(
+        (e for e in events if isinstance(e, dict) and e.get("mcpApp")),
+        key=lambda e: _approx_size(e.get("mcpApp")),
+        reverse=True,
+    )
+    for event in candidates:
+        event.pop("mcpApp", None)
+        event["mcpAppOmitted"] = True
+        if fits(events):
+            return
+
+
 def slim_messages_for_api(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Copy messages with slimmed tool_events for HTTP responses."""
     out: list[dict[str, Any]] = []

@@ -46,6 +46,8 @@ export interface ToolEvent {
   data?: string;
   /** MCP Apps UI payload (html + initial tool result). */
   mcpApp?: McpAppPayload;
+  /** Set by the server when the stored message was too large to keep the MCP App view. */
+  mcpAppOmitted?: boolean;
   /**
    * Client-side receive time (ms since epoch), set while streaming only.
    * Used to show how long a tool call took; not persisted, so it is absent

@@ -214,6 +214,11 @@ function TimelineRow({ step, live }: { step: TimelineStep; live: boolean }) {
               <pre>{formatToolInput(step.call.input)}</pre>
             </>
           ) : null}
+          {step.result?.mcpAppOmitted ? (
+            <div className="tool-timeline-body-title">
+              저장 용량 제한으로 UI 화면은 저장되지 않았습니다. 결과 텍스트만 표시합니다.
+            </div>
+          ) : null}
           {step.result ? (
             <>
               <div className="tool-timeline-body-title">결과</div>
