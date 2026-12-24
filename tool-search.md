@@ -167,14 +167,14 @@ tool_search.py (신규)
 
 1. `call_model`에서 tool 개수와 직렬화 크기를 로그로 남깁니다. 실측 없이는 임계치를 정할 수 없습니다.
 2. `tool_search.py`를 추가합니다 (partition, search_tools, 이력 복원). 단위 테스트를 함께 작성합니다.
-3. `chat.py`에서 partition을 연결하고 `call_model`에서 부분집합만 bind합니다. 설정 토글은 기본값을 꺼짐으로 둡니다.
+3. `chat.py`에서 partition을 연결하고 `call_model`에서 부분집합만 bind합니다. 설정 토글은 기본값을 켜짐으로 두고, 임계치로 작은 구성에서는 적용되지 않게 합니다.
 4. 서버를 많이 켠 시나리오에서 입력 토큰, 지연 시간, 캐시 적중률을 켠 경우와 끈 경우로 비교합니다.
 
 임계치(지연 대상 서버 기준 tool 수, 활성화 기준)는 1번의 실측 후에 정합니다.
 
 ## 6. 구현 현황
 
-클라이언트 측 Tool Search를 구현했습니다. **기본값은 꺼짐**입니다.
+클라이언트 측 Tool Search를 구현했습니다. **기본값은 켜짐**이며, 지연 대상 tool이 임계치 미만이면 적용되지 않습니다.
 
 | 파일 | 내용 |
 |---|---|
@@ -187,10 +187,10 @@ tool_search.py (신규)
 
 | 환경 변수 | 기본값 | 의미 |
 |---|---|---|
-| `TOOL_SEARCH_ENABLED` | `0` | `1`이면 활성화 |
+| `TOOL_SEARCH_ENABLED` | `1` | `0`이면 끔 |
 | `TOOL_SEARCH_MIN_DEFERRED` | `15` | 지연 대상 tool이 이 값 이상일 때만 실제로 적용 |
 
-꺼져 있거나 임계치 미만이면 기존 동작과 완전히 같습니다. 어느 쪽이든 `create_agent`가 tool 개수와 직렬화 크기를 로그로 남깁니다 (`tool_search: total=… core=… deferred=… (core≈… chars, deferred≈… chars)`). 이 로그가 작업 순서 1번의 실측 역할을 합니다.
+끄거나 임계치 미만이면 기존 동작과 완전히 같습니다. 어느 쪽이든 `create_agent`가 tool 개수와 직렬화 크기를 로그로 남깁니다 (`tool_search: total=… core=… deferred=… (core≈… chars, deferred≈… chars)`). 이 로그가 작업 순서 1번의 실측 역할을 합니다.
 
 ### 동작
 
@@ -274,3 +274,8 @@ tool_search.py (신규)
 - **조건부 개선:** 비용 절감은 로드가 적고 이른 짧은 대화에서만 큽니다. 최악의 경우 오히려 늘 수 있습니다.
 - **근거 없음:** 정확도와 지연 시간은 아직 측정하지 않았습니다.
 - 따라서 이 기능의 주된 이득은 비용보다 **context 여유와 tool 선택 정확도**로 보는 것이 맞습니다. 실제 서버 구성으로 `search_tools` 흐름 전체를 돌려 로드 횟수와 지연 시간까지 재는 것이 다음 단계입니다.
+
+## 다운로드 링크 유효시간 설정
+
+`upload_file_to_s3`가 돌려주는 Download URL은 더 이상 `Expires in`을 응답에 넣지 않습니다. 사용자가 클릭하는 링크는 앱의 `/api/artifacts/download/...`가 클릭 시점에 다시 서명하기 때문입니다.
+유효시간은 `config.json`의 `artifact_download_expires_seconds`(초, 60 이상, 기본 43200=12시간)로 서버에서 바꿀 수 있고, 앱과 runtime이 같은 키를 읽습니다. 임시 자격증명 남은 수명이 더 짧으면 그 값으로 제한됩니다. 프롬프트에는 유효시간을 고정하지 않습니다.

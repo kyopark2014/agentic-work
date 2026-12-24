@@ -1404,11 +1404,11 @@ Bedrock 실호출로 측정한 값입니다(tool 58개 합성 구성, core 12 + 
 
 #### 켜는 방법
 
-**기본값은 꺼짐**입니다. 꺼져 있거나 지연 tool이 임계치 미만이면 기존 동작과 완전히 같습니다.
+**기본값은 켜짐**이지만, 지연 대상 tool이 임계치 미만이면 적용되지 않아 기존 동작과 완전히 같습니다. 서버를 적게 켠 요청은 영향을 받지 않고, 서버를 많이 켠 요청에서만 동작합니다. `TOOL_SEARCH_ENABLED=0`으로 끌 수 있습니다.
 
 | 환경 변수 | 기본값 | 의미 |
 |---|---|---|
-| `TOOL_SEARCH_ENABLED` | `0` | `1`이면 활성화 |
+| `TOOL_SEARCH_ENABLED` | `1` | `0`이면 끔 |
 | `TOOL_SEARCH_MIN_DEFERRED` | `15` | 지연 tool이 이 값 이상일 때만 적용 |
 
 켜기 전에도 `create_agent`가 `tool_search: total=… core=… deferred=… (core≈… chars, deferred≈… chars)` 로그로 tool 개수와 직렬화 크기를 남기므로, 이 값을 보고 임계치를 정할 수 있습니다.

@@ -493,7 +493,7 @@ SKILL_SYSTEM_PROMPT = (
     "4. 결과 파일이 있으면 upload_file_to_s3로 업로드하여 URL을 제공한다 "
     "채팅에 보이는 이미지(.png/.jpg/.gif/.webp)도 Download URL을 ![설명](url)에 넣는다.\n"
     "5. 최종 결과를 사용자에게 전달한다\n\n"
-    "다운로드 유효시간은 upload_file_to_s3 결과의 Expires in 값을 그대로 안내합니다(임의로 바꾸지 않는다).\n"
+    "다운로드 링크의 유효시간은 임의로 안내하지 않습니다(링크는 클릭할 때마다 새로 발급됩니다).\n"
 )
 
 # Injected only when the Settings Memory toggle is on (see chat.append_tool_guidance_to_prompt).

@@ -1376,6 +1376,22 @@ s3_bucket = config.get('s3_bucket')
 s3_prefix = "docs"
 s3_image_prefix = "images"
 sharing_url = config.get('sharing_url', '')
+
+# Download link lifetime in seconds. Single source of truth for the app's
+# /api/artifacts/download redirect; the agent runtime reads the same
+# ``artifact_download_expires_seconds`` key from its own config.json.
+DEFAULT_ARTIFACT_DOWNLOAD_EXPIRES_SECONDS = 12 * 3600
+
+
+def artifact_download_expires_seconds() -> int:
+    """Configured lifetime of artifact download links, in seconds (min 60)."""
+    raw = config.get("artifact_download_expires_seconds")
+    try:
+        value = int(raw)
+    except (TypeError, ValueError):
+        return DEFAULT_ARTIFACT_DOWNLOAD_EXPIRES_SECONDS
+    return value if value >= 60 else DEFAULT_ARTIFACT_DOWNLOAD_EXPIRES_SECONDS
+
 knowledge_base_id = config.get('knowledge_base_id')
 data_source_id = config.get('data_source_id')
 
@@ -1625,9 +1641,13 @@ def generate_artifact_presigned_get(
     s3_key: str,
     file_name: str | None = None,
     *,
-    expires_in: int = 12 * 3600,
+    expires_in: int | None = None,
 ) -> str | None:
-    """Return a browser GET URL for an artifact object, or None if signing fails."""
+    """Return a browser GET URL for an artifact object, or None if signing fails.
+
+    ``expires_in`` defaults to the configured ``artifact_download_expires_seconds``
+    and is still capped by the remaining lifetime of temporary credentials.
+    """
     key = (s3_key or "").lstrip("/")
     bucket = s3_bucket
     if not bucket or not key:
@@ -1635,7 +1655,10 @@ def generate_artifact_presigned_get(
     name = (file_name or os.path.basename(key) or "download").replace('"', "").replace("\r", "").replace("\n", "")
     ascii_name = name.encode("ascii", "ignore").decode("ascii").strip(" .") or "download"
     disposition = f"attachment; filename=\"{ascii_name}\"; filename*=UTF-8''{quote(name)}"
-    expires = max(60, int(expires_in))
+    expires = max(
+        60,
+        int(expires_in if expires_in is not None else artifact_download_expires_seconds()),
+    )
     try:
         client = _s3_client_for_presign()
         creds = client._request_signer._credentials

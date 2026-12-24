@@ -196,7 +196,23 @@ def _public_url_for_key(key: str) -> str:
     return f"{base}/{quoted}"
 
 
-_ARTIFACT_PRESIGN_GET_EXPIRES = 12 * 3600  # 12h; capped by IAM role temp-cred lifetime
+_DEFAULT_ARTIFACT_PRESIGN_GET_EXPIRES = 12 * 3600
+
+
+def _configured_download_expires_seconds() -> int:
+    """Download link lifetime (s) from ``artifact_download_expires_seconds`` in config.json.
+
+    Same key the web app reads for /api/artifacts/download, so the lifetime is
+    changed in one place. Still capped by the temporary credential lifetime.
+    """
+    try:
+        value = int(config.get("artifact_download_expires_seconds"))
+    except (TypeError, ValueError):
+        return _DEFAULT_ARTIFACT_PRESIGN_GET_EXPIRES
+    return value if value >= 60 else _DEFAULT_ARTIFACT_PRESIGN_GET_EXPIRES
+
+
+_ARTIFACT_PRESIGN_GET_EXPIRES = _configured_download_expires_seconds()
 _ARTIFACT_S3_HEAD_TIMEOUT_SEC = 10.0
 _ARTIFACT_S3_HEAD_INTERVAL_SEC = 0.25
 
@@ -315,31 +331,6 @@ def _content_disposition_attachment(file_name: str) -> str:
     raw = (file_name or "download").replace('"', "").replace("\r", "").replace("\n", "")
     ascii_name = raw.encode("ascii", "ignore").decode("ascii").strip(" .") or "download"
     return f"attachment; filename=\"{ascii_name}\"; filename*=UTF-8''{quote(raw)}"
-
-
-def _presigned_url_expires_seconds(url: str) -> int | None:
-    """Actual lifetime in seconds of a presigned URL (its X-Amz-Expires), or None."""
-    try:
-        from urllib.parse import parse_qs, urlparse
-
-        values = parse_qs(urlparse(url).query).get("X-Amz-Expires")
-        return int(values[0]) if values else None
-    except (ValueError, TypeError, IndexError):
-        return None
-
-
-def _format_expires_in(seconds: int) -> str:
-    """Human-readable duration, e.g. '12시간', '17분', '1시간 30분'."""
-    seconds = max(0, int(seconds))
-    hours, rem = divmod(seconds, 3600)
-    minutes = rem // 60
-    if hours and minutes:
-        return f"{hours}시간 {minutes}분"
-    if hours:
-        return f"{hours}시간"
-    if minutes:
-        return f"{minutes}분"
-    return f"{seconds}초"
 
 
 def _presigned_get_url_for_key(
@@ -1313,11 +1304,9 @@ def upload_file_to_s3(filepath: str) -> str:
 
     Returns:
         The Download URL (a short-lived presigned URL for the file's session
-        object) and an "Expires in" line with its actual validity, or an error.
-        The validity can be shorter than 12 hours because it is capped by the
-        remaining lifetime of the temporary credentials that signed the URL.
-        Put that Download URL in the final reply and state the Expires in value.
-        Do not substitute a CloudFront URL.
+        object), or an error. Put that Download URL in the final reply. Do not
+        state how long the link stays valid; the app re-issues a fresh link on
+        each click. Do not substitute a CloudFront URL.
     """
     logger.info(f"###### upload_file_to_s3: {filepath} ######")
     try:
@@ -1328,15 +1317,6 @@ def upload_file_to_s3(filepath: str) -> str:
         lines = ["Upload complete."]
         if download_url:
             lines.append(f"Download: {download_url}")
-            expires_sec = _presigned_url_expires_seconds(download_url)
-            if expires_sec is not None:
-                lines.append(
-                    f"Expires in: {_format_expires_in(expires_sec)} ({expires_sec} seconds)"
-                )
-                lines.append(
-                    "When you tell the user how long the link is valid, use exactly "
-                    "this Expires in value. Do not state a different duration."
-                )
             lines.append(
                 "This Download URL is a presigned URL for the file. "
                 "Put it in the final reply as the file link. "
