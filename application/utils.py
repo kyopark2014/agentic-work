@@ -882,7 +882,9 @@ def get_user_settings_path(user_id: str | None) -> str:
 # MCP names that were renamed; saved selections are migrated on load.
 _MCP_RENAMES = {"wiki": "llm-wiki"}
 # Removed MCPs are dropped from saved selections.
-_MCP_REMOVED = {"knowledge base", "kb-retriever", "kb_retriever"}
+# "memory" is no longer an MCP server: recall_memory is a built-in tool gated by
+# the Settings Memory toggle (memory_enabled), so a saved "memory" selection is dropped.
+_MCP_REMOVED = {"knowledge base", "kb-retriever", "kb_retriever", "memory"}
 
 
 def _normalize_mcp_list(value: object) -> list[str]:
