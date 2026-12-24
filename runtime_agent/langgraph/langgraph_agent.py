@@ -317,6 +317,31 @@ def _content_disposition_attachment(file_name: str) -> str:
     return f"attachment; filename=\"{ascii_name}\"; filename*=UTF-8''{quote(raw)}"
 
 
+def _presigned_url_expires_seconds(url: str) -> int | None:
+    """Actual lifetime in seconds of a presigned URL (its X-Amz-Expires), or None."""
+    try:
+        from urllib.parse import parse_qs, urlparse
+
+        values = parse_qs(urlparse(url).query).get("X-Amz-Expires")
+        return int(values[0]) if values else None
+    except (ValueError, TypeError, IndexError):
+        return None
+
+
+def _format_expires_in(seconds: int) -> str:
+    """Human-readable duration, e.g. '12시간', '17분', '1시간 30분'."""
+    seconds = max(0, int(seconds))
+    hours, rem = divmod(seconds, 3600)
+    minutes = rem // 60
+    if hours and minutes:
+        return f"{hours}시간 {minutes}분"
+    if hours:
+        return f"{hours}시간"
+    if minutes:
+        return f"{minutes}분"
+    return f"{seconds}초"
+
+
 def _presigned_get_url_for_key(
     key: str,
     *,
@@ -1288,8 +1313,11 @@ def upload_file_to_s3(filepath: str) -> str:
 
     Returns:
         The Download URL (a short-lived presigned URL for the file's session
-        object), or an error.
-        Put that Download URL in the final reply. Do not substitute a CloudFront URL.
+        object) and an "Expires in" line with its actual validity, or an error.
+        The validity can be shorter than 12 hours because it is capped by the
+        remaining lifetime of the temporary credentials that signed the URL.
+        Put that Download URL in the final reply and state the Expires in value.
+        Do not substitute a CloudFront URL.
     """
     logger.info(f"###### upload_file_to_s3: {filepath} ######")
     try:
@@ -1300,6 +1328,15 @@ def upload_file_to_s3(filepath: str) -> str:
         lines = ["Upload complete."]
         if download_url:
             lines.append(f"Download: {download_url}")
+            expires_sec = _presigned_url_expires_seconds(download_url)
+            if expires_sec is not None:
+                lines.append(
+                    f"Expires in: {_format_expires_in(expires_sec)} ({expires_sec} seconds)"
+                )
+                lines.append(
+                    "When you tell the user how long the link is valid, use exactly "
+                    "this Expires in value. Do not state a different duration."
+                )
             lines.append(
                 "This Download URL is a presigned URL for the file. "
                 "Put it in the final reply as the file link. "
