@@ -166,6 +166,9 @@ class ChatStreamService:
                     existing.get("type") == mapped["type"]
                     and existing.get("toolUseId") == tool_use_id
                 ):
+                    # Same call seen again (args filled in): keep the first time.
+                    if existing.get("receivedAt"):
+                        mapped["receivedAt"] = existing["receivedAt"]
                     tool_events[i] = mapped
                     return
             if mapped["type"] == "tool":
@@ -181,6 +184,8 @@ class ChatStreamService:
                             and existing.get("tool") == tool_name
                             and (not existing_id or existing_id == tool_name)
                         ):
+                            if existing.get("receivedAt"):
+                                mapped["receivedAt"] = existing["receivedAt"]
                             if mapped.get("toolUseId") and mapped["toolUseId"] != tool_name:
                                 tool_events[i] = mapped
                             else:
@@ -196,6 +201,11 @@ class ChatStreamService:
     ) -> list[dict[str, Any]]:
         events_to_emit = [mapped]
         tool_use_id = mapped.get("toolUseId")
+
+        # Stamp when the server first saw this call/result so the duration shown in
+        # the timeline survives a refresh (events are stored with the message).
+        if mapped["type"] in ("tool", "tool_result") and "receivedAt" not in mapped:
+            mapped["receivedAt"] = int(time.time() * 1000)
 
         if mapped["type"] == "tool":
             tool_meta[tool_use_id] = {
