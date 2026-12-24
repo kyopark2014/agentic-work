@@ -722,6 +722,9 @@ runtime_agent/langgraph/
 ├── chat.py                 # LLM 빌드(Bedrock/Mantle), MCP 클라이언트, AsyncSqliteSaver checkpoint (working + persist)
 ├── info.py                 # Runtime 모델 ID·리전·mantle_api 매핑 (application/info.py와 동일)
 ├── skill.py                # SkillManager, get_skill_instructions 도구
+├── memory_tool.py          # 내장 @tool recall_memory (Memory 토글이 켜져 있을 때만 등록)
+├── mcp_memory.py           # recall_memory 구현: AgentCore Memory retrieve/list/get, namespace 소유 검사
+├── agentcore_memory.py     # memory_id·actor_id 해석, strategy, event 저장
 ├── mcp_config.py           # 선택된 MCP → stdio subprocess / Gateway URL 매핑
 ├── mcp_server_trade_info.py
 ├── trade_info.py           # trade info 데이터 로더
@@ -751,11 +754,13 @@ runtime_agent/langgraph/
 | **엔트리포인트** | `agent.py` | AgentCore 요청 수신 → `chat.update`로 모델·user_id 반영 → `langgraph_agent` 실행 |
 | **추론·메모리** | `langgraph_agent.py`, `chat.py` | StateGraph agent/tool 루프, Bedrock·Mantle LLM, working `/tmp` + persistent `/mnt/workspace/checkpoints/` checkpoint |
 | **MCP** | `mcp_config.py`, `mcp_server_*.py` | UI에서 선택된 MCP를 stdio subprocess 또는 AgentCore Gateway로 기동 |
+| **Memory** | `memory_tool.py`, `mcp_memory.py`, `agentcore_memory.py` | 에이전트 프로세스 안의 `recall_memory` 도구(MCP 아님). 토글이 켜져 있을 때만 등록 |
 | **Skill** | `skill.py`, `skills/` | `SKILL.md` 기반 지침. `get_skill_instructions` 도구로 로드 |
 | **인증·모델** | `agentcore_sigv4_auth.py`, `bedrock_data_retention.py`, `info.py` | Gateway SigV4, Mantle bearer token, 모델 프로필 |
 | **설정·배포** | `utils.py`, `installer.py`, `config.json` | AWS 리소스 연동, Secrets Manager, Runtime/IAM 배포 |
 
-**MCP 목록 (`mcp.list`)**: aws document, trade info, websearch, web_fetch, tavily, notion, memory
+**MCP 목록 (`mcp.list`)**: aws document, trade info, websearch, web_fetch, tavily, notion, …  
+(`memory`는 더 이상 MCP가 아닙니다. Settings의 Memory 토글이 켜져 있을 때 등록되는 내장 도구입니다. 아래 [Memory](#memory) 참고)
 
 **Skill 목록 (`skills.list`)**: docx, pdf, pptx, xlsx, skill-creator, seoul-subway, korea-weather, my-schedule, myslide, qa-adviser, …  
 (vault는 로컬 skill이 아니라 **use-vault MCP + Skills over MCP** — `skills-over-mcp.md` 참고)
@@ -1346,6 +1351,35 @@ python test_prompt_caching.py                                          # Claude
 python test_prompt_caching.py --model-id openai.gpt-5.6-sol --region us-east-2  # GPT
 ```
 
+### Cold start
+
+새 세션의 첫 요청은 AgentCore Runtime이 agent와 MCP 서버를 처음부터 구성하기 때문에 이후 요청보다 느립니다. 로컬 웹 서버에서 첫 요청을 보내고 Runtime의 CloudWatch 로그 타임스탬프로 구간을 나눠 병목을 찾았습니다. 전체 분석은 [coldstart_analysis.md](./coldstart_analysis.md)를 참고하세요.
+
+**측정 (UTC 2026-12-23)**: 같은 task에서 첫 요청 21.0초, 두 번째 요청 3.5초. LLM 호출은 약 2.7초이고 나머지가 microVM 기동과 agent/MCP 구성이었습니다. 브라우저에서 보낸 실제 요청(MCP 4개 선택)은 런타임 수신부터 최종 응답까지 약 59초였고, 첫 LLM 호출 전까지(cold start)가 약 43초였습니다. 그중 `memory` stdio 서버 하나가 약 31초였습니다.
+
+| 병목 | 원인 | 조치 |
+|------|------|------|
+| `memory` stdio MCP 서버 (약 31초) | 별도 파이썬 프로세스를 띄우고 `boto3`·`bedrock_agentcore`를 다시 import | 에이전트 프로세스 안의 `@tool`로 변경. Memory 토글이 켜져 있을 때만 등록 ([Memory](#memory)) |
+| gateway의 MCP App UI 읽기 (약 5.6초) | 같은 `ui://…` 리소스를 도구마다 순차적으로 3번 읽음 | URI별로 한 번만 읽고, 서로 다른 URI는 `asyncio.gather`로 동시에 읽음 ([mcp_apps_host.py](./runtime_agent/langgraph/mcp_apps_host.py)) |
+| 사용자 workspace 디렉터리 확인 (약 1.1초) | `/mnt/workspace`(S3 Files)에서 같은 디렉터리를 `langgraph_agent`와 `skill`이 각각 `makedirs` | 한 번 만든 경로는 프로세스 안에서 기억 ([utils.py](./runtime_agent/langgraph/utils.py) `_ensure_dir_once`) |
+| skill 탐색 | `SkillManager` 생성자가 `SKILLS_DIR`를 스캔한 직후 같은 디렉터리를 한 번 더 스캔 | 중복 호출 제거 ([skill.py](./runtime_agent/langgraph/skill.py)) |
+
+**구간별 시간 (첫 요청, MCP 4개)**
+
+| 구간 | 소요 |
+|------|------|
+| 요청 수신 → agent 구성 시작 | 약 4초 (workspace 확인 포함) |
+| 자격 증명·체크포인트 조회(S3, 새 세션은 404)·SQLite·내장 도구 | 약 6초 |
+| MCP 서버 기동 | 원격 MCP는 4~6초, **stdio 서버는 31초**였음 |
+| LLM 호출 | 도구 선택 약 3초, 최종 답변 약 8초 |
+
+**알아둘 점**
+
+- 체크포인트는 로컬 `/tmp`에 있으면 그것을 쓰고, 없을 때만 S3에서 받습니다. 새 microVM의 새 세션은 S3에도 없어 404가 나지만 오류가 아니며 약 0.2초입니다.
+- 위 개선 중 일부는 배포 후 재측정하지 않았습니다. 새 이미지로 처음 띄운 요청은 디스크·CPU 구간이 평소보다 느려 50.7초가 나왔기 때문에(원인 미확인), 효과는 같은 이미지로 새 세션을 여러 번 재서 확인해야 합니다.
+- `HOST_FETCHED_SERVERS`에 `agent-gateway`를 추가하면 gateway 경유 UI 읽기를 아예 건너뛸 수 있지만, 웹 호스트가 gateway 리소스를 읽는 경로가 없어서 현재는 적용하지 않았습니다.
+- 남은 stdio MCP(`graph memory`, `aws document` 등)도 같은 기동 비용이 있습니다. 가능하면 원격 MCP나 내장 도구로 옮기는 편이 cold start에 유리합니다.
+
 ### Memory
 
 [AgentCore Memory](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/memory-getting-started.html)로 **단기(event) / 장기(strategy 추출 레코드)** 를 관리합니다. LangGraph **Session Storage(checkpointer)** 가 태스크별 대화 이력을 SQLite에 유지하는 것과 역할이 다릅니다. Memory는 슬라이딩 윈도우처럼 context에 항상 넣지 않고, Agent가 필요할 때 MCP로 조회해 씁니다.
@@ -1355,20 +1389,20 @@ python test_prompt_caching.py --model-id openai.gpt-5.6-sol --region us-east-2  
 | 목적 | 같은 `runtimeSessionId`의 대화 turn 유지 | 사용자 선호·장기 선호 저장/검색 |
 | 저장소 | SQLite (`/mnt/workspace` 또는 `/tmp`) | Bedrock AgentCore Memory API |
 | UI | 태스크(세션) 단위 | 사이드바 **Memory** 토글 (`memory_enabled`) |
-| 조회 | checkpointer가 자동 복원 | MCP `recall_memory` (retrieve / list / get) |
+| 조회 | checkpointer가 자동 복원 | 내장 도구 `recall_memory` (retrieve / list / get) |
 
 #### 동작 흐름
 
 1. 루트 [installer.py](./installer.py)가 Memory 실행 역할·Memory 리소스를 만들고 `memory_id` / `agentcore_memory_role`을 `application/config.json`·Runtime `config.json`에 기록합니다.
 2. Web UI에서 태스크의 Memory를 켜면 `memory_enabled=true`가 AgentCore Runtime payload로 전달됩니다 ([application/agentcore_client.py](./application/agentcore_client.py)).
-3. [runtime_agent/langgraph/agent.py](./runtime_agent/langgraph/agent.py)는 Memory가 켜져 있으면 MCP 목록에 `memory`를 넣고, 응답 후 `chat.save_to_memory(query, result)`로 event를 저장합니다.
+3. [runtime_agent/langgraph/chat.py](./runtime_agent/langgraph/chat.py)의 `create_agent()`는 Memory가 켜져 있을 때만 내장 도구 `recall_memory`를 등록하고, [agent.py](./runtime_agent/langgraph/agent.py)는 응답 후 `chat.save_to_memory(query, result)`로 event를 저장합니다.
 4. Agent는 대화 중 `recall_memory` 도구로 namespace `/users/{actorId}/preferences` 등에서 의미 검색·목록·단건 조회를 합니다.
 
 ```mermaid
 flowchart LR
   UI["Sidebar memory_enabled"] --> Client["agentcore_client.run_agent"]
   Client --> Runtime["agent.py"]
-  Runtime -->|"memory MCP"| Recall["mcp_server_memory.recall_memory"]
+  Runtime -->|"memory_enabled일 때 내장 도구"| Recall["memory_tool.recall_memory"]
   Runtime -->|"응답 후"| Save["chat.save_to_memory"]
   Save --> STM["create_event USER/ASSISTANT"]
   STM --> LTM["customMemoryStrategy 추출"]
@@ -1410,7 +1444,7 @@ memory_client.create_event(
 
 사용자별 `memory_id` / `actor_id` / `session_id` / `namespace`는 `load_memory_variables(user_id)`가 `user_{user_id}.json`·`config.json`에서 읽고, 없으면 기존 Memory 조회 또는 생성합니다. `actor_id`는 항상 애플리케이션 `user_id`입니다.
 
-Short-term의 raw event는 `ListEvents` / `GetEvent`로 조회할 수 있습니다. 이 프로젝트의 Memory MCP(`recall_memory`)는 long-term **memory record** 조회에 초점을 둡니다.
+Short-term의 raw event는 `ListEvents` / `GetEvent`로 조회할 수 있습니다. 이 프로젝트의 Memory 도구(`recall_memory`)는 long-term **memory record** 조회에 초점을 둡니다.
 
 #### Short-term → Long-term 변환
 
@@ -1470,7 +1504,7 @@ memory_id (예: agentic_work-…)
   └── Semantic        → /users/{actorId}/facts
 ```
 
-`memory_execution_role`이 strategy용 Bedrock 모델(`InvokeModel`)을 호출합니다. `initiate_memory()`는 빠진 strategy가 있으면 `create_strategy_if_not_exists(memory_id)`로 추가합니다. 추출 결과는 위 namespace에 쌓이고, MCP `recall_memory`의 `retrieve` / `list`가 strategy namespace를 포맷해 검색합니다.
+`memory_execution_role`이 strategy용 Bedrock 모델(`InvokeModel`)을 호출합니다. `initiate_memory()`는 빠진 strategy가 있으면 `create_strategy_if_not_exists(memory_id)`로 추가합니다. 추출 결과는 위 namespace에 쌓이고, 내장 도구 `recall_memory`의 `retrieve` / `list`가 strategy namespace를 포맷해 검색합니다.
 
 Long-term 조회가 잘 되려면:
 
@@ -1487,23 +1521,28 @@ Long-term 조회가 잘 되려면:
 - 과거 구현처럼 actor마다 strategy를 만들면 6명에서 막히고, 신규 사용자는 short-term(`CreateEvent`)만 되고 long-term 추출·`recall_memory`가 비게 됩니다.
 - **기존 Memory 마이그레이션**: actor 이름 strategy가 6개까지 채워진 경우, 미사용 strategy를 삭제한 뒤 Runtime을 재기동하면 `create_strategy_if_not_exists`가 `UserPreference` / `Summary` / `Semantic`을 추가합니다. 리터럴 `/users/<old_actor>`에 있던 과거 record는 그대로이며, 신규 추출부터 템플릿 경로로 쌓입니다.
 
-#### MCP `recall_memory`
+#### 내장 도구 `recall_memory`
+
+`recall_memory`는 MCP 서버가 아니라 에이전트 프로세스 안에서 실행되는 LangChain `@tool`입니다. 예전 stdio MCP 서버는 별도 파이썬 프로세스를 띄우고 `boto3`/`bedrock_agentcore`를 다시 import해서 cold start에 약 30초를 더했습니다.
 
 | 파일 | 역할 |
 |------|------|
-| [mcp_server_memory.py](./runtime_agent/langgraph/mcp_server_memory.py) | MCPServer 도구 `recall_memory` (stdio) |
-| [mcp_memory.py](./runtime_agent/langgraph/mcp_memory.py) | `retrieve` / `list` / `get` → Bedrock AgentCore Data Plane |
-| [mcp_config.py](./runtime_agent/langgraph/mcp_config.py) | `mcp_type == "memory"` → `mcp_server_memory.py` |
-| [mcp.list](./runtime_agent/langgraph/mcp.list) | UI에서 선택 가능한 MCP에 `memory` 포함 |
+| [memory_tool.py](./runtime_agent/langgraph/memory_tool.py) | `@tool recall_memory`. 사용자는 인자가 아니라 요청 컨텍스트에서 읽음 |
+| [mcp_memory.py](./runtime_agent/langgraph/mcp_memory.py) | `retrieve` / `list` / `get` → Bedrock AgentCore Data Plane, namespace 소유 검사 |
+| [chat.py](./runtime_agent/langgraph/chat.py) | `memory_enabled`일 때만 도구와 `MEMORY_RECALL_GUIDANCE` 등록, 에이전트 캐시 키에 포함 |
 
-`create_agent()`는 memory MCP 프로세스 env에 `AGENTCORE_USER_ID`를 넣어 사용자 격리합니다. `memory_enabled`이면 UI에서 MCP를 고르지 않아도 Runtime이 `memory` MCP를 자동 첨부합니다.
+- **등록 조건**: Settings의 Memory 체크박스(`memory_enabled`)가 켜져 있을 때만 도구가 등록됩니다. 꺼져 있으면 조회도 저장도 하지 않습니다. 더 이상 MCP 목록에서 선택하는 항목이 아닙니다(`mcp.list`에서 제거, 이전에 저장된 `memory` 선택은 무시됨).
+- **사용자 격리**: 도구 인자에 사용자 ID가 없고, 웹 계층이 인증해 서명 토큰으로 전달한 값(`identity_tool_interceptor.get_current_user_id()`)만 사용합니다. 값이 없거나 `default`이면 거절합니다(fail closed). 모델이 `user_id` 같은 인자를 넘겨도 스키마에 없어 무시됩니다.
+- **memory_id**: 에이전트의 `config.json`(`memory_id`) 값을 그대로 씁니다. 프로젝트별 store 분리가 유지됩니다.
+- 블로킹 boto3 호출은 `asyncio.to_thread`로 실행해 이벤트 루프를 막지 않습니다.
 
 ```python
-# runtime_agent/langgraph/agent.py
-if chat.memory_enabled and "memory" not in mcp_servers:
-    mcp_servers = list(mcp_servers) + ["memory"]
+# runtime_agent/langgraph/chat.py — create_agent()
+tools = langgraph_agent.get_builtin_tools()
+if memory_enabled:
+    tools = tools + [memory_tool.recall_memory]
 
-# 응답 후
+# runtime_agent/langgraph/agent.py — 응답 후
 if chat.memory_enabled:
     chat.save_to_memory(query, result_text)
 ```
