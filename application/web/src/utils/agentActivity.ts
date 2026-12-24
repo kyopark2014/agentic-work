@@ -62,6 +62,56 @@ export function bareToolName(tool: string | undefined): string {
 }
 
 /** Server part of a `{server}___{tool}` name, if any. */
+export type ToolIconKind =
+  | "web"
+  | "search"
+  | "file-read"
+  | "file-write"
+  | "terminal"
+  | "code"
+  | "upload"
+  | "note"
+  | "memory"
+  | "clock"
+  | "image"
+  | "load"
+  | "generic";
+
+const TOOL_ICON: Record<string, ToolIconKind> = {
+  web_fetch: "web",
+  get_markdown: "web",
+  get_markdown_summary: "web",
+  get_raw_text: "web",
+  get_rendered_html: "web",
+  tavily_search: "search",
+  tavily_web_search: "search",
+  web_search: "search",
+  websearch: "search",
+  grep: "search",
+  wiki_search: "search",
+  recall_wiki: "search",
+  vault_search: "search",
+  read_file: "file-read",
+  get_skill_instructions: "file-read",
+  write_file: "file-write",
+  bash: "terminal",
+  execute_code: "code",
+  upload_file_to_s3: "upload",
+  vault_upload: "upload",
+  recall_memory: "memory",
+  get_current_time: "clock",
+  view_image: "image",
+  search_tools: "load",
+};
+
+/** Icon category for a tool call (falls back to the wrench). */
+export function toolIconKind(tool: string | undefined): ToolIconKind {
+  const name = bareToolName(tool);
+  if (TOOL_ICON[name]) return TOOL_ICON[name];
+  if (name.startsWith("vault_")) return "note";
+  return "generic";
+}
+
 export function serverFromToolName(tool: string | undefined): string | undefined {
   const name = (tool ?? "").trim();
   const at = name.lastIndexOf("___");

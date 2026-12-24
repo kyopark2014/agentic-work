@@ -4,10 +4,12 @@ import {
   bareToolName,
   countResultLines,
   formatDuration,
+  type ToolIconKind,
   progressForTool,
   serverFromToolName,
   targetForEvent,
   toDoneLabel,
+  toolIconKind,
 } from "../utils/agentActivity";
 import { McpAppFrame } from "./McpAppFrame";
 import {
@@ -95,26 +97,56 @@ function stepServer(step: TimelineStep): string | undefined {
   return base.mcpServer ?? serverFromToolName(base.tool);
 }
 
-function StepIcon({ kind }: { kind: "skill" | "tool" }) {
-  return kind === "skill" ? (
+const ICON_PATHS: Record<ToolIconKind, string[]> = {
+  web: [
+    "M8 1.8a6.2 6.2 0 1 0 0 12.4A6.2 6.2 0 0 0 8 1.8z",
+    "M1.9 8h12.2",
+    "M8 1.8c1.8 1.7 2.7 3.8 2.7 6.2S9.8 12.5 8 14.2C6.2 12.5 5.3 10.4 5.3 8S6.2 3.5 8 1.8z",
+  ],
+  search: ["M7 2.2a4.8 4.8 0 1 0 0 9.6 4.8 4.8 0 0 0 0-9.6z", "M10.6 10.6l3.4 3.4"],
+  "file-read": [
+    "M4 1.8h5l3.2 3.2v9.2H4z",
+    "M9 1.8V5h3.2",
+    "M6 8.2h4.2M6 10.6h4.2",
+  ],
+  "file-write": [
+    "M4 1.8h5l3.2 3.2v3",
+    "M9 1.8V5h3.2",
+    "M4 1.8v12.4h4",
+    "M9.2 14l.5-2 3.6-3.6 1.5 1.5L11.2 13.5z",
+  ],
+  terminal: ["M2 3h12v10H2z", "M4.8 6.2l2 1.8-2 1.8", "M8.4 10h3"],
+  code: ["M5.6 4.6L2.2 8l3.4 3.4", "M10.4 4.6L13.8 8l-3.4 3.4", "M9 3.2L7 12.8"],
+  upload: ["M8 10.4V2.6", "M5 5.4l3-3 3 3", "M2.6 10v3.4h10.8V10"],
+  note: ["M3 2.4h8.2a1.8 1.8 0 0 1 1.8 1.8v9.4H4.8A1.8 1.8 0 0 1 3 11.8z", "M3 11.8a1.8 1.8 0 0 1 1.8-1.8H13", "M6 5.4h4.4"],
+  memory: [
+    "M5.6 2.4a2.6 2.6 0 0 0-2.6 2.8 2.6 2.6 0 0 0-.2 4.4 2.5 2.5 0 0 0 2.8 3.4A2.2 2.2 0 0 0 8 13.5V3.4a1.7 1.7 0 0 0-2.4-1z",
+    "M10.4 2.4a2.6 2.6 0 0 1 2.6 2.8 2.6 2.6 0 0 1 .2 4.4 2.5 2.5 0 0 1-2.8 3.4A2.2 2.2 0 0 1 8 13.5",
+  ],
+  clock: ["M8 1.8a6.2 6.2 0 1 0 0 12.4A6.2 6.2 0 0 0 8 1.8z", "M8 4.6V8l2.4 1.6"],
+  image: ["M2 3h12v10H2z", "M2 11l3.6-3.6 3 3 2-2L14 12", "M10.6 5.6a.9.9 0 1 0 0 .01"],
+  load: ["M8 2.2v7.4", "M5 6.8l3 3 3-3", "M2.6 10v3.4h10.8V10"],
+  generic: [
+    "M10.5 2a3.5 3.5 0 0 0-3.3 4.6L2.5 11.3a1.4 1.4 0 0 0 2 2l4.7-4.7A3.5 3.5 0 0 0 13.8 5l-2 2-1.8-.5-.5-1.8 2-2A3.5 3.5 0 0 0 10.5 2z",
+  ],
+};
+
+function StepIcon({ kind, tool }: { kind: "skill" | "tool"; tool?: string }) {
+  const paths =
+    kind === "skill" ? ["M9 1.5 3.5 9H8l-1 5.5L12.5 7H8z"] : ICON_PATHS[toolIconKind(tool)];
+  return (
     <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
-      <path
-        d="M9 1.5 3.5 9H8l-1 5.5L12.5 7H8z"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.2"
-        strokeLinejoin="round"
-      />
-    </svg>
-  ) : (
-    <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
-      <path
-        d="M10.5 2a3.5 3.5 0 0 0-3.3 4.6L2.5 11.3a1.4 1.4 0 0 0 2 2l4.7-4.7A3.5 3.5 0 0 0 13.8 5l-2 2-1.8-.5-.5-1.8 2-2A3.5 3.5 0 0 0 10.5 2z"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.2"
-        strokeLinejoin="round"
-      />
+      {paths.map((d) => (
+        <path
+          key={d}
+          d={d}
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.2"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      ))}
     </svg>
   );
 }
@@ -140,7 +172,7 @@ function TimelineRow({ step, live }: { step: TimelineStep; live: boolean }) {
         onClick={() => expandable && setOpen((v) => !v)}
       >
         <span className="tool-timeline-icon">
-          <StepIcon kind={skill ? "skill" : "tool"} />
+          <StepIcon kind={skill ? "skill" : "tool"} tool={base.tool} />
         </span>
         <span className="tool-timeline-label">{stepLabel(step)}</span>
         {target ? (
