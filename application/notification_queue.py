@@ -26,6 +26,10 @@ class QueueNotificationSink:
         """Reset stream idle timers without changing the visible transcript."""
         self._message_queue.put({"type": "ping"})
 
+    def context(self, breakdown: dict):
+        """Per-request token breakdown for the UI (not part of the transcript)."""
+        self._message_queue.put({"type": "context", "data": breakdown})
+
     def respond(self, message: str):
         self._streaming_slot = None
         self._message_queue.put({"type": "markdown", "data": message})

@@ -243,6 +243,11 @@ def _process_langgraph_sse_event(data_json: dict, notification_queue, stream_sta
         _handle_stream_ping(notification_queue)
         return
 
+    if isinstance(data_json.get("context"), dict):
+        if notification_queue is not None and hasattr(notification_queue, "context"):
+            notification_queue.context(data_json["context"])
+        return
+
     if "data" in data_json:
         text = normalize_bedrock_message_content(data_json["data"])
         logger.info("[data] %s", _truncate_text(text, _LOG_TRUNCATE_CHARS))

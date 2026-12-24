@@ -267,6 +267,9 @@ class ChatStreamService:
         if event_type == "ping":
             return None
 
+        if event_type == "context":
+            return {"type": "context", "data": data}
+
         if event_type == "markdown":
             return {"type": "token", "data": data}
 
@@ -457,6 +460,13 @@ class ChatStreamService:
             committed = self.flush_text_segment(tool_events, mapped["data"])
             events = [committed] if committed else []
             return "", events
+
+        if mapped["type"] == "context":
+            # Keep only the latest breakdown in the persisted timeline so it
+            # survives refresh and shows after the run ends.
+            tool_events[:] = [e for e in tool_events if e.get("type") != "context"]
+            tool_events.append(mapped)
+            return streamed_text, [mapped]
 
         if mapped["type"] in ("tool", "tool_result", "info"):
             events = []

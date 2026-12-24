@@ -467,6 +467,8 @@ async def agent_langgraph(payload):
                 if mode == "custom":
                     if isinstance(payload, dict) and payload.get("ping"):
                         yield {"ping": True}
+                    elif isinstance(payload, dict) and payload.get("context_breakdown"):
+                        yield {"context": payload["context_breakdown"]}
                     continue
                 stream = payload
             chunk = stream[0] if isinstance(stream, (list, tuple)) and stream else stream
