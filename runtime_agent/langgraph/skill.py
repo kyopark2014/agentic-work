@@ -498,6 +498,7 @@ SKILL_SYSTEM_PROMPT = (
     "채팅에 보이는 이미지(.png/.jpg/.gif/.webp)도 "
     "Download URL을 ![설명](url)에 넣는다.)\n"
     "5. 최종 결과를 사용자에게 전달한다\n\n"
+    "다운로드 유효시간은 12시간으로 안내합니다.\n"
 )
 
 # Injected only when the Settings Memory toggle is on (see chat.append_tool_guidance_to_prompt).

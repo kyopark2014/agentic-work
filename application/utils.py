@@ -1625,7 +1625,7 @@ def generate_artifact_presigned_get(
     s3_key: str,
     file_name: str | None = None,
     *,
-    expires_in: int = 3600,
+    expires_in: int = 12 * 3600,
 ) -> str | None:
     """Return a browser GET URL for an artifact object, or None if signing fails."""
     key = (s3_key or "").lstrip("/")
