@@ -60,7 +60,7 @@ users/6d904ff8-c668-5ff0-9aea-fe82506fcf39/
 users/ccd1a2df-7aed-5248-8159-e5fee09a0598/
 ```
 
-## invoke 한 줄에서 두 값이 갈라진다
+## invoke 한 줄에서 두 값이 갈라집니다
 
 채팅 요청이 AgentCore로 나갈 때, 두 ID가 **같은 호출의 서로 다른 인자**로 들어갑니다.
 
