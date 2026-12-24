@@ -18,7 +18,7 @@ Settings → Documents에 올려 OCR로 markdown이 된 문서를 Settings → W
 
 - Documents에 업로드한 문서·PDF 내용에 대한 질문
 - "위키에서 …", "Wiki Graph에서 …"
-- 과거 대화 내용은 해당하지 않습니다(graph memory 사용)
+- 과거 대화 내용은 해당하지 않습니다(conversation-map 사용)
 
 ## MCP Tool
 

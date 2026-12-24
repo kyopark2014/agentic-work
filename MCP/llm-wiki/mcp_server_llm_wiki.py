@@ -28,7 +28,7 @@ logger = logging.getLogger("llm-wiki-mcp")
 INSTRUCTIONS = """\
 Search the user's LLM Wiki graph (Documents uploaded in Settings → Documents and
 distilled into a graph). Use recall_wiki when the answer depends on those documents — not past chat
-history (use graph memory for that) and not Knowledge Wiki pages (knowledge-wiki).
+history (use conversation-map for that) and not Knowledge Wiki pages (knowledge-wiki).
 
 actor_id is the wiki owner (login id such as ksdyb). Pass the host-provided
 actor_id unchanged; there is no default owner.

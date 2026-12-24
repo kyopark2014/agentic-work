@@ -307,7 +307,7 @@ agentic-work에는 "그래프/위키" 계열 기능이 세 개 있습니다.
 | 저장 위치 | `{user}/documents/llm-wiki/` | `{user}/graph/` | `{user}/documents/knowledge-wiki/{docs,wiki,json}/` |
 | 갱신 | Settings → **Wiki → LLM Wiki** → Sync | Settings → **Conversation Map** → Sync | Settings → **Wiki → Knowledge Wiki** → Distill |
 | API | `/api/wiki/*` | `/api/graph/*` | `/api/knowledge-wiki/*` |
-| Agent MCP | `llm-wiki` Runtime MCP → `recall_wiki` | `graph memory` → `recall_graph_memory` | `knowledge-wiki` → `wiki_read`/`wiki_search`/`wiki_grep`/`wiki_distill` |
+| Agent MCP | `llm-wiki` Runtime MCP → `recall_wiki` | `conversation-map` → `recall_conversation_map` | `knowledge-wiki` → `wiki_read`/`wiki_search`/`wiki_grep`/`wiki_distill` |
 | 소스 폴더 | `llm-wiki/`, `MCP/llm-wiki/` | `graph/` | `knowledge_wiki/`, `MCP/knowledge-wiki/` |
 
 LLM Wiki와 Conversation Map은 시각화(패턴 3종)와 검색 코드(`query_user_graph`)를 공유하지만, 데이터와 저장 위치가 완전히 분리돼 있습니다.

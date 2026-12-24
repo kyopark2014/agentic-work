@@ -811,12 +811,12 @@ def load_config(mcp_type):
         # tool gated by the Settings Memory toggle (memory_tool.py), not an MCP server.
         return {}
 
-    elif mcp_type == "graph memory":
+    elif mcp_type == "conversation-map":
         return {
             "mcpServers": {
-                "graph memory": {
+                "conversation-map": {
                     "command": "python",
-                    "args": [f"{workingDir}/mcp_server_graph_memory.py"],
+                    "args": [f"{workingDir}/mcp_server_conversation_map.py"],
                     "env": {
                         "PYTHONPATH": workingDir,
                         # AGENTCORE_USER_ID is injected at runtime in chat.create_agent()

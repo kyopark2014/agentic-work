@@ -2661,7 +2661,7 @@ async def create_agent(
     # Pass current user_id to per-user MCP servers via process env.
     scoped_user_id = user_id if user_id else "default"
     for server_name in (
-        "graph memory",
+        "conversation-map",
     ):
         params = server_params.get(server_name)
         if params and params.get("transport") == "stdio":

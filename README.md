@@ -1378,7 +1378,7 @@ python test_prompt_caching.py --model-id openai.gpt-5.6-sol --region us-east-2  
 - 체크포인트는 로컬 `/tmp`에 있으면 그것을 쓰고, 없을 때만 S3에서 받습니다. 새 microVM의 새 세션은 S3에도 없어 404가 나지만 오류가 아니며 약 0.2초입니다.
 - 위 개선 중 일부는 배포 후 재측정하지 않았습니다. 새 이미지로 처음 띄운 요청은 디스크·CPU 구간이 평소보다 느려 50.7초가 나왔기 때문에(원인 미확인), 효과는 같은 이미지로 새 세션을 여러 번 재서 확인해야 합니다.
 - `HOST_FETCHED_SERVERS`에 `agent-gateway`를 추가하면 gateway 경유 UI 읽기를 아예 건너뛸 수 있지만, 웹 호스트가 gateway 리소스를 읽는 경로가 없어서 현재는 적용하지 않았습니다.
-- 남은 stdio MCP(`graph memory`, `aws document` 등)도 같은 기동 비용이 있습니다. 가능하면 원격 MCP나 내장 도구로 옮기는 편이 cold start에 유리합니다.
+- 남은 stdio MCP(`conversation-map`, `aws document` 등)도 같은 기동 비용이 있습니다. 가능하면 원격 MCP나 내장 도구로 옮기는 편이 cold start에 유리합니다.
 
 ### Memory
 
@@ -1600,7 +1600,7 @@ if chat.memory_enabled:
 | API | `GET /api/graph`, `POST /api/graph/query` | `GET /api/wiki/graph`, `POST /api/wiki/query` |
 | 갱신 | Settings → **Conversation Map** → Sync | Settings → Wiki → LLM Wiki → **Sync** |
 | 보기 | Settings → Conversation Map → **Graph** / 브랜드 클릭 | Settings → Wiki → LLM Wiki → **Graph** |
-| Agent MCP | **`graph memory`** → `recall_graph_memory` | **`wiki`** → `recall_wiki` |
+| Agent MCP | **`conversation-map`** → `recall_conversation_map` | **`wiki`** → `recall_wiki` |
 
 시각화 패턴(Force Atlas / Neo4j Explore / Holistic View)과 문서검색 UI는 Conversation Map과 공통입니다. LLM Wiki 패턴은 `graphify-out/.wiki_graph_pattern`에 저장되며, 패턴 전환 시 **재추출 없이 HTML만** 다시 생성합니다.
 
@@ -1657,7 +1657,7 @@ LLM Wiki에는 별도 입력 화면이 없습니다(예전 Configure·URL·Sourc
 | MCP | 도구 | 대상 | 동일 HTTP API | 구현 |
 |-----|------|------|---------------|------|
 | **`wiki`** (`llm-wiki`) | `recall_wiki(question, actor_id, mode?, budget?)` | `{user}/documents/llm-wiki/graphify-out/graph.json` (S3 미러) | `POST /api/wiki/query` | `MCP/llm-wiki/` (Runtime) |
-| **`graph memory`** | `recall_graph_memory(...)` | `{user}/graph/out/graph.json` | `POST /api/graph/query` | `mcp_graph_memory.py` (stdio) |
+| **`conversation-map`** | `recall_conversation_map(...)` | `{user}/graph/out/graph.json` | `POST /api/graph/query` | `mcp_conversation_map.py` (stdio) |
 
 - `mode`: `"bfs"`(기본) / `"dfs"`, `budget` 기본 2000, 성공 시 excerpt 최대 12개
 - **`wiki`는 MCP에서 직접 선택**합니다. Sync로 `graph.json`이 있어야 검색됩니다
