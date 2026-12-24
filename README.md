@@ -1351,6 +1351,80 @@ python test_prompt_caching.py                                          # Claude
 python test_prompt_caching.py --model-id openai.gpt-5.6-sol --region us-east-2  # GPT
 ```
 
+### Tool Search
+
+#### 왜 필요한가
+
+선택한 MCP 서버의 tool 스키마(이름, description, 인자 JSON Schema)는 tool loop의 **모든 모델 호출**에 그대로 실립니다. 서버를 많이 선택할수록 호출 하나가 커지고, tool이 30~50개를 넘으면 모델이 올바른 tool을 고르는 정확도도 떨어집니다. Prompt Caching은 이 입력의 **비용**을 낮추지만(cache read 0.1배), context window 점유와 tool 선택 정확도는 개선하지 못합니다.
+
+Tool Search는 자주 쓰는 tool(core)만 모델에 보이고 나머지는 필요할 때 `search_tools`로 불러오게 해서 이를 줄입니다. 규모는 코드에서 추정한 값이며, 내장 tool 약 2.5~3천 토큰에 서버를 많이 켜면 1.5만~2만 토큰 이상입니다. 서버를 적게 켠 요청에서는 이득이 작습니다. 추정 근거와 설계 검토는 **[tool-search.md](./tool-search.md)** 를 참고하세요.
+
+Anthropic의 서버 측 Tool Search(`defer_loading`)는 Bedrock에서 InvokeModel API만 지원하고 GPT 계열에는 쓸 수 없어서, Converse 경로(Guardrail 사용 시)와 GPT를 함께 쓰는 이 프로젝트에는 모델과 무관한 **클라이언트 측**으로 구현했습니다.
+
+#### 어떻게 동작하는가
+
+실행과 노출을 분리합니다. `ToolNode`는 **전체 tool**을 그대로 갖고 있고, 모델에 `bind_tools`로 보여주는 목록만 줄입니다. 모델이 로드하지 않은 tool을 호출해도 실행은 되므로 안전합니다.
+
+```mermaid
+flowchart LR
+    A[create_agent<br/>tool_search.apply] -->|core / 지연 분리<br/>카탈로그를 system prompt에 추가| B[call_model]
+    B -->|core + 로드된 tool만 bind| C[LLM]
+    C -->|search_tools 호출| D[ToolNode<br/>전체 tool 보유]
+    D -->|LOADED_TOOLS: a, b| B
+```
+
+1. **분리**: `create_agent`가 tool을 모은 뒤 `tool_search.apply`로 core와 지연 tool을 나눕니다. 지연 tool은 `bind_tools`에서 빠지고, system prompt에 서버별 카탈로그(`## Tool Search`)가 들어갑니다.
+2. **검색**: 모델이 `search_tools(server="use-vault")`로 서버 전체를 로드하거나 `search_tools(query="note append")`로 키워드 검색(tool 이름, 서버명, description, 인자명 기준 점수)을 합니다. 결과 첫 줄에 `LOADED_TOOLS: vault_read, vault_write`가 찍힙니다.
+3. **로드**: 다음 `call_model`이 대화 이력의 이 줄을 읽어 해당 tool을 bind 목록에 더합니다. 별도 State가 없어 checkpointer와 그대로 호환되고, 모델 입력용 compaction이 일어나도 원본 이력에서 복원하므로 로드된 tool을 잊지 않습니다.
+4. **캐시 안정성**: 한 번 로드한 tool은 목록 **뒤에 순서대로 누적**만 하고 빠지지 않습니다. 로드가 일어난 턴에만 prompt cache prefix가 바뀌고 이후 턴은 다시 캐시됩니다.
+
+#### core 분류
+
+| 구분 | tool |
+|---|---|
+| 항상 core | `execute_code`, `bash`, `write_file`, `read_file`, `grep`, `get_skill_instructions`, `get_current_time`, `recall_memory`, `tavily_web_search`, `search_documentation` |
+| 항상 지연 | `recall_wiki`, `wiki_search`, `websearch`, `upload_file_to_s3`, `view_image`, web_fetch 4개 (`get_raw_text`, `get_rendered_html`, `get_markdown`, `get_markdown_summary`) |
+| 서버 단위 | tool이 4개 이하인 서버는 전부 core, 5개 이상이면 위 표 외 tool은 지연. system prompt가 tool 이름을 나열하는 `drive`, `notion-remote`는 전부 core |
+| 매핑 없는 tool | skill 등 서버 매핑이 없으면 안전하게 core |
+
+`upload_file_to_s3`가 지연되면 카탈로그 힌트가 "결과 파일을 만들었다면 먼저 로드한 뒤 업로드해 Download URL(파일에 대한 presigned URL)을 제공하라"고 안내합니다.
+
+#### 개선 효과
+
+Bedrock 실호출로 측정한 값입니다(tool 58개 합성 구성, core 12 + 지연 46, `us.anthropic.claude-sonnet-5`). 실제 서버의 tool 설명은 더 길 수 있어 절대값은 달라질 수 있습니다.
+
+| 항목 | 끔 | 켬 | 비고 |
+|---|---|---|---|
+| tool 정의 크기 | 38,496자 | 10,015자 | 약 74% 감소 |
+| 호출당 입력 prefix | 약 17,000토큰 | 약 8,000토큰 | 약 9,000토큰(53%) 감소 |
+| 입력 비용: 로드 없이 끝나는 대화 | 37,717 | 17,934 | 약 52% 절감 |
+| 입력 비용: 두 번째 호출 전 3개 로드 | 37,717 | 34,581 | 약 8% 절감 |
+
+상대 비용은 uncached 1.0배, 1h write 2.0배, read 0.1배 환산입니다. 이득은 서버를 많이 켠 요청에서 크고, 내장 tool만 있는 요청에서는 약 1천 토큰 안팎입니다. 긴 대화 후반에 처음 로드하면 이력 전체를 다시 write해서 비용이 더 들 수 있습니다(추정, 미측정). 정확도와 지연 시간은 측정하지 않았습니다. 자세한 내용은 [tool-search.md](./tool-search.md#7-개선-효과-켰을-때-vs-껐을-때)를 참고하세요.
+
+#### 켜는 방법
+
+**기본값은 꺼짐**입니다. 꺼져 있거나 지연 tool이 임계치 미만이면 기존 동작과 완전히 같습니다.
+
+| 환경 변수 | 기본값 | 의미 |
+|---|---|---|
+| `TOOL_SEARCH_ENABLED` | `0` | `1`이면 활성화 |
+| `TOOL_SEARCH_MIN_DEFERRED` | `15` | 지연 tool이 이 값 이상일 때만 적용 |
+
+켜기 전에도 `create_agent`가 `tool_search: total=… core=… deferred=… (core≈… chars, deferred≈… chars)` 로그로 tool 개수와 직렬화 크기를 남기므로, 이 값을 보고 임계치를 정할 수 있습니다.
+
+```bash
+cd runtime_agent/langgraph
+python -m pytest test_tool_search.py -q
+```
+
+#### 알려진 한계
+
+- `append_tool_guidance_to_prompt`의 위키/websearch 병렬 조회 지시는 아직 수정하지 않았습니다. 지연된 tool을 가리키는 문장이 남아 있어 카탈로그 힌트의 "먼저 로드하라"는 안내에 의존합니다.
+- 서버 매핑은 `chat.py`의 `mcp_tool_servers`에 의존합니다.
+- 캐시 영향은 Bedrock 실호출로 측정했습니다(`test_tool_search_caching.py`, tool 58개 합성 구성). tool 정의가 약 17,000에서 약 8,000 토큰으로 줄었고, **로드로 tool 목록이 바뀐 직후 한 번의 호출은 cache_read가 0**(전체 재write)이었으며 다음 호출부터 정상으로 돌아왔습니다. 초반에 로드하는 짧은 대화에서는 전체 bind보다 약 8% 쌌습니다. 긴 대화 후반에 처음 로드하는 경우는 측정하지 않았고 더 비쌀 수 있습니다. 자세한 표는 [tool-search.md](./tool-search.md)를 참고하세요.
+- 실제 모델로 한 end-to-end 검증(실제 tool 설명, 실제 `search_tools` 호출 흐름)은 아직 하지 않았습니다. 단위 테스트(분류, 검색, 이력 복원, 순서 안정성)만 통과했습니다.
+
 ### Cold start
 
 새 세션의 첫 요청은 AgentCore Runtime이 agent와 MCP 서버를 처음부터 구성하기 때문에 이후 요청보다 느립니다. 로컬 웹 서버에서 첫 요청을 보내고 Runtime의 CloudWatch 로그 타임스탬프로 구간을 나눠 병목을 찾았습니다. 전체 분석은 [coldstart_analysis.md](./coldstart_analysis.md)를 참고하세요.

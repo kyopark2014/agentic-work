@@ -1287,7 +1287,8 @@ def upload_file_to_s3(filepath: str) -> str:
             Session object key is users/{session-id}/{user_id}/artifacts/...
 
     Returns:
-        A short-lived presigned Download URL for the session object, or an error.
+        The Download URL (a short-lived presigned URL for the file's session
+        object), or an error.
         Put that Download URL in the final reply. Do not substitute a CloudFront URL.
     """
     logger.info(f"###### upload_file_to_s3: {filepath} ######")
@@ -1300,7 +1301,8 @@ def upload_file_to_s3(filepath: str) -> str:
         if download_url:
             lines.append(f"Download: {download_url}")
             lines.append(
-                "Put this Download URL in the final reply as the file link. "
+                "This Download URL is a presigned URL for the file. "
+                "Put it in the final reply as the file link. "
                 "Do not replace it with a CloudFront URL or a local artifacts/ path. "
                 "For images shown in chat (.png/.jpg/.gif/.webp), embed the "
                 "Download URL in markdown: ![alt](Download URL)."
@@ -2373,6 +2375,18 @@ async def call_model(state: State, config):
 
     cfg = config.get("configurable") or {}
     tools = cfg.get("tools") 
+    ts_cfg = cfg.get("tool_search")
+    if tools and ts_cfg:
+        # Deferred tool loading: bind core + tools loaded by earlier search_tools calls.
+        import tool_search
+
+        discovered = tool_search.discovered_from_messages(
+            state["messages"], ts_cfg["deferred"]
+        )
+        tools = tool_search.visible_tools(tools, ts_cfg, discovered)
+        logger.info(
+            f"tool_search: bound={len(tools)} discovered={discovered}"
+        )
     system = cfg.get("system_prompt") 
     if system is None:
         system = BASE_SYSTEM_PROMPT

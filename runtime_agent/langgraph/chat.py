@@ -2534,7 +2534,7 @@ def append_tool_guidance_to_prompt(
             "로드하세요. scripts/get_transcript.py나 Bash로 대체하지 마세요. "
             "필수: 영어+한국어 markdown 스크립트를 명시적으로 생성한 뒤 "
             "write_file로 ARTIFACTS_DIR/<video_id>.md에 저장하고 upload_file_to_s3로 올려 "
-            "Download(presigned) URL을 답변의 `스크립트:` 링크에 넣으세요. "
+            "Download URL(파일에 대한 presigned URL)을 답변의 `스크립트:` 링크에 넣으세요. "
             "pending_translation이면 render_transcript까지 끝낸 markdown만 저장하세요. "
             "MCP Apps 뷰어만으로 첨부를 대체하거나, 요약만 하고 .md 저장·업로드를 생략하지 마세요. "
             "CloudFront 주소는 넣지 마세요. 채팅에 스크립트 전문을 붙이지 마세요."
@@ -2810,6 +2810,13 @@ async def create_agent(
         system_prompt, mcp_servers, skill_list=skill_list
     )
 
+    # Deferred tool loading (opt-in): bind only core tools, load the rest via search_tools.
+    import tool_search
+
+    tools, tool_search_cfg, tool_search_hint = tool_search.apply(tools, mcp_tool_servers)
+    if tool_search_hint:
+        system_prompt = system_prompt + "\n" + tool_search_hint
+
     if not tools:
         logger.warning("No tools available, using general conversation mode")
         return None, None
@@ -2823,6 +2830,7 @@ async def create_agent(
             "thread_id": thread_id,
             "tools": tools,
             "system_prompt": system_prompt,
+            "tool_search": tool_search_cfg,
         },
     }
     
@@ -2840,6 +2848,7 @@ _active_knowledge_graph = None
 _active_memory = None
 _cached_tools = None
 _cached_system_prompt = None
+_cached_tool_search = None
 _compiled_checkpointer = None
 _agent_build_lock = asyncio.Lock()
 # tool_name -> MCP server name (populated in create_agent)
@@ -2883,6 +2892,7 @@ async def get_or_create_agent(
     global app, agent_config, active_mcp_servers, active_skills, current_id
     global _active_agent_session, _active_drive_authed, _active_notion_authed
     global _active_knowledge_graph, _active_memory, _cached_tools, _cached_system_prompt
+    global _cached_tool_search
     global _compiled_checkpointer
 
     session_id = runtime_session_id or _checkpoint_session_id()
@@ -2920,6 +2930,7 @@ async def get_or_create_agent(
                     "thread_id": thread_id,
                     "tools": _cached_tools,
                     "system_prompt": _cached_system_prompt,
+                    "tool_search": _cached_tool_search,
                 },
             }
             logger.info(
@@ -2947,6 +2958,7 @@ async def get_or_create_agent(
         configurable = (agent_config or {}).get("configurable") or {}
         _cached_tools = configurable.get("tools")
         _cached_system_prompt = configurable.get("system_prompt")
+        _cached_tool_search = configurable.get("tool_search")
         _compiled_checkpointer = checkpointer
         return app, agent_config
 
