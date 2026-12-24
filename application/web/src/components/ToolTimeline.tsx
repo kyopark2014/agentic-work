@@ -1,8 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import type { ToolEvent } from "../types";
 import {
-  detailForEvent,
+  bareToolName,
+  countResultLines,
+  formatDuration,
   progressForTool,
+  serverFromToolName,
+  targetForEvent,
   toDoneLabel,
 } from "../utils/agentActivity";
 import { McpAppFrame } from "./McpAppFrame";
@@ -62,10 +66,33 @@ export function buildTimelineSteps(events: ToolEvent[]): TimelineStep[] {
 }
 
 function stepLabel(step: TimelineStep): string {
-  if (step.info) return detailForEvent(step.info) ?? "정보";
+  if (step.info) return "정보";
   const base = step.call ?? step.result!;
   const label = progressForTool(base);
   return step.result ? toDoneLabel(label) : label;
+}
+
+/** Right-aligned meta: "1.2s · 120줄". Duration only exists for live streams. */
+function stepMeta(step: TimelineStep): string {
+  const parts: string[] = [];
+  const start = step.call?.receivedAt;
+  const end = step.result?.receivedAt;
+  if (start !== undefined && end !== undefined) {
+    const d = formatDuration(end - start);
+    if (d) parts.push(d);
+  }
+  if (step.result && !step.result.mcpApp) {
+    const lines = countResultLines(step.result.data);
+    if (lines !== undefined && lines > 0) parts.push(`${lines}줄`);
+  }
+  return parts.join(" · ");
+}
+
+/** Sub-text under the target: which MCP server ran it. */
+function stepServer(step: TimelineStep): string | undefined {
+  const base = step.call ?? step.result;
+  if (!base) return undefined;
+  return base.mcpServer ?? serverFromToolName(base.tool);
 }
 
 function StepIcon({ kind }: { kind: "skill" | "tool" }) {
@@ -99,7 +126,8 @@ function TimelineRow({ step, live }: { step: TimelineStep; live: boolean }) {
   const done = Boolean(step.result) || Boolean(step.info);
   const state = done ? "done" : live ? "pending" : "idle";
   const expandable = Boolean(step.call || step.result || step.info?.data);
-  const detail = step.info ? undefined : detailForEvent(base);
+  const target = targetForEvent(base);
+  const meta = stepMeta(step);
 
   return (
     <li className={`tool-timeline-row is-${state}`}>
@@ -115,7 +143,13 @@ function TimelineRow({ step, live }: { step: TimelineStep; live: boolean }) {
           <StepIcon kind={skill ? "skill" : "tool"} />
         </span>
         <span className="tool-timeline-label">{stepLabel(step)}</span>
-        {detail ? <span className="tool-timeline-detail">{detail}</span> : null}
+        {target ? (
+          <span className="tool-timeline-target" title={target}>
+            {target}
+          </span>
+        ) : null}
+        <span className="tool-timeline-fill" aria-hidden="true" />
+        {meta ? <span className="tool-timeline-meta">{meta}</span> : null}
         {state === "pending" ? (
           <span className="tool-timeline-spinner" aria-hidden="true" />
         ) : null}
@@ -142,8 +176,8 @@ function TimelineRow({ step, live }: { step: TimelineStep; live: boolean }) {
           {step.call ? (
             <>
               <div className="tool-timeline-body-title">
-                {step.call.tool}
-                {step.call.mcpServer ? ` (${step.call.mcpServer})` : ""} — 입력
+                {bareToolName(step.call.tool)}
+                {stepServer(step) ? ` (${stepServer(step)})` : ""} — 입력
               </div>
               <pre>{formatToolInput(step.call.input)}</pre>
             </>
@@ -174,7 +208,15 @@ function summaryText(steps: TimelineStep[]): string {
   }).length;
   const parts = [`${tools}개의 도구`];
   if (skills > 0) parts.push(`${skills}개의 스킬`);
-  return `${parts.join(" · ")} 사용됨`;
+  let text = `${parts.join(" · ")} 사용됨`;
+  // Wall time from the first call to the last result (live streams only).
+  const starts = steps.flatMap((s) => (s.call?.receivedAt ? [s.call.receivedAt] : []));
+  const ends = steps.flatMap((s) => (s.result?.receivedAt ? [s.result.receivedAt] : []));
+  if (starts.length > 0 && ends.length > 0) {
+    const total = formatDuration(Math.max(...ends) - Math.min(...starts));
+    if (total) text += ` · ${total}`;
+  }
+  return text;
 }
 
 export function ToolTimeline({ events, live = false }: Props) {

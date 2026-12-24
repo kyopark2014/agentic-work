@@ -41,11 +41,39 @@ const TOOL_PROGRESS: Record<string, string> = {
   get_markdown_summary: "웹 페이지 읽는 중",
   get_raw_text: "웹 페이지 읽는 중",
   get_rendered_html: "웹 페이지 읽는 중",
+  tavily_web_search: "웹 검색 중",
+  websearch: "웹 검색 중",
+  search_tools: "도구 불러오는 중",
+  view_image: "이미지 확인 중",
+  grep: "내용 검색 중",
+  recall_memory: "기억 확인 중",
+  recall_wiki: "위키 검색 중",
+  wiki_search: "위키 검색 중",
 };
+
+/**
+ * MCP tools arrive as `{server}___{tool}` (e.g. `tavily-search___tavily_web_search`).
+ * Keep only the tool part for lookups and display.
+ */
+export function bareToolName(tool: string | undefined): string {
+  const name = (tool ?? "").trim();
+  const at = name.lastIndexOf("___");
+  return at >= 0 ? name.slice(at + 3) : name;
+}
+
+/** Server part of a `{server}___{tool}` name, if any. */
+export function serverFromToolName(tool: string | undefined): string | undefined {
+  const name = (tool ?? "").trim();
+  const at = name.lastIndexOf("___");
+  return at > 0 ? name.slice(0, at) : undefined;
+}
 
 /** "…하는 중" progress label → completed label ("파일 읽는 중" → "파일 읽기 완료"). */
 export function toDoneLabel(label: string): string {
-  return label.replace(/읽는 중$/, "읽기 완료").replace(/ 중$/, " 완료");
+  return label
+    .replace(/불러오는 중$/, "불러오기 완료")
+    .replace(/읽는 중$/, "읽기 완료")
+    .replace(/ 중$/, " 완료");
 }
 
 function inputRecord(input: unknown): Record<string, unknown> | null {
@@ -83,8 +111,9 @@ function pathFromEvent(event: ToolEvent): string | undefined {
 }
 
 export function progressForTool(event: ToolEvent): string {
-  const tool = event.tool?.trim();
-  if (!tool) return "도구 실행 중";
+  const raw = event.tool?.trim();
+  if (!raw) return "도구 실행 중";
+  const tool = bareToolName(raw);
 
   if (tool === "get_skill_instructions") {
     const skill = skillNameFromEvent(event);
@@ -97,20 +126,88 @@ export function progressForTool(event: ToolEvent): string {
   if (event.mcpServer === "use-vault" || tool.startsWith("vault_")) {
     return `vault 작업 중 (${tool})`;
   }
-  if (event.mcpServer) return `${tool} 실행 중`;
   return `${tool} 실행 중`;
 }
 
-export function detailForEvent(event: ToolEvent): string | undefined {
-  const path = pathFromEvent(event);
+/** Shorten a URL to `host/path…` so rows stay on one line. */
+export function shortUrl(url: string, max = 56): string {
+  let text = url.trim();
+  try {
+    const u = new URL(text);
+    text = `${u.host}${u.pathname === "/" ? "" : u.pathname}${u.search}`;
+  } catch {
+    text = text.replace(/^https?:\/\//, "");
+  }
+  return text.length > max ? `${text.slice(0, max - 1)}…` : text;
+}
+
+function firstLine(text: string, max = 80): string {
+  const line = text.trim().split("\n")[0] ?? "";
+  return line.length > max ? `${line.slice(0, max - 1)}…` : line;
+}
+
+/**
+ * The one thing a row is "about": a search query, URL, command, path or skill.
+ * Shown bold next to the action label, so rows of the same tool stay
+ * distinguishable ("웹 페이지 읽기" ×3).
+ */
+export function targetForEvent(event: ToolEvent): string | undefined {
+  const tool = bareToolName(event.tool);
+  const input = inputRecord(event.input);
+
+  if (tool === "search_tools") {
+    return (
+      stringField(input, "server") ??
+      stringField(input, "query")
+    );
+  }
+  const url = stringField(input, "url", "uri");
+  if (url) return shortUrl(url);
+
+  const query = stringField(input, "query", "q", "search_query", "keyword");
+  if (query) return `“${firstLine(query, 60)}”`;
+
+  if (tool === "bash" || tool === "execute_code") {
+    const code = stringField(input, "command", "code");
+    if (code) return firstLine(code);
+  }
+
+  const path = pathFromEvent(event) ?? stringField(input, "filepath");
   if (path) return path;
+
   const skill = skillNameFromEvent(event);
   if (skill) return skill;
-  if (event.type === "info" && event.data?.trim()) {
-    const line = event.data.trim().split("\n")[0] ?? "";
-    return line.length > 80 ? `${line.slice(0, 77)}…` : line;
-  }
+
+  if (event.type === "info" && event.data?.trim()) return firstLine(event.data);
   return undefined;
+}
+
+/** Kept for the live activity strip; same as the row target. */
+export function detailForEvent(event: ToolEvent): string | undefined {
+  return targetForEvent(event);
+}
+
+/**
+ * Count lines of a tool result payload (what Claude Code shows as "N lines").
+ * Returns undefined for an empty result so no "0줄" is shown. Python-style
+ * reprs carry literal "\\n" escapes, which are counted as line breaks too.
+ */
+export function countResultLines(data: string | undefined): number | undefined {
+  if (!data) return undefined;
+  const trimmed = data.replace(/\\n/g, "\n").replace(/\s+$/, "");
+  if (!trimmed) return undefined;
+  return trimmed.split("\n").length;
+}
+
+/** `850ms` / `1.2s` / `1분 05초`. */
+export function formatDuration(ms: number): string {
+  if (!Number.isFinite(ms) || ms < 0) return "";
+  if (ms < 1000) return `${Math.max(1, Math.round(ms))}ms`;
+  const sec = ms / 1000;
+  if (sec < 60) return `${sec < 10 ? sec.toFixed(1) : Math.round(sec)}s`;
+  const m = Math.floor(sec / 60);
+  const s = Math.round(sec % 60);
+  return `${m}분 ${String(s).padStart(2, "0")}초`;
 }
 
 function eventKey(event: ToolEvent, index: number): string {
