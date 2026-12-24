@@ -1,7 +1,7 @@
 {
   "MCP": [
     "tavily",
-    "aws document",
+    "aws-document",
     "korea-weather",
     "agent-gateway"
   ],

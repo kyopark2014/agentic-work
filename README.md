@@ -759,7 +759,7 @@ runtime_agent/langgraph/
 | **인증·모델** | `agentcore_sigv4_auth.py`, `bedrock_data_retention.py`, `info.py` | Gateway SigV4, Mantle bearer token, 모델 프로필 |
 | **설정·배포** | `utils.py`, `installer.py`, `config.json` | AWS 리소스 연동, Secrets Manager, Runtime/IAM 배포 |
 
-**MCP 목록 (`mcp.list`)**: aws document, trade info, websearch, web_fetch, tavily, notion, …  
+**MCP 목록 (`mcp.list`)**: aws-document, trade info, websearch, web_fetch, tavily, notion, …  
 (`memory`는 더 이상 MCP가 아닙니다. Settings의 Memory 토글이 켜져 있을 때 등록되는 내장 도구입니다. 아래 [Memory](#memory) 참고)
 
 **Skill 목록 (`skills.list`)**: docx, pdf, pptx, xlsx, skill-creator, seoul-subway, korea-weather, my-schedule, myslide, qa-adviser, …  
@@ -1380,7 +1380,7 @@ python test_prompt_caching.py --model-id openai.gpt-5.6-sol --region us-east-2  
 - 체크포인트는 로컬 `/tmp`에 있으면 그것을 쓰고, 없을 때만 S3에서 받습니다. 새 microVM의 새 세션은 S3에도 없어 404가 나지만 오류가 아니며 약 0.2초입니다.
 - 개선 효과는 v127 배포 후 1회씩만 재측정했습니다. 새 이미지로 처음 띄운 요청은 디스크·CPU 구간이 평소보다 느릴 수 있어(이전 배포에서 50.7초, 원인 미확인), 같은 이미지로 새 세션을 여러 번 재서 확인해야 합니다.
 - `HOST_FETCHED_SERVERS`에 `agent-gateway`를 추가하면 gateway 경유 UI 읽기를 아예 건너뛸 수 있지만, 웹 호스트가 gateway 리소스를 읽는 경로가 없어서 현재는 적용하지 않았습니다.
-- 남은 stdio MCP(`conversation-map`, `aws document` 등)도 같은 기동 비용이 있습니다. `conversation-map`은 기본 선택이 아니고 자주 쓰지 않아 stdio를 유지합니다. 선택한 경우에만 비용이 들고, 이번 재측정에서는 약 18초였습니다(로컬 단독 기동은 0.38초라 microVM의 서브프로세스 기동 비용으로 보입니다).
+- 남은 stdio MCP(`conversation-map`, `aws-document` 등)도 같은 기동 비용이 있습니다. `conversation-map`은 기본 선택이 아니고 자주 쓰지 않아 stdio를 유지합니다. 선택한 경우에만 비용이 들고, 이번 재측정에서는 약 18초였습니다(로컬 단독 기동은 0.38초라 microVM의 서브프로세스 기동 비용으로 보입니다).
 - 새 세션의 S3 체크포인트 404 확인은 건너뛰지 않습니다. 런타임이 새 세션인지 알 수 없고, 잘못 건너뛰면 이전 대화를 덮어쓸 수 있는데 절약량은 약 1초 이하입니다.
 - AgentCore Runtime ARN 조회(`list_agent_runtimes`)는 프로세스 안에서 캐시합니다([mcp_config.py](./runtime_agent/langgraph/mcp_config.py) `_RUNTIME_ARN_CACHE`). 배포된 런타임은 `config.json`에 URL이 있어 원래 조회하지 않으므로 효과는 설정에 URL이 없는 경우에 한정됩니다.
 
@@ -2673,7 +2673,7 @@ https://{region}.console.aws.amazon.com/cloudwatch/home?region={region}#dashboar
 
 <img width="800" alt="image" src="https://github.com/user-attachments/assets/9f13f8e7-a572-4b70-b166-fe2c99898c5e" />
 
-"aws document로 agent evalutation 에 대해 조사해줘."로 하면 아래와 같이 많은 tool을 이용해 필요한 정보를 조회합니다.
+"aws-document로 agent evalutation 에 대해 조사해줘."로 하면 아래와 같이 많은 tool을 이용해 필요한 정보를 조회합니다.
 
 <img width="800" alt="image" src="https://github.com/user-attachments/assets/6c3a92c4-cd05-42b3-9e40-0122133f489e" />
 
