@@ -130,20 +130,22 @@
 - 같은 서버를 로컬 python3.13에서 stdio로 띄워 `initialize`까지 재면 **0.38초**입니다. 모듈 import도 mcp 패키지 약 0.35초가 대부분입니다. 코드 자체가 느린 것이 아니라 **AgentCore microVM에서 Python 서브프로세스를 새로 띄우는 비용**(디스크·CPU, 동시에 도는 다른 MCP 연결)이 큽니다. 개선 전 `memory`가 31초, aws-documentation이 10~23초였던 것과 같은 패턴입니다.
 - 이 서버가 하는 일은 `graph.json`을 읽는 것뿐이라 subprocess가 필요 없습니다.
 
-### 개선 후보 (아직 적용하지 않음)
+### 개선 후보와 결정
 
-1. **`conversation-map`을 in-process `@tool`로 전환** (예상 효과: cold start 약 18초 감소).
-   - `recall_memory`와 같은 방식입니다. 사용자는 `identity_tool_interceptor.get_current_user_id()`로 읽고, 환경변수 `AGENTCORE_USER_ID`를 쓰지 않습니다.
-   - 등록 조건은 Settings의 Knowledge Graph(`knowledge_graph_enabled`)로 합니다. 지금은 stdio 서버에 `KNOWLEDGE_GRAPH_ENABLED` 환경변수를 넘겨 서버가 스스로 거부하는 구조입니다.
-   - `mcp_conversation_map.recall_conversation_map`이 이미 순수 함수라 감싸는 코드는 작습니다. 동기 함수이므로 `asyncio.to_thread`로 실행합니다.
-   - 확인할 것: UI 타임라인이 `mcpServer: conversation-map`에 의존하는지, 에이전트 캐시 키에 `knowledge_graph_enabled`가 이미 들어 있는지(`_active_knowledge_graph`가 있어 들어 있는 것으로 보입니다).
+1. **`conversation-map`을 in-process `@tool`로 전환** (하지 않기로 함).
+   - 이번 측정에서 MCP 초기화 약 18초를 이 서버가 결정했지만, 자주 쓰는 기능이 아니고 기본 선택 MCP도 아닙니다. 선택한 사용자만 stdio 기동 비용을 내므로 현재 구조를 유지합니다.
+   - 선택하지 않으면 이 비용은 없습니다. 이번 측정은 일부러 선택한 경우라 cold start 수치가 기본 구성보다 크게 나왔습니다.
+   - 나중에 전환한다면 `recall_memory`와 같은 방식입니다. 사용자는 `identity_tool_interceptor.get_current_user_id()`로 읽고, 등록 조건은 Settings의 Knowledge Graph(`knowledge_graph_enabled`)로 합니다.
 2. **runtime ARN 조회 결과 캐시** (적용함, 이번 cold start에는 효과 없음).
    - `mcp_config._find_agent_runtime_arn`에 프로세스 단위 캐시(`_RUNTIME_ARN_CACHE`, 키는 region+이름)를 넣었습니다. 성공한 조회만 저장하므로 일시 실패나 아직 배포되지 않은 runtime은 다음 요청에서 다시 시도합니다. `test_runtime_arn_cache.py`가 캐시 적중, region·이름별 분리, 실패 미저장을 확인하고, 캐시를 빼면 3개가 모두 실패합니다.
    - **배포된 런타임은 `list_agent_runtimes`를 호출하지 않았습니다.** 런타임 `config.json`에 `agentic_work_context_mcp_url`이 이미 들어 있어 `get_aws_context_mcp_url()`이 URL을 바로 반환합니다. 해당 시간대 로그에 `Discovered ...`나 `Error discovering ...`가 없었고 CloudWatch에도 `ListAgentRuntimes` 문자열이 없었습니다. 처음에 이 구간을 ARN 조회로 추정한 것은 틀렸습니다.
    - 따라서 캐시 효과는 `config.json`에 URL·ARN이 없는 경우(로컬 실행, 설정 누락, `llm-wiki`·`last30days` 등 이름 조회 경로)에 한정됩니다. 로컬에서 재면 조회 한 번이 0.6초입니다.
    - 실제 2.2초 구간(SQLite 초기화 `10.229` → `builtin_tools` 로그 `12.386`)은 `get_builtin_tools()`와 `memory_tool` import가 지배할 가능성이 큽니다. 로컬에서 `web_fetch_tools` import는 0.47초, `memory_tool` import는 0.47초였고 둘 다 대부분 `langchain_core` import입니다. microVM에서는 더 느릴 수 있지만 측정하지 않았습니다. 구간별 타이머 로그를 넣어 확인하는 것이 먼저입니다.
-3. **S3 checkpoint 404 확인을 건너뛰기** (예상 효과: 약 2.6초).
-   - 새 session에서는 S3에 객체가 있을 수 없는데 `download_file`이 먼저 `404`를 받아야 끝납니다. 로그상 빌드 시작(`07.365`)부터 404(`09.992`)까지 2.6초가 걸렸고 boto3 클라이언트 생성과 첫 호출이 이 안에 들어 있습니다. 클라이언트 생성 비용과 실제 네트워크 왕복을 나눠서 재야 정확합니다. 새 session인지 알 수 있는 정보(첫 요청인지, 이전 turn이 있는지)가 payload에 있는지 확인이 필요합니다.
+3. **S3 checkpoint 404 확인을 건너뛰기** (하지 않기로 함).
+   - 처음에는 "새 session이면 S3에 객체가 없으니 404 확인을 건너뛰면 약 2.6초를 줄인다"고 적었으나 근거가 약했습니다.
+   - **런타임은 새 세션인지 알 수 없습니다.** 받는 것은 `session_id`뿐이고, 새 id인지 이전 대화가 있는 id인데 microVM만 새로 뜬 것인지 구분하지 못합니다. ECS가 DynamoDB의 메시지 유무로 `is_new_session` 같은 플래그를 payload에 실을 수는 있습니다. 하지만 플래그가 틀리면(재시도로 첫 메시지가 두 번 처리되는 경우 등) checkpoint 없이 응답하고 이후 업로드가 S3의 이전 checkpoint를 덮어써 대화를 잃습니다.
+   - **절약량도 작습니다.** 2.6초는 빌드 시작(`07.365`)부터 404 로그(`09.992`)까지이고, 그 안에 boto3 import, S3 클라이언트 생성, 자격 증명 조회(`Found credentials from IAM Role` `09.071`)가 들어 있습니다. 자격 증명과 클라이언트는 뒤의 Bedrock·AgentCore 호출에도 필요해서 건너뛰어도 비용이 다음 단계로 옮겨갈 뿐입니다. 404 응답 구간은 약 0.9초(`09.071` → `09.992`)입니다. 앞선 측정에서는 0.2초였습니다.
+   - 위험은 크고 이득은 약 1초 이하라서 하지 않습니다. 새 세션의 404는 정상 동작입니다.
 4. **`use-vault`, `agentic-work-context` 실패 원인 조사** (성능이 아니라 정상 동작 문제).
    - 둘 다 AgentCore Runtime 호출이 `401 Unauthorized`로 끝났고 `Server returned an error response`로 로드에 실패했습니다. 로컬 `ALLOW_LOCAL_AUTH_BYPASS=1` 세션에서 보낸 요청이라 사용자 JWT(`CUSTOM_JWT`)가 없어서 생긴 현상일 가능성이 큽니다. 실제 로그인 세션에서도 그런지는 확인하지 못했습니다. 이번 cold start 수치에는 이 둘이 빠져 있다는 점만 주의하면 됩니다.
 5. **2회차 LLM 입력이 큼** (확인 필요, 원인 미확정).

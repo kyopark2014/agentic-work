@@ -1357,6 +1357,8 @@ python test_prompt_caching.py --model-id openai.gpt-5.6-sol --region us-east-2  
 
 **측정 (UTC 2026-12-23)**: 같은 task에서 첫 요청 21.0초, 두 번째 요청 3.5초. LLM 호출은 약 2.7초이고 나머지가 microVM 기동과 agent/MCP 구성이었습니다. 브라우저에서 보낸 실제 요청(MCP 4개 선택)은 런타임 수신부터 최종 응답까지 약 59초였고, 첫 LLM 호출 전까지(cold start)가 약 43초였습니다. 그중 `memory` stdio 서버 하나가 약 31초였습니다.
 
+**배포 후 재측정 (UTC 2026-12-24, 런타임 v127)**: 새 사용자로 MCP 4개(`agent-gateway`, `use-vault`, `agentic-work-context`, `conversation-map`)를 선택해 보낸 첫 요청이 44초, 같은 task의 두 번째 요청이 12초였습니다. `memory` stdio 서버는 사라졌고 `recall_memory`가 내장 도구로 호출됐으며, gateway UI 읽기는 1번, 디렉터리 확인과 skill 탐색 로그는 각각 1번이었습니다. 이번 구성에서 MCP 초기화(약 18초)를 결정한 것은 선택한 `conversation-map` stdio 서버입니다. 로컬 인증 우회 세션이라 `use-vault`와 `agentic-work-context`는 `401`로 로드되지 않았고, 실제 브라우저 요청과 같은 조건이 아닙니다. 자세한 내용은 [개선2](./coldstart_analysis.md#개선2)를 참고하세요.
+
 | 병목 | 원인 | 조치 |
 |------|------|------|
 | `memory` stdio MCP 서버 (약 31초) | 별도 파이썬 프로세스를 띄우고 `boto3`·`bedrock_agentcore`를 다시 import | 에이전트 프로세스 안의 `@tool`로 변경. Memory 토글이 켜져 있을 때만 등록 ([Memory](#memory)) |
@@ -1376,9 +1378,11 @@ python test_prompt_caching.py --model-id openai.gpt-5.6-sol --region us-east-2  
 **알아둘 점**
 
 - 체크포인트는 로컬 `/tmp`에 있으면 그것을 쓰고, 없을 때만 S3에서 받습니다. 새 microVM의 새 세션은 S3에도 없어 404가 나지만 오류가 아니며 약 0.2초입니다.
-- 위 개선 중 일부는 배포 후 재측정하지 않았습니다. 새 이미지로 처음 띄운 요청은 디스크·CPU 구간이 평소보다 느려 50.7초가 나왔기 때문에(원인 미확인), 효과는 같은 이미지로 새 세션을 여러 번 재서 확인해야 합니다.
+- 개선 효과는 v127 배포 후 1회씩만 재측정했습니다. 새 이미지로 처음 띄운 요청은 디스크·CPU 구간이 평소보다 느릴 수 있어(이전 배포에서 50.7초, 원인 미확인), 같은 이미지로 새 세션을 여러 번 재서 확인해야 합니다.
 - `HOST_FETCHED_SERVERS`에 `agent-gateway`를 추가하면 gateway 경유 UI 읽기를 아예 건너뛸 수 있지만, 웹 호스트가 gateway 리소스를 읽는 경로가 없어서 현재는 적용하지 않았습니다.
-- 남은 stdio MCP(`conversation-map`, `aws document` 등)도 같은 기동 비용이 있습니다. 가능하면 원격 MCP나 내장 도구로 옮기는 편이 cold start에 유리합니다.
+- 남은 stdio MCP(`conversation-map`, `aws document` 등)도 같은 기동 비용이 있습니다. `conversation-map`은 기본 선택이 아니고 자주 쓰지 않아 stdio를 유지합니다. 선택한 경우에만 비용이 들고, 이번 재측정에서는 약 18초였습니다(로컬 단독 기동은 0.38초라 microVM의 서브프로세스 기동 비용으로 보입니다).
+- 새 세션의 S3 체크포인트 404 확인은 건너뛰지 않습니다. 런타임이 새 세션인지 알 수 없고, 잘못 건너뛰면 이전 대화를 덮어쓸 수 있는데 절약량은 약 1초 이하입니다.
+- AgentCore Runtime ARN 조회(`list_agent_runtimes`)는 프로세스 안에서 캐시합니다([mcp_config.py](./runtime_agent/langgraph/mcp_config.py) `_RUNTIME_ARN_CACHE`). 배포된 런타임은 `config.json`에 URL이 있어 원래 조회하지 않으므로 효과는 설정에 URL이 없는 경우에 한정됩니다.
 
 ### Memory
 
