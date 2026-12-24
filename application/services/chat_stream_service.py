@@ -173,9 +173,13 @@ class ChatStreamService:
                 if tool_name:
                     for i in range(len(tool_events) - 1, -1, -1):
                         existing = tool_events[i]
+                        # Fold only into a card that still has a placeholder id.
+                        # Parallel calls of one tool each keep their own card.
+                        existing_id = existing.get("toolUseId")
                         if (
                             existing.get("type") == "tool"
                             and existing.get("tool") == tool_name
+                            and (not existing_id or existing_id == tool_name)
                         ):
                             if mapped.get("toolUseId") and mapped["toolUseId"] != tool_name:
                                 tool_events[i] = mapped
