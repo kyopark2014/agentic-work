@@ -60,12 +60,12 @@
     "acl_enabled": true,
     "acl_user": "kyopark2014@gmail.com",
     "tip_enabled": false,
-    "notes": "S3 global ACL ALLOW only for context_acl_user. aws-context MCP uses service credentials (no end-user TIP). User-scoped Context retrieval requires Trusted Identity Propagation."
+    "notes": "S3 global ACL ALLOW only for context_acl_user. agentic-work-context MCP uses service credentials (no end-user TIP). User-scoped Context retrieval requires Trusted Identity Propagation."
   },
   "agentic_work_context_mcp_runtime_arn": "arn:aws:bedrock-agentcore:us-west-2:262976740991:runtime/agentic_work_context-V9Om5wABWj",
   "agentic_work_context_mcp_url": "https://bedrock-agentcore.us-west-2.amazonaws.com/runtimes/arn%3Aaws%3Abedrock-agentcore%3Aus-west-2%3A262976740991%3Aruntime%2Fagentic_work_context-V9Om5wABWj/invocations?qualifier=DEFAULT",
   "agentic_work_context_mcp_role": "arn:aws:iam::262976740991:role/role-agentic-work-context-mcp-for-agentic-work-us-west-2",
   "agentic_work_context_mcp_ecr_repository": "agentic_work_context",
-  "agentic_work_context_mcp_image_tag": "20261223130632",
+  "agentic_work_context_mcp_image_tag": "20261223214737",
   "agentic_work_context_mcp_region": "us-west-2"
 }
