@@ -113,13 +113,23 @@ def ensure_domain(idp, pool_id: str, prefix: str, dry: bool) -> str:
     return prefix
 
 
-def ensure_client(idp, pool_id: str, name: str, callback: str, dry: bool) -> str:
+def ensure_client(
+    idp,
+    pool_id: str,
+    name: str,
+    callback: str,
+    dry: bool,
+    *,
+    callbacks: list[str] | None = None,
+    logouts: list[str] | None = None,
+) -> str:
     kwargs = dict(
         ClientName=name,
         GenerateSecret=False,
         SupportedIdentityProviders=["Google"],
-        CallbackURLs=[callback, "http://localhost:8000/api/session/cognito/callback"],
-        LogoutURLs=[callback.rsplit("/api/", 1)[0] + "/"],
+        CallbackURLs=callbacks
+        or [callback, "http://localhost:8000/api/session/cognito/callback"],
+        LogoutURLs=logouts or [callback.rsplit("/api/", 1)[0] + "/"],
         AllowedOAuthFlows=["code"],
         AllowedOAuthFlowsUserPoolClient=True,
         AllowedOAuthScopes=["openid", "email", "profile"],
@@ -136,7 +146,11 @@ def ensure_client(idp, pool_id: str, name: str, callback: str, dry: bool) -> str
                 if c["ClientName"] == name:
                     print(f"  app client exists -> updating: {c['ClientId']}")
                     if not dry:
-                        idp.update_user_pool_client(UserPoolId=pool_id, ClientId=c["ClientId"], **kwargs)
+                        # GenerateSecret is create-only; update rejects it.
+                        update_kwargs = {k: v for k, v in kwargs.items() if k != "GenerateSecret"}
+                        idp.update_user_pool_client(
+                            UserPoolId=pool_id, ClientId=c["ClientId"], **update_kwargs
+                        )
                     return c["ClientId"]
     print(f"  creating app client {name}")
     if dry:
@@ -215,12 +229,14 @@ def _load_google_secret(sm, project: str, google_id: str, dry: bool, interactive
     return google_id, secret
 
 
-def is_configured(cfg: dict, ob_cfg: dict, idp) -> bool:
+def is_configured(cfg: dict, ob_cfg: dict, idp, skills_cfg: dict | None = None) -> bool:
     """True when the pool exists and both configs already carry cognito_* keys."""
     keys = ("cognito_user_pool_id", "cognito_client_id", "cognito_domain")
     if not all(cfg.get(k) for k in keys):
         return False
     if ob_cfg.get("sharing_url") and not all(ob_cfg.get(k) for k in keys):
+        return False
+    if skills_cfg is not None and not all(skills_cfg.get(k) for k in keys):
         return False
     try:
         idp.describe_user_pool(UserPoolId=cfg["cognito_user_pool_id"])
@@ -229,7 +245,8 @@ def is_configured(cfg: dict, ob_cfg: dict, idp) -> bool:
     return True
 
 
-def setup(dry_run: bool = False, ob_note_dir: str | None = None, *, skip_if_done: bool = False,
+def setup(dry_run: bool = False, ob_note_dir: str | None = None, agent_skills_dir: str | None = None, *,
+          skip_if_done: bool = False,
           interactive: bool = False, config_path: Path | None = None) -> bool:
     """Create/update Cognito federation. Returns False when skipped as already done."""
     global CONFIG_PATH
@@ -241,9 +258,15 @@ def setup(dry_run: bool = False, ob_note_dir: str | None = None, *, skip_if_done
     google_id = (cfg.get("google_client_id") or "").strip()
     ob_cfg_path = Path(ob_note_dir or ROOT.parent / "ob-note") / "config.json"
     ob_cfg = json.loads(ob_cfg_path.read_text(encoding="utf-8")) if ob_cfg_path.exists() else {}
+    skills_cfg_path = Path(agent_skills_dir or ROOT.parent / "agent-skills") / "application" / "config.json"
+    skills_cfg = (
+        json.loads(skills_cfg_path.read_text(encoding="utf-8"))
+        if skills_cfg_path.exists()
+        else None
+    )
     idp = boto3.client("cognito-idp", region_name=region)
 
-    if skip_if_done and is_configured(cfg, ob_cfg, idp):
+    if skip_if_done and is_configured(cfg, ob_cfg, idp, skills_cfg):
         print(f"Cognito already configured ({cfg['cognito_user_pool_id']}) - skipping setup")
         return False
 
@@ -284,8 +307,25 @@ def setup(dry_run: bool = False, ob_note_dir: str | None = None, *, skip_if_done
     else:
         print("  ob-note sharing_url missing -> skipping ob-note app client")
 
+    skills_client_id = ""
+    if skills_cfg is not None:
+        # agent-skills runs locally on :8501 and may also be served from sharing_url.
+        sk_callbacks = ["http://localhost:8501/api/session/cognito/callback"]
+        sk_logouts = ["http://localhost:8501/"]
+        sk_url = (skills_cfg.get("sharing_url") or "").rstrip("/")
+        if sk_url.startswith("https://"):
+            sk_callbacks.append(f"{sk_url}/api/session/cognito/callback")
+            sk_logouts.append(f"{sk_url}/")
+        skills_client_id = ensure_client(
+            idp, pool_id, "agent-skills-web", sk_callbacks[0], dry_run,
+            callbacks=sk_callbacks, logouts=sk_logouts,
+        )
+
     full_domain = f"{domain}.auth.{region}.amazoncognito.com"
     print(f"\nGoogle redirect URI to register: https://{full_domain}/oauth2/idpresponse")
+
+    # Every app client whose ID tokens the JWT-protected MCP runtimes must accept.
+    all_clients = [c for c in (ob_client_id, client_id, skills_client_id) if c]
 
     if not dry_run:
         cfg.update(
@@ -293,6 +333,7 @@ def setup(dry_run: bool = False, ob_note_dir: str | None = None, *, skip_if_done
             cognito_region=region,
             cognito_domain=full_domain,
             cognito_client_id=client_id,
+            cognito_allowed_client_ids=all_clients,
         )
         save(cfg)
         print(f"wrote cognito_* to {CONFIG_PATH}")
@@ -302,11 +343,26 @@ def setup(dry_run: bool = False, ob_note_dir: str | None = None, *, skip_if_done
                 cognito_region=region,
                 cognito_domain=full_domain,
                 cognito_client_id=ob_client_id,
-                cognito_allowed_client_ids=[ob_client_id, client_id],
+                cognito_allowed_client_ids=all_clients,
             )
             ob_cfg_path.write_text(json.dumps(ob_cfg, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
             print(f"wrote cognito_* to {ob_cfg_path}")
-    print(f"agentic-work client: {client_id}  ob-note client: {ob_client_id or '-'}")
+        if skills_client_id and skills_cfg is not None:
+            skills_cfg.update(
+                cognito_user_pool_id=pool_id,
+                cognito_region=region,
+                cognito_domain=full_domain,
+                cognito_client_id=skills_client_id,
+                cognito_allowed_client_ids=all_clients,
+            )
+            skills_cfg_path.write_text(
+                json.dumps(skills_cfg, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
+            )
+            print(f"wrote cognito_* to {skills_cfg_path}")
+    print(
+        f"agentic-work client: {client_id}  ob-note client: {ob_client_id or '-'}  "
+        f"agent-skills client: {skills_client_id or '-'}"
+    )
     return True
 
 
@@ -319,8 +375,13 @@ def main() -> None:
         default=str(ROOT.parent / "ob-note"),
         help="ob-note checkout whose config.json receives the cognito_* values",
     )
+    ap.add_argument(
+        "--agent-skills-dir",
+        default=str(ROOT.parent / "agent-skills"),
+        help="agent-skills checkout whose application/config.json receives the cognito_* values",
+    )
     args = ap.parse_args()
-    setup(args.dry_run, args.ob_note_dir, skip_if_done=args.skip_if_done, interactive=True)
+    setup(args.dry_run, args.ob_note_dir, args.agent_skills_dir, skip_if_done=args.skip_if_done, interactive=True)
 
 
 if __name__ == "__main__":
