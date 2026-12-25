@@ -355,11 +355,14 @@ function notionBodyToMarkdown(body) {
     .replace(/<(?:b|strong)>([\s\S]*?)<\/(?:b|strong)>/g, "**$1**")
     .replace(/<(?:i|em)>([\s\S]*?)<\/(?:i|em)>/g, "*$1*")
     .replace(/<code>([\s\S]*?)<\/code>/g, "`$1`")
+    .replace(/<(?:s|del|strike)>([\s\S]*?)<\/(?:s|del|strike)>/g, "~~$1~~")
+    // Styling-only wrappers (color / underline / span): keep the text, drop the tag.
+    .replace(/<\/?(?:span|u|mark|font|sup|sub)(?:\s[^>]*)?>/g, "")
     .replace(/<br\s*\/?>/g, "\n")
     .replace(/<(?:p|empty-block)\s*\/>/g, "")
     // Layout wrappers carry no content of their own.
     .replace(/<\/?(?:columns|column|synced_block|synced_block_reference|table_of_contents|ancestor-path)[^>]*>/g, "")
-    .replace(/\\([\[\]])/g, "$1")
+    .replace(/\\([\[\]|])/g, "$1")
     .replace(/(\n- \[[^\n]*\]\([^\n)]*\))\n+(?=- \[)/g, "$1\n");
   return dedent(t);
 }
