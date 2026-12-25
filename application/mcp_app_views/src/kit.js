@@ -37,7 +37,8 @@ const kit = (() => {
    * constructs is turned back into markup, and links must be http(s). Note content is
    * untrusted, so raw HTML in the source is shown as text, never executed.
    */
-  function renderMarkdown(src) {
+  function renderMarkdown(src, opts) {
+    const sep = opts && opts.breaks ? "<br>" : " ";
     const lines = String(src == null ? "" : src).replace(/\r\n?/g, "\n").split("\n");
     const out = [];
     let i = 0, listType = null;
@@ -58,7 +59,7 @@ const kit = (() => {
         while (i < lines.length && !/^```/.test(lines[i])) buf.push(lines[i++]);
         i++; out.push(`<pre><code>${esc(buf.join("\n"))}</code></pre>`); continue;
       }
-      const h = /^(#{1,4})\s+(.*)$/.exec(line);
+      const h = /^(#{1,6})\s+(.*)$/.exec(line);
       if (h) { closeList(); out.push(`<h${h[1].length}>${inline(h[2])}</h${h[1].length}>`); i++; continue; }
       if (/^\s*(-{3,}|\*{3,})\s*$/.test(line)) { closeList(); out.push("<hr>"); i++; continue; }
       const task = /^\s*[-*]\s+\[( |x|X)\]\s+(.*)$/.exec(line);
@@ -74,8 +75,8 @@ const kit = (() => {
       if (/^>\s?/.test(line)) { closeList(); const buf = []; while (i < lines.length && /^>\s?/.test(lines[i])) buf.push(lines[i++].replace(/^>\s?/, "")); out.push(`<blockquote>${inline(buf.join(" "))}</blockquote>`); continue; }
       if (!line.trim()) { closeList(); i++; continue; }
       closeList(); const buf = [line]; i++;
-      while (i < lines.length && lines[i].trim() && !/^(#{1,4}\s|```|>|\s*[-*]\s|\s*\d+[.)]\s)/.test(lines[i])) buf.push(lines[i++]);
-      out.push(`<p>${inline(buf.join(" "))}</p>`);
+      while (i < lines.length && lines[i].trim() && !/^(#{1,6}\s|```|>|\s*[-*]\s|\s*\d+[.)]\s|\s*(-{3,}|\*{3,})\s*$)/.test(lines[i])) buf.push(lines[i++]);
+      out.push(`<p>${buf.map(inline).join(sep)}</p>`);
     }
     closeList();
     return out.join("\n");

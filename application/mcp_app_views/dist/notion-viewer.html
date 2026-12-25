@@ -246,7 +246,8 @@ const kit = (() => {
    * constructs is turned back into markup, and links must be http(s). Note content is
    * untrusted, so raw HTML in the source is shown as text, never executed.
    */
-  function renderMarkdown(src) {
+  function renderMarkdown(src, opts) {
+    const sep = opts && opts.breaks ? "<br>" : " ";
     const lines = String(src == null ? "" : src).replace(/\r\n?/g, "\n").split("\n");
     const out = [];
     let i = 0, listType = null;
@@ -267,7 +268,7 @@ const kit = (() => {
         while (i < lines.length && !/^```/.test(lines[i])) buf.push(lines[i++]);
         i++; out.push(`<pre><code>${esc(buf.join("\n"))}</code></pre>`); continue;
       }
-      const h = /^(#{1,4})\s+(.*)$/.exec(line);
+      const h = /^(#{1,6})\s+(.*)$/.exec(line);
       if (h) { closeList(); out.push(`<h${h[1].length}>${inline(h[2])}</h${h[1].length}>`); i++; continue; }
       if (/^\s*(-{3,}|\*{3,})\s*$/.test(line)) { closeList(); out.push("<hr>"); i++; continue; }
       const task = /^\s*[-*]\s+\[( |x|X)\]\s+(.*)$/.exec(line);
@@ -283,8 +284,8 @@ const kit = (() => {
       if (/^>\s?/.test(line)) { closeList(); const buf = []; while (i < lines.length && /^>\s?/.test(lines[i])) buf.push(lines[i++].replace(/^>\s?/, "")); out.push(`<blockquote>${inline(buf.join(" "))}</blockquote>`); continue; }
       if (!line.trim()) { closeList(); i++; continue; }
       closeList(); const buf = [line]; i++;
-      while (i < lines.length && lines[i].trim() && !/^(#{1,4}\s|```|>|\s*[-*]\s|\s*\d+[.)]\s)/.test(lines[i])) buf.push(lines[i++]);
-      out.push(`<p>${inline(buf.join(" "))}</p>`);
+      while (i < lines.length && lines[i].trim() && !/^(#{1,6}\s|```|>|\s*[-*]\s|\s*\d+[.)]\s|\s*(-{3,}|\*{3,})\s*$)/.test(lines[i])) buf.push(lines[i++]);
+      out.push(`<p>${buf.map(inline).join(sep)}</p>`);
     }
     closeList();
     return out.join("\n");
@@ -325,10 +326,70 @@ const S = {
 };
 
 // ---------------------------------------------------------------- data
+// `notion-fetch` text is Notion's XML-ish format, not markdown:
+//   Here is the result of "fetch" ...: <page url="..." icon=".."> <properties>{"title":..}</properties>
+//   <content> ...body with <callout>/<table>/<b>/<code>/<page> tags... </content> </page>
+// The hosted MCP usually wraps it as JSON {title, url, text: "<that string>"}, so the
+// conversion has to run on `text` after JSON.parse as well as on a bare string.
+const dedent = (t) => String(t).split("\n").map((l) => l.replace(/^\t+/, "")).join("\n");
+
+function notionBodyToMarkdown(body) {
+  let t = String(body);
+  // Containers first (inner content is converted by the generic rules below).
+  t = t.replace(/<callout([^>]*)>([\s\S]*?)<\/callout>/g, (_, attrs, inner) => {
+    const ic = /icon="([^"]*)"/.exec(attrs);
+    const lines = dedent(inner).trim().split("\n").map((l) => l.trim()).filter(Boolean);
+    if (ic && lines.length) lines[0] = `${ic[1]} ${lines[0]}`;
+    return "\n" + lines.map((l) => "> " + l).join("\n") + "\n";
+  });
+  t = t.replace(/<table[^>]*>([\s\S]*?)<\/table>/g, (_, inner) => {
+    const rows = [...inner.matchAll(/<tr[^>]*>([\s\S]*?)<\/tr>/g)].map((m) =>
+      [...m[1].matchAll(/<t[dh][^>]*>([\s\S]*?)<\/t[dh]>/g)].map((c) => c[1].replace(/\s+/g, " ").trim()));
+    return "\n" + rows.map((r, i) => `- ${i === 0 ? r.map((c) => `**${c}**`).join(" · ") : r.join(" · ")}`).join("\n") + "\n";
+  });
+  t = t.replace(/<details[^>]*>\s*<summary>([\s\S]*?)<\/summary>([\s\S]*?)<\/details>/g,
+    (_, sum, inner) => `\n**${sum.trim()}**\n${dedent(inner).trim()}\n`);
+  t = t
+    .replace(/<page\s+url="([^"]*)"[^>]*>([\s\S]*?)<\/page>/g, (_, u, x) => `\n- [${x.trim().replace(/[\[\]]/g, "") || u}](${u})\n`)
+    .replace(/<mention-(?:page|database)\s+url="([^"]*)"[^>]*>([\s\S]*?)<\/mention-(?:page|database)>/g, (_, u, x) => `[${x.trim().replace(/[\[\]]/g, "") || u}](${u})`)
+    .replace(/<(?:b|strong)>([\s\S]*?)<\/(?:b|strong)>/g, "**$1**")
+    .replace(/<(?:i|em)>([\s\S]*?)<\/(?:i|em)>/g, "*$1*")
+    .replace(/<code>([\s\S]*?)<\/code>/g, "`$1`")
+    .replace(/<br\s*\/?>/g, "\n")
+    .replace(/<(?:p|empty-block)\s*\/>/g, "")
+    // Layout wrappers carry no content of their own.
+    .replace(/<\/?(?:columns|column|synced_block|synced_block_reference|table_of_contents|ancestor-path)[^>]*>/g, "")
+    .replace(/\\([\[\]])/g, "$1")
+    .replace(/(\n- \[[^\n]*\]\([^\n)]*\))\n+(?=- \[)/g, "$1\n");
+  return dedent(t);
+}
+
+function parseNotionFetch(text) {
+  const c = text.indexOf("<content>");
+  if (c < 0) return null;
+  const m = /<page\s+url="([^"]*)"[^>]*>/.exec(text.slice(0, c));
+  let title = "";
+  const pr = /<properties>([\s\S]*?)<\/properties>/.exec(text.slice(0, c));
+  if (pr) { try { title = String(JSON.parse(pr[1].trim()).title || ""); } catch (_) { /* keep empty */ } }
+  // The closing tags are missing when a long page is cut off, so do not require them.
+  const body = text.slice(c + "<content>".length).replace(/\s*<\/content>\s*(?:<\/page>)?\s*$/, "");
+  return { title, url: m ? m[1] : "", text: notionBodyToMarkdown(body).trim(), _fetch: true };
+}
+
+function unwrapFetch(o) {
+  if (o && typeof o === "object" && !Array.isArray(o) && typeof o.text === "string") {
+    const f = parseNotionFetch(o.text);
+    if (f) return { ...o, text: f.text, title: o.title || f.title, url: o.url || f.url };
+  }
+  return o;
+}
+
 function parse(result) {
   for (const b of (result && result.content) || []) {
     if (b && typeof b.text === "string") {
-      try { return JSON.parse(b.text); } catch (_) { return { _text: b.text }; }
+      let obj;
+      try { obj = JSON.parse(b.text); } catch (_) { return parseNotionFetch(b.text) || { _text: b.text }; }
+      return unwrapFetch(obj);
     }
   }
   return null;
@@ -395,7 +456,7 @@ function reader() {
     <div class="nv-reader-head"><h2>${kit.esc(iconOf(p.icon))} ${kit.esc(p.title || "제목 없음")}</h2>
       ${kit.safeUrl(p.url) ? `<button class="k-btn" data-act="openurl" data-url="${kit.esc(p.url)}">Notion에서 열기</button>` : ""}</div>
     <div class="k-caption k-faint" style="margin-bottom:8px">${p.page_last_edited_at ? "수정 " + kit.esc(kit.fmtDate(p.page_last_edited_at)) : ""}</div>
-    <div class="k-md">${kit.renderMarkdown(p.text || p._text || "")}</div></div>`;
+    <div class="k-md">${kit.renderMarkdown(p.text || p._text || "", { breaks: true })}</div></div>`;
 }
 
 function listPane() {
@@ -446,6 +507,9 @@ async function selectItem(r) {
     const res = await app.callServerTool({ name: "notion-fetch", arguments: { id: r.url || r.id } });
     if (res && res.isError) throw new Error("페이지를 불러오지 못했습니다.");
     S.page = parse(res);
+    if (S.page && !S.page.page_last_edited_at) S.page.page_last_edited_at = r.timestamp;
+    if (S.page && !S.page.title) S.page.title = r.title;
+    if (S.page && !S.page.icon) S.page.icon = r.icon;
   } catch (e) {
     S.pageError = e && e.message ? e.message : String(e);
   } finally {
