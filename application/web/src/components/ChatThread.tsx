@@ -113,8 +113,14 @@ export function ChatThread({
             </div>
           )}
           {!loading &&
-            messages.map((m) => (
-              <MessageFromRecord key={m.id} message={m} />
+            messages.map((m, i) => (
+              <MessageFromRecord
+                key={m.id}
+                message={m}
+                compactTaskId={
+                  taskId && !streaming && i === messages.length - 1 ? taskId : undefined
+                }
+              />
             ))}
           {!loading && streaming && hasLiveStream && (
             <MessageBubble

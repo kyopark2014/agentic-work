@@ -300,6 +300,19 @@ async def agent_langgraph(payload):
             yield {"result": {"messages": [{"role": "assistant", "content": "사용 가능한 도구가 없습니다."}], "image_url": []}}
             return
 
+        if payload.get("action") == "compact":
+            import langgraph_agent as _lg
+
+            info = await _lg.request_manual_compact(
+                app,
+                config,
+                model_id=getattr(chat, "model_id", None),
+                model_type=getattr(chat, "model_type", None),
+            )
+            await chat.persist_checkpoint_to_session_storage()
+            yield {"compact": info}
+            return
+
         message_content = query or ""
         if files:
             file_summaries = []

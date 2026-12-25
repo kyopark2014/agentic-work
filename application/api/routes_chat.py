@@ -31,6 +31,34 @@ class ChatRequest(BaseModel):
         return self
 
 
+@router.post("/{task_id}/compact")
+def compact_task(task_id: str, request: Request):
+    """Manual Compact: clear old tool results in the model view (no summary)."""
+    from application import run_registry
+    from application.agentcore_client import AgentCoreService
+    from application.utils import _normalize_mcp_list
+
+    user_id = require_user_id(request)
+    task = task_store.get_task_refreshing(task_id, user_id)
+    if not task:
+        raise HTTPException(status_code=404, detail="Task not found")
+    if run_registry.is_running(task_id):
+        raise HTTPException(status_code=409, detail="Run in progress")
+    try:
+        info = AgentCoreService().compact(
+            user_id,
+            _normalize_mcp_list(task.get("mcp_servers") or []),
+            task["model_name"],
+            task.get("runtime_session_id") or task_id,
+            task_id=task_id,
+            skill_list=task.get("skills") or [],
+        )
+    except Exception:
+        logger.exception("compact failed task=%s", task_id)
+        raise HTTPException(status_code=502, detail="Compact failed")
+    return info
+
+
 @router.post("/{task_id}/chat")
 def chat_stream(task_id: str, body: ChatRequest, request: Request):
     user_id = require_user_id(request)
