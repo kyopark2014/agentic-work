@@ -1488,8 +1488,8 @@ body.is-resizing-sidebar iframe {
   display: flex;
   flex-direction: column;
   width: auto;
-  border-radius: 0;
-  border: 0;
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
   background: var(--bg-primary);
 }
 

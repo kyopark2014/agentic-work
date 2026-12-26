@@ -81,14 +81,20 @@ function buildSrcDoc(
   return html + boot;
 }
 
+/** Keep in sync with .message-row max-width in agent.css. */
+const FULLSCREEN_MAX_WIDTH = 820;
+
 /** The chat column minus the composer: where a fullscreen app is laid out. */
 function fullscreenInsets() {
   const main = document.querySelector(".main-panel")?.getBoundingClientRect();
   const composer = document.querySelector(".chat-input-area")?.getBoundingClientRect();
+  // Same column width as the chat bubbles (.message-row max-width), centered in the panel.
+  const width = main ? Math.min(main.width, FULLSCREEN_MAX_WIDTH) : 0;
+  const side = main ? (main.width - width) / 2 : 0;
   return {
     top: main?.top ?? 0,
-    left: main?.left ?? 0,
-    right: main ? Math.max(0, window.innerWidth - main.right) : 0,
+    left: main ? main.left + side : 0,
+    right: main ? Math.max(0, window.innerWidth - main.right) + side : 0,
     // Leave the composer visible so the user can keep talking to the app via Claude.
     bottom: composer ? Math.max(0, window.innerHeight - composer.top) : 0,
   };
