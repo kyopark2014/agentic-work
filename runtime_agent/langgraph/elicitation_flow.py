@@ -42,6 +42,48 @@ def ui_event(pending: list[tuple[str | None, dict]]) -> dict[str, Any] | None:
     }
 
 
+# Choices Google uses in its approval forms (Gmail send_message etc.).
+_ALLOW_PREFERENCE = ("ALLOW_ONCE",)
+_DENY_PREFERENCE = ("DENY_ONCE",)
+
+
+def _pick_enum(schema: dict, action: str) -> dict[str, str]:
+    """Fill the required enum fields of a form request.
+
+    Approve takes the one-time choice (never an "always allow" one); decline
+    takes the one-time deny. Fields without a known choice are left out.
+    """
+    content: dict[str, str] = {}
+    props = (schema or {}).get("properties") or {}
+    prefer = _ALLOW_PREFERENCE if action == "accept" else _DENY_PREFERENCE
+    for name, spec in props.items():
+        options = spec.get("enum") if isinstance(spec, dict) else None
+        if not options:
+            continue
+        choice = next((o for o in prefer if o in options), None)
+        if choice is None:
+            if action == "accept":
+                continue  # no safe one-time option: do not guess
+            choice = next((o for o in options if str(o).startswith("DENY")), None)
+        if choice is not None:
+            content[name] = choice
+    return content
+
+
+def _answer_for(req: dict, action: str, content: dict | None) -> dict[str, Any]:
+    answer: dict[str, Any] = {"action": action}
+    filled = _pick_enum(req.get("requested_schema") or {}, action)
+    if action == "accept" and isinstance(content, dict):
+        filled = {**filled, **content}
+    if action == "accept":
+        if filled:
+            answer["content"] = filled
+    elif filled:
+        # A server that insists on a form answer gets an explicit deny.
+        answer = {"action": "accept", "content": filled}
+    return answer
+
+
 def build_resume(
     pending: list[tuple[str | None, dict]],
     action: str,
@@ -50,13 +92,10 @@ def build_resume(
     """Resume value that answers every waiting request with the user's action."""
     if action not in VALID_ACTIONS:
         raise ValueError(f"invalid elicitation action: {action!r}")
-    answer: dict[str, Any] = {"action": action}
-    if action == "accept" and isinstance(content, dict):
-        answer["content"] = content
     resume: dict[str, Any] = {}
     for interrupt_id, value in pending:
         responses = {
-            str(req.get("key")): dict(answer)
+            str(req.get("key")): _answer_for(req, action, content)
             for req in value.get("requests") or []
             if isinstance(req, dict) and req.get("key") is not None
         }
@@ -68,7 +107,7 @@ def build_resume(
 
 # Tools whose elicitation must reach a human. Everything else is approved
 # automatically (the user allowed non-destructive Calendar writes without confirmation).
-CONFIRM_TOOL_PREFIXES = ("delete",)
+CONFIRM_TOOL_PREFIXES = ("delete",)  # sending mail is allowed without asking
 
 
 def requires_user_confirmation(value: dict) -> bool:

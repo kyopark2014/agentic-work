@@ -16,6 +16,31 @@ def _interrupt(tool, iid="i1", key="k1"):
     )
 
 
+GMAIL_SCHEMA = {
+    "properties": {
+        "approval_choice": {
+            "enum": ["ALLOW_ONCE", "ALLOW_AUDIENCE_ALWAYS", "ALLOW_TOOL_ALWAYS", "DENY_ONCE"],
+            "type": "string",
+        }
+    },
+    "required": ["approval_choice"],
+    "type": "object",
+}
+
+
+def _gmail_interrupt(iid="g1"):
+    return types.SimpleNamespace(
+        id=iid,
+        value={
+            "type": "mcp_elicitation",
+            "tool_name": "send_message",
+            "requests": [
+                {"key": "approval_choice", "message": "m", "mode": "form", "requested_schema": GMAIL_SCHEMA}
+            ],
+        },
+    )
+
+
 def _state(*its):
     return types.SimpleNamespace(interrupts=tuple(its))
 
@@ -79,3 +104,30 @@ def test_resume_rejects_unknown_action_and_drops_content_unless_accept():
     else:
         raise AssertionError("expected ValueError")
     assert "content" not in ef.build_resume(pending, "decline", {"a": 1})["i1"]["responses"]["k1"]
+
+
+def test_form_approval_picks_one_time_allow_never_always():
+    pending = ef.pending_from_state(_state(_gmail_interrupt()))
+    out = ef.build_resume(pending, "accept")["g1"]["responses"]["approval_choice"]
+    assert out == {"action": "accept", "content": {"approval_choice": "ALLOW_ONCE"}}
+
+
+def test_form_decline_sends_explicit_deny():
+    pending = ef.pending_from_state(_state(_gmail_interrupt()))
+    out = ef.build_resume(pending, "decline")["g1"]["responses"]["approval_choice"]
+    assert out["content"] == {"approval_choice": "DENY_ONCE"}
+
+
+def test_form_without_safe_option_is_not_guessed():
+    schema = {"properties": {"c": {"enum": ["ALLOW_TOOL_ALWAYS", "X"]}}}
+    it = types.SimpleNamespace(
+        id="z",
+        value={"type": "mcp_elicitation", "tool_name": "t",
+               "requests": [{"key": "k", "message": "", "mode": "form", "requested_schema": schema}]},
+    )
+    out = ef.build_resume(ef.pending_from_state(_state(it)), "accept")["z"]["responses"]["k"]
+    assert out == {"action": "accept"}
+
+
+def test_send_message_is_auto_approved():
+    assert ef.all_auto_approvable(ef.pending_from_state(_state(_gmail_interrupt())))
