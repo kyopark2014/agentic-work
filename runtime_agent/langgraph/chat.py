@@ -1,4 +1,5 @@
 import asyncio
+import time
 import shutil
 import sqlite3
 import traceback
@@ -2794,8 +2795,10 @@ async def create_agent(
         return_exceptions=True,
     )
     mcp_entries: list = []
+    _failed_mcp_servers.clear()
     for server_name, loaded in zip(server_params.keys(), load_results):
         if isinstance(loaded, Exception):
+            _failed_mcp_servers[server_name] = time.monotonic()
             logger.error(f"Failed to load MCP server '{server_name}': {loaded}")
             if getattr(loaded, "__cause__", None):
                 logger.error(f"  cause: {loaded.__cause__}")
@@ -2876,6 +2879,11 @@ current_id = None
 _active_agent_session = None
 _active_drive_authed = False
 _active_gmail_authed = False
+# Servers that failed to load in the last build: name -> monotonic time of failure.
+# A cached agent built without them is rebuilt once the retry cooldown passes, so a
+# transient/config error (e.g. API not yet enabled) does not pin the microVM forever.
+_failed_mcp_servers: dict[str, float] = {}
+_MCP_RETRY_COOLDOWN_SECONDS = 60.0
 _active_notion_authed = False
 _active_knowledge_graph = None
 _active_memory = None
@@ -2898,6 +2906,20 @@ def _drive_mcp_requested(mcp_servers: list) -> bool:
 def _gmail_mcp_requested(mcp_servers: list) -> bool:
     names = {str(s).strip().lower() for s in (mcp_servers or []) if str(s).strip()}
     return bool(names & {"gmail", "google-gmail", "google gmail", "google_gmail"})
+
+
+def _failed_servers_due_for_retry(mcp_servers: list) -> list[str]:
+    """Selected servers that failed last build and whose retry cooldown has passed."""
+    if not _failed_mcp_servers:
+        return []
+    requested = {str(s).strip().lower() for s in (mcp_servers or []) if str(s).strip()}
+    now = time.monotonic()
+    return [
+        name
+        for name, failed_at in _failed_mcp_servers.items()
+        if name.lower() in requested
+        and now - failed_at >= _MCP_RETRY_COOLDOWN_SECONDS
+    ]
 
 
 def _notion_mcp_requested(mcp_servers: list) -> bool:
@@ -2949,6 +2971,12 @@ async def get_or_create_agent(
     notion_needed = _notion_mcp_requested(mcp_servers)
 
     async with _agent_build_lock:
+        retry_failed = _failed_servers_due_for_retry(mcp_servers)
+        if retry_failed:
+            logger.info(
+                "Rebuilding agent: retrying MCP server(s) that failed to load "
+                f"last time: {retry_failed}"
+            )
         cache_hit = (
             app is not None
             and _cached_tools is not None
@@ -2960,6 +2988,7 @@ async def get_or_create_agent(
             and (not drive_needed or _active_drive_authed == drive_authed)
             and (not gmail_needed or _active_gmail_authed == gmail_authed)
             and (not notion_needed or _active_notion_authed == notion_authed)
+            and not retry_failed
         )
         if cache_hit:
             set_checkpoint_session_id(session_id)
