@@ -1028,7 +1028,8 @@ def load_config(mcp_type):
             "mcpServers": {
                 "gcalendar": {
                     "type": "streamable_http",
-                    "url": "https://calendarmcp.googleapis.com/mcp/v1",
+                    # /mcp/v1self: no elicitation (the host has no interrupt UI); delete_event is not offered there.
+                    "url": "https://calendarmcp.googleapis.com/mcp/v1self",
                     "auth_type": "google_calendar_bearer",
                 }
             }
