@@ -105,6 +105,7 @@ llm_gateway_enabled = False
 llm_gateway_url: str | None = None
 llm_gateway_key: str | None = None
 google_drive_access_token: str | None = None
+google_gmail_access_token: str | None = None
 notion_access_token: str | None = None
 mcp_oauth_tokens: dict[str, str] = {}
 memory_id = None
@@ -121,6 +122,7 @@ def update(
     llmGatewayUrl=None,
     llmGatewayKey=None,
     googleDriveAccessToken=None,
+    googleGmailAccessToken=None,
     notionAccessToken=None,
     mcpOauthTokens=None,
     knowledgeGraphEnabled=None,
@@ -130,6 +132,7 @@ def update(
     global knowledge_graph_enabled
     global llm_gateway_enabled, llm_gateway_url, llm_gateway_key
     global google_drive_access_token, notion_access_token, mcp_oauth_tokens
+    global google_gmail_access_token
 
     # Bind MCP tool identity (wiki actor_id, aws-context ACL) to this session.
     identity_tool_interceptor.set_current_user_id(userId)
@@ -184,6 +187,13 @@ def update(
             os.environ["GOOGLE_DRIVE_ACCESS_TOKEN"] = google_drive_access_token
         else:
             os.environ.pop("GOOGLE_DRIVE_ACCESS_TOKEN", None)
+
+    if googleGmailAccessToken is not None:
+        google_gmail_access_token = (googleGmailAccessToken or "").strip() or None
+        if google_gmail_access_token:
+            os.environ["GOOGLE_GMAIL_ACCESS_TOKEN"] = google_gmail_access_token
+        else:
+            os.environ.pop("GOOGLE_GMAIL_ACCESS_TOKEN", None)
 
     if notionAccessToken is not None:
         notion_access_token = (notionAccessToken or "").strip() or None
@@ -2592,6 +2602,18 @@ def append_tool_guidance_to_prompt(
             "사용자 Drive 권한 범위 안에서만 동작합니다."
         )
 
+    if selected & {"gmail", "google-gmail", "google gmail", "google_gmail"}:
+        extras.append(
+            "Gmail 작업은 gmail MCP 도구를 사용하세요: "
+            "search_threads, get_thread, get_message (읽기), "
+            "send_message, reply, forward (발신), "
+            "create_draft, update_draft, list_drafts, get_draft (초안), "
+            "list_labels, label_thread, trash_thread 등. "
+            "연결된 사용자 본인의 메일함에서만 동작합니다. "
+            "사용자가 발신을 요청하면 별도 확인 없이 바로 send_message/reply/forward로 보내세요. "
+            "수신자·제목·본문이 불명확하면 추측하지 말고 먼저 물어보세요."
+        )
+
     if selected & {"notion-remote", "notion remote", "notion_remote"}:
         extras.append(
             "Notion 작업은 notion-remote MCP 도구를 사용하세요. "
@@ -2679,6 +2701,16 @@ async def create_agent(
             "(connect Google Drive in the web UI)"
         )
         server_params.pop("drive", None)
+
+    gmail_token = (
+        google_gmail_access_token or os.environ.get("GOOGLE_GMAIL_ACCESS_TOKEN") or ""
+    ).strip()
+    if "gmail" in server_params and not gmail_token:
+        logger.warning(
+            "gmail MCP skipped: google_gmail_access_token missing "
+            "(connect Gmail in the web UI)"
+        )
+        server_params.pop("gmail", None)
 
     notion_token = (
         notion_access_token or os.environ.get("NOTION_REMOTE_ACCESS_TOKEN") or ""
@@ -2843,6 +2875,7 @@ active_skills = []
 current_id = None
 _active_agent_session = None
 _active_drive_authed = False
+_active_gmail_authed = False
 _active_notion_authed = False
 _active_knowledge_graph = None
 _active_memory = None
@@ -2860,6 +2893,11 @@ _MCP_INIT_CONCURRENCY = 6
 def _drive_mcp_requested(mcp_servers: list) -> bool:
     names = {str(s).strip().lower() for s in (mcp_servers or []) if str(s).strip()}
     return bool(names & {"drive", "google-drive", "google drive", "google_drive"})
+
+
+def _gmail_mcp_requested(mcp_servers: list) -> bool:
+    names = {str(s).strip().lower() for s in (mcp_servers or []) if str(s).strip()}
+    return bool(names & {"gmail", "google-gmail", "google gmail", "google_gmail"})
 
 
 def _notion_mcp_requested(mcp_servers: list) -> bool:
@@ -2891,6 +2929,7 @@ async def get_or_create_agent(
     """
     global app, agent_config, active_mcp_servers, active_skills, current_id
     global _active_agent_session, _active_drive_authed, _active_notion_authed
+    global _active_gmail_authed
     global _active_knowledge_graph, _active_memory, _cached_tools, _cached_system_prompt
     global _cached_tool_search
     global _compiled_checkpointer
@@ -2900,6 +2939,10 @@ async def get_or_create_agent(
         (google_drive_access_token or os.environ.get("GOOGLE_DRIVE_ACCESS_TOKEN") or "").strip()
     )
     drive_needed = _drive_mcp_requested(mcp_servers)
+    gmail_authed = bool(
+        (google_gmail_access_token or os.environ.get("GOOGLE_GMAIL_ACCESS_TOKEN") or "").strip()
+    )
+    gmail_needed = _gmail_mcp_requested(mcp_servers)
     notion_authed = bool(
         (notion_access_token or os.environ.get("NOTION_REMOTE_ACCESS_TOKEN") or "").strip()
     )
@@ -2915,6 +2958,7 @@ async def get_or_create_agent(
             and _active_knowledge_graph == knowledge_graph_enabled
             and _active_memory == memory_enabled
             and (not drive_needed or _active_drive_authed == drive_authed)
+            and (not gmail_needed or _active_gmail_authed == gmail_authed)
             and (not notion_needed or _active_notion_authed == notion_authed)
         )
         if cache_hit:
@@ -2950,6 +2994,7 @@ async def get_or_create_agent(
         current_id = user_id
         _active_agent_session = session_id
         _active_drive_authed = drive_authed if drive_needed else False
+        _active_gmail_authed = gmail_authed if gmail_needed else False
         _active_notion_authed = notion_authed if notion_needed else False
         _active_knowledge_graph = knowledge_graph_enabled
         _active_memory = memory_enabled

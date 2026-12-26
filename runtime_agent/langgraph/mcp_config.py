@@ -1008,6 +1008,19 @@ def load_config(mcp_type):
             }
         }
 
+    elif mcp_type in ("gmail", "google-gmail", "google gmail", "google_gmail"):
+        # Google remote Gmail MCP (OAuth bearer injected at create_agent time).
+        # https://developers.google.com/workspace/gmail/api/guides/configure-mcp-server
+        return {
+            "mcpServers": {
+                "gmail": {
+                    "type": "streamable_http",
+                    "url": "https://gmailmcp.googleapis.com/mcp/v1",
+                    "auth_type": "google_gmail_bearer",
+                }
+            }
+        }
+
     elif mcp_type in ("agent-gateway", "managed_agent_gateway"):
         # AgentCore Gateway (IAM / SigV4), us-west-2.
         return {

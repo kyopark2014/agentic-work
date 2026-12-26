@@ -56,6 +56,8 @@ class SessionResponse(BaseModel):
     graph_pattern: str = "pattern1"
     google_drive_connected: bool = False
     google_drive_fresh: bool = False
+    google_gmail_connected: bool = False
+    google_gmail_fresh: bool = False
     notion_connected: bool = False
     notion_fresh: bool = False
 
@@ -66,6 +68,13 @@ class SessionSettingsPatch(BaseModel):
 
 class GoogleDriveConnectRequest(BaseModel):
     access_token: str = Field(..., min_length=1, description="Google OAuth access token with Drive scopes")
+    expires_in: int | None = Field(default=None, description="Token lifetime in seconds")
+    scope: str | None = Field(default=None, description="Granted OAuth scopes")
+    token_type: str | None = Field(default=None, description="Usually Bearer")
+
+
+class GoogleGmailConnectRequest(BaseModel):
+    access_token: str = Field(..., min_length=1, description="Google OAuth access token with Gmail scopes")
     expires_in: int | None = Field(default=None, description="Token lifetime in seconds")
     scope: str | None = Field(default=None, description="Granted OAuth scopes")
     token_type: str | None = Field(default=None, description="Usually Bearer")
@@ -279,6 +288,19 @@ def _google_drive_status(user_id: str) -> dict:
         return {"connected": False, "fresh": False}
 
 
+def _google_gmail_status(user_id: str) -> dict:
+    try:
+        try:
+            from application import google_gmail_auth
+        except ImportError:
+            import google_gmail_auth
+
+        return google_gmail_auth.status_for_user(user_id)
+    except Exception:
+        logger.exception("Failed to load Gmail status for %s", user_id)
+        return {"connected": False, "fresh": False}
+
+
 def _oauth_status(user_id: str, name: str) -> dict:
     try:
         return _oauth_module(name).status_for_user(user_id)
@@ -296,6 +318,7 @@ def _session_response(
 ) -> SessionResponse:
     settings = utils.load_user_settings(user_id)
     drive = _google_drive_status(user_id)
+    gmail = _google_gmail_status(user_id)
     notion = _oauth_status(user_id, "notion")
     return SessionResponse(
         user_id=user_id,
@@ -314,6 +337,8 @@ def _session_response(
         ),
         google_drive_connected=bool(drive.get("connected")),
         google_drive_fresh=bool(drive.get("fresh")),
+        google_gmail_connected=bool(gmail.get("connected")),
+        google_gmail_fresh=bool(gmail.get("fresh")),
         notion_connected=bool(notion.get("connected")),
         notion_fresh=bool(notion.get("fresh")),
     )
@@ -530,6 +555,77 @@ def disconnect_google_drive(request: Request) -> None:
         import google_drive_auth
 
     google_drive_auth.clear_token(user_id)
+
+
+@router.get("/google-gmail", response_model=GoogleDriveStatusResponse)
+def get_google_gmail_status(request: Request) -> GoogleDriveStatusResponse:
+    user_id = require_user_id(request)
+    try:
+        from application import google_gmail_auth
+    except ImportError:
+        import google_gmail_auth
+
+    return GoogleDriveStatusResponse(**google_gmail_auth.status_for_user(user_id))
+
+
+@router.post("/google-gmail", response_model=GoogleDriveStatusResponse)
+def connect_google_gmail(
+    body: GoogleGmailConnectRequest, request: Request
+) -> GoogleDriveStatusResponse:
+    """Store a Google access token that includes Gmail MCP scopes.
+
+    The mailbox must belong to the signed-in user: the token's account email
+    has to equal the login id, so one user can never attach (or read) another
+    user's mailbox.
+    """
+    user_id = require_user_id(request)
+    access_token = (body.access_token or "").strip()
+    if not access_token:
+        raise HTTPException(status_code=400, detail="access_token is required")
+
+    try:
+        profile = verify_google_access_token(access_token, _google_client_id())
+    except ValueError as e:
+        logger.warning("Gmail connect rejected: %s", e)
+        raise HTTPException(status_code=401, detail="Invalid Google access token") from e
+
+    if "@" in user_id and not local_auth_bypass_enabled(request):
+        gmail_email = (profile.get("email") or "").strip().lower()
+        if gmail_email != user_id.strip().lower():
+            logger.warning(
+                "Gmail connect rejected: account %s != signed-in user %s",
+                gmail_email,
+                user_id,
+            )
+            raise HTTPException(
+                status_code=403,
+                detail="로그인한 계정과 같은 Google 계정으로 Gmail을 연결하세요.",
+            )
+
+    try:
+        from application import google_gmail_auth
+    except ImportError:
+        import google_gmail_auth
+
+    status = google_gmail_auth.save_access_token(
+        user_id,
+        access_token,
+        expires_in=body.expires_in,
+        scope=body.scope,
+        token_type=body.token_type,
+    )
+    return GoogleDriveStatusResponse(**status)
+
+
+@router.delete("/google-gmail", status_code=204)
+def disconnect_google_gmail(request: Request) -> None:
+    user_id = require_user_id(request)
+    try:
+        from application import google_gmail_auth
+    except ImportError:
+        import google_gmail_auth
+
+    google_gmail_auth.clear_token(user_id)
 
 
 class McpOAuthStatusResponse(BaseModel):

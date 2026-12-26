@@ -21,6 +21,7 @@ import {
 } from "./services/messageService";
 import { api } from "./api";
 import { refreshGoogleDriveIfNeeded } from "./googleDriveAuth";
+import { refreshGoogleGmailIfNeeded } from "./googleGmailAuth";
 import type { AppConfig, Message, Task } from "./types";
 import { hasAuthenticatedConfig } from "./types";
 import { Sidebar, type DrawerKind } from "./components/Sidebar";
@@ -769,12 +770,33 @@ export default function App() {
     }
   }
 
+  async function ensureGoogleGmailToken(taskId: string) {
+    const task = tasks.find((t) => t.id === taskId);
+    const mcp = task?.mcp_servers ?? [];
+    if (!mcp.includes("gmail")) return;
+    const clientId = config?.google_client_id?.trim();
+    if (!clientId) return;
+    try {
+      const status = await refreshGoogleGmailIfNeeded(clientId, {
+        connected: Boolean(config?.google_gmail_connected),
+        fresh: Boolean(config?.google_gmail_fresh),
+        scopes: config?.google_gmail_scopes,
+      });
+      if (status && (!config?.google_gmail_connected || !config?.google_gmail_fresh)) {
+        await refreshConfig();
+      }
+    } catch (err) {
+      uiError("google-gmail:refresh failed", err);
+    }
+  }
+
   async function dispatchSend(
     taskId: string,
     prompt: string,
     files: string[] = [],
   ) {
     await ensureGoogleDriveToken(taskId);
+    await ensureGoogleGmailToken(taskId);
     const displayPrompt = buildDisplayPrompt(prompt, files);
     uiLog("chat:handleSend", { taskId, prompt: displayPrompt, files });
     if (activeTaskIdRef.current === taskId) {

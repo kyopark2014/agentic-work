@@ -325,6 +325,17 @@ def get_config(request: Request):
     except Exception:
         logger.exception("Failed to load Google Drive status for config")
 
+    gmail_status = {"connected": False, "fresh": False, "scopes": []}
+    try:
+        try:
+            from application import google_gmail_auth
+        except ImportError:
+            import google_gmail_auth
+
+        gmail_status = google_gmail_auth.status_for_user(session_user)
+    except Exception:
+        logger.exception("Failed to load Gmail status for config")
+
     return {
         **public,
         "is_admin": is_admin_user(session_user)
@@ -349,6 +360,9 @@ def get_config(request: Request):
         "google_drive_connected": bool(drive_status.get("connected")),
         "google_drive_fresh": bool(drive_status.get("fresh")),
         "google_drive_scopes": list(drive_status.get("scopes") or []),
+        "google_gmail_connected": bool(gmail_status.get("connected")),
+        "google_gmail_fresh": bool(gmail_status.get("fresh")),
+        "google_gmail_scopes": list(gmail_status.get("scopes") or []),
     }
 
 

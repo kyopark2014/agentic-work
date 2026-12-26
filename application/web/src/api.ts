@@ -250,6 +250,8 @@ export interface SessionInfo {
   graph_pattern?: GraphPattern | string;
   google_drive_connected?: boolean;
   google_drive_fresh?: boolean;
+  google_gmail_connected?: boolean;
+  google_gmail_fresh?: boolean;
 }
 
 export interface NotionStatus {
@@ -311,6 +313,20 @@ export const api = {
     }),
   disconnectGoogleDrive: () =>
     request<void>("/api/session/google-drive", { method: "DELETE" }),
+  getGoogleGmailStatus: () =>
+    request<GoogleDriveStatus>("/api/session/google-gmail"),
+  connectGoogleGmail: (body: {
+    access_token: string;
+    expires_in?: number;
+    scope?: string;
+    token_type?: string;
+  }) =>
+    request<GoogleDriveStatus>("/api/session/google-gmail", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  disconnectGoogleGmail: () =>
+    request<void>("/api/session/google-gmail", { method: "DELETE" }),
   getNotionStatus: () => request<NotionStatus>("/api/session/notion"),
   getOAuthMcpAuthorizeUrl: (provider: "notion", write = false) =>
     request<{ url: string; manual?: boolean }>(

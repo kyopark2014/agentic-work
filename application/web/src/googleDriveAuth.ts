@@ -40,7 +40,7 @@ declare global {
 const GSI_SCRIPT_ID = "google-gsi-client";
 const GSI_SRC = "https://accounts.google.com/gsi/client";
 
-function loadGsiScript(): Promise<void> {
+export function loadGsiScript(): Promise<void> {
   if (window.google?.accounts?.oauth2) {
     return Promise.resolve();
   }

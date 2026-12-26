@@ -2845,7 +2845,20 @@ https://www.googleapis.com/auth/drive.file
 
 또한, API 및 서비스에서 "Google Drive API", "Google Drive MCP API"을 찾아서 사용설정합니다. 또, "AI 기반 에이전트에 이 클라이언트 사용" checkbox를 선택합니다.
 
+## Gmail 연결
 
+Google의 원격 Gmail MCP(`https://gmailmcp.googleapis.com/mcp/v1`)를 Drive와 같은 방식으로 연결합니다. 로그인한 Google 계정(본인 메일함)만 연결할 수 있고, 메일 검색·읽기·초안·답장·전달·발신 도구를 제공합니다. 발신은 사용자 확인 없이 바로 실행됩니다. 상세 내용은 [gmail-mcp.md](./gmail-mcp.md)를 참고하세요.
+
+1. API 및 서비스에서 "Gmail API", "Gmail MCP API"를 사용설정하고, 데이터 액세스에 아래 범위를 추가합니다.
+
+```text
+https://www.googleapis.com/auth/gmail.readonly
+https://www.googleapis.com/auth/gmail.compose
+https://www.googleapis.com/auth/gmail.modify
+```
+
+2. OAuth 클라이언트에서 "AI 기반 에이전트에 이 클라이언트 사용"을 선택합니다 (Drive에서 이미 했다면 생략).
+3. Sidebar → **MCP** → `gmail`을 체크하고 **Gmail 연결**에서 로그인한 계정으로 동의합니다.
 
 ### 7. 제한
 

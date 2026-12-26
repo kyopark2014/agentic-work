@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } f
 import { api, type KnowledgeWikiDistillStatus } from "../api";
 import { formatBrandTitle } from "../formatBrandTitle";
 import { connectGoogleDrive } from "../googleDriveAuth";
+import { connectGoogleGmail } from "../googleGmailAuth";
 import { connectMcpOAuth } from "../mcpOAuth";
 import { OAuthMcpFooter } from "./OAuthMcpFooter";
 import { useTheme } from "../hooks/useTheme";
@@ -116,6 +117,8 @@ export function Sidebar({
   const mcpBtnRef = useRef<HTMLButtonElement>(null);
   const [driveBusy, setDriveBusy] = useState(false);
   const [driveError, setDriveError] = useState<string | null>(null);
+  const [gmailBusy, setGmailBusy] = useState(false);
+  const [gmailError, setGmailError] = useState<string | null>(null);
   const [notionBusy, setNotionBusy] = useState(false);
   const [notionError, setNotionError] = useState<string | null>(null);
   const modelBtnRef = useRef<HTMLButtonElement>(null);
@@ -1095,6 +1098,8 @@ export function Sidebar({
             if (!activeTask) return;
             const enablingDrive =
               next.includes("drive") && !mcpServers.includes("drive");
+            const enablingGmail =
+              next.includes("gmail") && !mcpServers.includes("gmail");
             const enablingNotion =
               next.includes("notion-remote") &&
               !mcpServers.includes("notion-remote");
@@ -1112,6 +1117,25 @@ export function Sidebar({
                 setNotionError(err instanceof Error ? err.message : String(err));
               } finally {
                 setNotionBusy(false);
+              }
+            }
+            if (
+              enablingGmail &&
+              config.google_client_id &&
+              !(config.google_gmail_connected && config.google_gmail_fresh)
+            ) {
+              setGmailError(null);
+              setGmailBusy(true);
+              try {
+                await connectGoogleGmail(
+                  config.google_client_id,
+                  config.google_gmail_scopes,
+                );
+                if (onRefreshConfig) await onRefreshConfig();
+              } catch (err) {
+                setGmailError(err instanceof Error ? err.message : String(err));
+              } finally {
+                setGmailBusy(false);
               }
             }
             if (
@@ -1216,6 +1240,51 @@ export function Sidebar({
                     setDriveError(err instanceof Error ? err.message : String(err));
                   } finally {
                     setDriveBusy(false);
+                  }
+                }}
+              />
+            ) : null}
+            {mcpServers.includes("gmail") ? (
+              <OAuthMcpFooter
+                label="Gmail"
+                mcpName="gmail"
+                connectLabel="Gmail"
+                connected={Boolean(config.google_gmail_connected)}
+                fresh={Boolean(config.google_gmail_fresh)}
+                busy={gmailBusy}
+                error={
+                  gmailError ||
+                  (!config.google_client_id ? "Google client id가 설정되지 않았습니다." : null)
+                }
+                onConnect={async () => {
+                  if (!config.google_client_id) {
+                    setGmailError("Google client id가 설정되지 않았습니다.");
+                    return;
+                  }
+                  setGmailError(null);
+                  setGmailBusy(true);
+                  try {
+                    await connectGoogleGmail(
+                      config.google_client_id,
+                      config.google_gmail_scopes,
+                    );
+                    if (onRefreshConfig) await onRefreshConfig();
+                  } catch (err) {
+                    setGmailError(err instanceof Error ? err.message : String(err));
+                  } finally {
+                    setGmailBusy(false);
+                  }
+                }}
+                onDisconnect={async () => {
+                  setGmailError(null);
+                  setGmailBusy(true);
+                  try {
+                    await api.disconnectGoogleGmail();
+                    if (onRefreshConfig) await onRefreshConfig();
+                  } catch (err) {
+                    setGmailError(err instanceof Error ? err.message : String(err));
+                  } finally {
+                    setGmailBusy(false);
                   }
                 }}
               />
