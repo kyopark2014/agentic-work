@@ -199,7 +199,12 @@ export function ChatInput({
   }
 
   function onKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
-    if (e.key !== "Enter" || e.shiftKey) return;
+    if (e.key !== "Enter") {
+      // A stale flag (compositionend fired before this Enter) must not block later sends.
+      if (!isComposingRef.current) submitAfterCompositionRef.current = false;
+      return;
+    }
+    if (e.shiftKey) return;
     // Korean/CJK IME: Enter confirms composition — do not send mid-compose.
     // keyCode 229 covers browsers that omit isComposing on the confirming Enter.
     if (
@@ -233,7 +238,8 @@ export function ChatInput({
 
   function onSubmit(e: FormEvent) {
     e.preventDefault();
-    if (isComposingRef.current || submitAfterCompositionRef.current) return;
+    if (isComposingRef.current) return;
+    submitAfterCompositionRef.current = false;
     submit();
   }
 
