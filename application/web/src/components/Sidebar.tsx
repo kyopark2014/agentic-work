@@ -1206,6 +1206,7 @@ export function Sidebar({
               <OAuthMcpFooter
                 label="Google Drive"
                 mcpName="drive"
+                attention={connectNeeded === "drive"}
                 connectLabel="Drive"
                 connected={Boolean(config.google_drive_connected)}
                 fresh={Boolean(config.google_drive_fresh)}

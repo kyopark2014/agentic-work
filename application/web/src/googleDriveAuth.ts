@@ -1,4 +1,5 @@
 import { api, type GoogleDriveStatus } from "./api";
+import { connectViaServer, ServerOAuthUnavailable } from "./googleServerOAuth";
 
 export const DEFAULT_DRIVE_SCOPES = [
   "https://www.googleapis.com/auth/drive.readonly",
@@ -120,6 +121,15 @@ export async function connectGoogleDrive(
   clientId: string,
   scopes?: string[],
 ): Promise<GoogleDriveStatus> {
+  try {
+    return await connectViaServer({
+      slug: "google-drive",
+      getStatus: () => api.getGoogleDriveStatus(),
+    });
+  } catch (err) {
+    if (!(err instanceof ServerOAuthUnavailable)) throw err;
+  }
+  // Server cannot run the flow: fall back to the ~1h browser token.
   const token = await requestGoogleDriveAccessToken(clientId, scopes);
   return api.connectGoogleDrive(token);
 }
@@ -129,11 +139,14 @@ export async function refreshGoogleDriveIfNeeded(
   options: {
     connected?: boolean;
     fresh?: boolean;
+    refreshable?: boolean;
     scopes?: string[];
   } = {},
 ): Promise<GoogleDriveStatus | null> {
-  const { connected, fresh, scopes } = options;
+  const { connected, fresh, refreshable, scopes } = options;
   if (!connected) return null;
+  // The server renews a refreshable token itself; nothing to do in the browser.
+  if (refreshable) return null;
   if (fresh) {
     try {
       return await api.getGoogleDriveStatus();

@@ -360,6 +360,7 @@ def get_config(request: Request):
         "google_drive_connected": bool(drive_status.get("connected")),
         "google_drive_fresh": bool(drive_status.get("fresh")),
         "google_drive_scopes": list(drive_status.get("scopes") or []),
+        "google_drive_refreshable": bool(drive_status.get("refreshable")),
         "google_gmail_connected": bool(gmail_status.get("connected")),
         "google_gmail_fresh": bool(gmail_status.get("fresh")),
         "google_gmail_scopes": list(gmail_status.get("scopes") or []),

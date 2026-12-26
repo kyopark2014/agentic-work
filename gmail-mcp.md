@@ -65,6 +65,8 @@ UI "Gmail 연결"
 - 서버가 시크릿을 읽지 못하면 `authorize`가 503을 반환하고 UI가 기존 브라우저 토큰 방식으로 자동 전환합니다(갱신 불가, 1시간 제한).
 - 갱신 실패(`invalid_grant`: 사용자가 권한을 철회했거나 refresh token 만료)이면 저장된 토큰을 그대로 두고 재연결을 안내합니다.
 
+Google Drive MCP도 같은 모듈을 사용합니다([google-drive-mcp.md](./google-drive-mcp.md)).
+
 ### 추가 설정 (Google Cloud)
 
 OAuth 클라이언트(웹 애플리케이션) > **승인된 리디렉션 URI**에 아래를 추가합니다.

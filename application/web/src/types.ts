@@ -92,6 +92,7 @@ export interface AppConfig {
   google_drive_connected?: boolean;
   google_drive_fresh?: boolean;
   google_drive_scopes?: string[];
+  google_drive_refreshable?: boolean;
   google_gmail_connected?: boolean;
   google_gmail_fresh?: boolean;
   google_gmail_scopes?: string[];

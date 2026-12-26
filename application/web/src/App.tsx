@@ -761,6 +761,7 @@ export default function App() {
       const status = await refreshGoogleDriveIfNeeded(clientId, {
         connected: Boolean(config?.google_drive_connected),
         fresh: Boolean(config?.google_drive_fresh),
+        refreshable: Boolean(config?.google_drive_refreshable),
         scopes: config?.google_drive_scopes,
       });
       if (status && (!config?.google_drive_connected || !config?.google_drive_fresh)) {
@@ -772,13 +773,35 @@ export default function App() {
     }
   }
 
-  /** True when `gmail` is selected but there is no usable connection to refresh. */
-  function gmailConnectionNeeded(taskId: string): boolean {
-    const task = tasks.find((t) => t.id === taskId);
-    if (!(task?.mcp_servers ?? []).includes("gmail")) return false;
-    // A refreshable token renews on the server; a fresh one is usable as is.
-    if (config?.google_gmail_connected && config?.google_gmail_refreshable) return false;
-    return !(config?.google_gmail_connected && config?.google_gmail_fresh);
+  /**
+   * First selected Google MCP ("gmail" | "drive") that has no usable connection, or null.
+   * A refreshable token renews on the server; a fresh one is usable as is.
+   */
+  function googleConnectionNeeded(taskId: string): "gmail" | "drive" | null {
+    const selected = tasks.find((t) => t.id === taskId)?.mcp_servers ?? [];
+    const usable = (c?: boolean, fresh?: boolean, refreshable?: boolean) =>
+      Boolean(c && (refreshable || fresh));
+    if (
+      selected.includes("gmail") &&
+      !usable(
+        config?.google_gmail_connected,
+        config?.google_gmail_fresh,
+        config?.google_gmail_refreshable,
+      )
+    ) {
+      return "gmail";
+    }
+    if (
+      selected.includes("drive") &&
+      !usable(
+        config?.google_drive_connected,
+        config?.google_drive_fresh,
+        config?.google_drive_refreshable,
+      )
+    ) {
+      return "drive";
+    }
+    return null;
   }
 
   async function ensureGoogleGmailToken(taskId: string) {
@@ -935,11 +958,12 @@ export default function App() {
   }
 
   function handleSend(prompt: string, files: string[] = []): boolean | Promise<void> {
-    // Gmail is selected but not connected: do not run an agent that cannot read mail.
+    // A selected Google MCP is not connected: do not run an agent that cannot use it.
     // Open the MCP drawer on the connect button and keep the draft for a retry.
     const current = activeTaskIdRef.current;
-    if (current && gmailConnectionNeeded(current)) {
-      setConnectNeeded("gmail");
+    const needed = current ? googleConnectionNeeded(current) : null;
+    if (needed) {
+      setConnectNeeded(needed);
       setDrawer("mcp");
       return false;
     }

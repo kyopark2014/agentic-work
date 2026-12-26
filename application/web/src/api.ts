@@ -329,8 +329,9 @@ export const api = {
       method: "POST",
       body: JSON.stringify(body),
     }),
-  getGoogleGmailAuthorizeUrl: () =>
-    request<{ url: string }>("/api/session/google-gmail/authorize"),
+  /** Consent URL for the server-side Google OAuth flow ("google-gmail" | "google-drive"). */
+  getGoogleAuthorizeUrl: (slug: string) =>
+    request<{ url: string }>(`/api/session/${slug}/authorize`),
   disconnectGoogleGmail: () =>
     request<void>("/api/session/google-gmail", { method: "DELETE" }),
   getNotionStatus: () => request<NotionStatus>("/api/session/notion"),

@@ -115,3 +115,44 @@ def test_browser_token_without_refresh_is_not_refreshable(oauth):
     oauth.save_access_token("a@x.com", "browser-token", expires_in=3600)
     st = oauth.status_for_user("a@x.com")
     assert st["connected"] and st["refreshable"] is False
+
+
+# --------------------------------------------------------------- Drive on the shared flow
+def test_drive_and_gmail_use_separate_token_keys_and_scopes():
+    from application import google_drive_auth as d
+    from application import google_gmail_auth as m
+
+    assert d.PROVIDER.name == "google_drive" and m.PROVIDER.name == "google_gmail"
+    assert all("drive" in s for s in d.DRIVE_SCOPES)
+    assert all("gmail" in s for s in m.GMAIL_SCOPES)
+    assert d.mcp_selected(["drive"]) and not d.mcp_selected(["gmail"])
+    assert m.mcp_selected(["gmail"]) and not m.mcp_selected(["drive"])
+
+
+def test_drive_consent_url_requests_drive_scopes_only(monkeypatch):
+    from application import google_drive_auth as d
+
+    pending = {}
+    monkeypatch.setattr(g, "get_client", lambda: {"client_id": "cid", "client_secret": "sec"})
+    monkeypatch.setattr(g.oauth_token_store, "put_pending", lambda p, s, data: pending.__setitem__(s, (p, data)))
+    url = d.start("a@x.com", "https://app/api/session/google-drive/callback")
+    assert "drive.readonly" in url and "gmail" not in url
+    assert "access_type=offline" in url
+    (provider, data), = pending.values()
+    assert provider == "google_drive" and data["user_id"] == "a@x.com"
+
+
+def test_existing_drive_browser_token_keeps_working(monkeypatch):
+    """A connection made before this change (no refresh token) is still read as-is."""
+    from application import google_drive_auth as d
+
+    store = {("a@x.com", "google_drive"): {
+        "access_token": "legacy", "expires_at": time.time() + 3000, "scope": "drive.readonly"}}
+    monkeypatch.setattr(g.oauth_token_store, "get", lambda u, p: store.get((u, p)))
+    monkeypatch.setattr(g, "is_available", lambda: True)
+    monkeypatch.setattr(g, "get_client", lambda: {"client_id": "c", "client_secret": "s"})
+    # 3000s left is outside the 10 min skew window, so it is used without a refresh call.
+    monkeypatch.setattr(g, "_http_json", lambda *a, **k: (_ for _ in ()).throw(AssertionError("no refresh")))
+    assert d.get_access_token("a@x.com") == "legacy"
+    st = d.status_for_user("a@x.com")
+    assert st["connected"] and st["fresh"] and st["refreshable"] is False

@@ -26,7 +26,25 @@ README 요약: [README.md — Google Drive 연결](./README.md#google-drive-연�
 3. MCP 패널에 **「Google Drive 연결됨」** 확인
 4. 채팅에서 Drive 파일 검색·읽기 등을 요청합니다. 설정 변경 후에는 **새 task**를 권장합니다.
 
-토큰은 약 1시간 후 만료됩니다. 만료 시 MCP 드로어에서 **다시 연결**하거나, `drive`가 선택된 채팅 전송 시 브라우저가 silent refresh를 시도합니다.
+서버 OAuth(refresh token)로 연결하면 토큰이 자동 갱신됩니다(아래 "서버 OAuth와 토큰 갱신"). 기존 브라우저 토큰 연결은 약 1시간 후 만료되므로 한 번 **다시 연결**하세요.
+
+`drive`가 선택돼 있는데 연결이 없거나 만료됐고 서버 갱신도 불가능하면, 메시지를 보내지 않고 MCP 드로어를 열어 "Drive 연결" 버튼을 강조합니다. 입력한 글은 유지됩니다.
+
+## 서버 OAuth와 토큰 갱신
+
+Gmail MCP와 같은 공용 모듈(`application/google_oauth.py`)을 씁니다. 자세한 흐름·설정은 [gmail-mcp.md](./gmail-mcp.md#서버-oauth와-토큰-갱신)를 참고하세요.
+
+- `GET /api/session/google-drive/authorize` → Google 동의 팝업 → `GET /api/session/google-drive/callback`에서 코드 교환, `access_token` + `refresh_token` 저장.
+- 로그인한 계정과 Google 계정이 같아야 저장됩니다(다르면 거절).
+- 만료 10분 전부터 refresh token으로 갱신합니다. 서버가 client secret(`agentic-work/google-oauth-client`)을 읽지 못하면 기존 브라우저 토큰 방식으로 자동 전환합니다.
+- **Google Cloud 리디렉션 URI 추가가 필요합니다.**
+
+```
+https://cowork.my-agentic-ai.click/api/session/google-drive/callback
+http://localhost:8501/api/session/google-drive/callback     # 로컬 테스트용(선택)
+```
+
+토큰 저장 키(`google_drive`)는 이전과 같아서 기존 연결은 그대로 읽힙니다(refresh token만 없는 상태).
 
 ## 동작 흐름
 
@@ -47,12 +65,14 @@ Web UI (GSI token client + Drive scopes)
 
 | 파일 | 역할 |
 |------|------|
-| `application/google_drive_auth.py` | 사용자별 토큰 저장/조회 |
+| `application/google_oauth.py` | 서버 OAuth 공용 모듈(인가 코드+PKCE, refresh, 본인 계정 검증) |
+| `application/google_drive_auth.py` | Drive 프로바이더 설정(스코프, 선택 이름)과 공개 함수 |
 | `application/api/routes_auth.py` | `/api/session/google-drive` API |
 | `application/runtime_mode.py` | invoke 시 토큰 주입 |
 | `runtime_agent/langgraph/mcp_config.py` | `drive` MCP 정의 |
 | `runtime_agent/langgraph/google_drive_bearer_auth.py` | 요청마다 Bearer 주입 |
-| `application/web/src/googleDriveAuth.ts` | GSI Drive 권한 요청 |
+| `application/web/src/googleDriveAuth.ts` | Drive 연결(서버 OAuth 우선, 실패 시 GSI 토큰) |
+| `application/web/src/googleServerOAuth.ts` | Gmail/Drive 공용 서버 OAuth 팝업 |
 
 ## 도구
 
@@ -78,7 +98,7 @@ ERROR Failed to load MCP server 'drive': Server returned an error response
 
 ## 제한
 
-- refresh token / client secret 기반 서버 갱신은 아직 없습니다. GSI access token + UI 재연결에 의존합니다.
+- 서버 OAuth로 연결한 경우에만 자동 갱신됩니다. refresh token이 없는 기존 연결은 약 1시간 후 만료되므로 한 번 다시 연결해야 합니다. Testing 상태 앱의 refresh token은 7일 뒤 만료됩니다.
 - AgentCore Runtime은 앱 디스크의 토큰 파일을 읽지 않으므로, 매 invoke payload로 토큰을 전달합니다.
 - OAuth 클라이언트에 AI agent 설정이 없으면 Google이 MCP 요청을 거절할 수 있습니다.
 - Drive MCP 로드 실패 후 동일 `runtimeSessionId`는 캐시된 도구 목록을 재사용할 수 있으므로, 설정 수정 후 **새 task**에서 확인하세요.
