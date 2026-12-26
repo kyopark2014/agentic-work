@@ -152,15 +152,18 @@ def update(
     skill.set_user_workspace(user_id)
 
     if model_name != modelName:
-        model_name = modelName
-        logger.info(f"model_name: {model_name}")
-        
-        models = info.get_model_info(model_name)
-        if not models:
+        # Resolve first: assigning model_name before a failed lookup leaves the
+        # module state (name set, models empty), so the next request with the
+        # same name skips this block and get_chat() hits models[0] -> IndexError.
+        new_models = info.get_model_info(modelName)
+        if not new_models:
             raise ValueError(
-                f"Unknown model_name={model_name!r}. "
+                f"Unknown model_name={modelName!r}. "
                 "Redeploy AgentCore runtime after adding the model to info.py."
             )
+        model_name = modelName
+        logger.info(f"model_name: {model_name}")
+        models = new_models
         model_id = models[0]["model_id"]
         model_type = models[0]["model_type"]
     if debug_mode != debugMode:

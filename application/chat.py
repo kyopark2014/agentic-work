@@ -38,16 +38,18 @@ debug_mode = 'Disable'
 def update(modelName):
     global model_name, models, model_type, model_id
 
-    if modelName is not model_name:
-        model_name = modelName
-        logger.info(f"modelName: {modelName}")
-
-        models = info.get_model_info(model_name)
-        if not models:
+    if modelName != model_name:
+        # Resolve first so a failed lookup does not leave model_name set with
+        # models empty (the next call would skip this block -> IndexError).
+        new_models = info.get_model_info(modelName)
+        if not new_models:
             raise ValueError(
-                f"Unknown model_name={model_name!r}. "
+                f"Unknown model_name={modelName!r}. "
                 "Add it to info.py (and redeploy AgentCore if using runtime)."
             )
+        model_name = modelName
+        logger.info(f"modelName: {modelName}")
+        models = new_models
         model_type = models[0]["model_type"]
         model_id = models[0]["model_id"]
         logger.info(f"model_id: {model_id}")
