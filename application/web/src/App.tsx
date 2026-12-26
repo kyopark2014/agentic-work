@@ -70,6 +70,8 @@ export default function App() {
   const [messages, setMessages] = useState<Message[]>([]);
   const [messagesLoading, setMessagesLoading] = useState(false);
   const [drawer, setDrawer] = useState<DrawerKind>(null);
+  // MCP whose connection blocked the last send; the MCP drawer highlights its button.
+  const [connectNeeded, setConnectNeeded] = useState<string | null>(null);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => getSidebarCollapsed());
   const [isMobileViewport, setIsMobileViewport] = useState(
@@ -770,6 +772,15 @@ export default function App() {
     }
   }
 
+  /** True when `gmail` is selected but there is no usable connection to refresh. */
+  function gmailConnectionNeeded(taskId: string): boolean {
+    const task = tasks.find((t) => t.id === taskId);
+    if (!(task?.mcp_servers ?? []).includes("gmail")) return false;
+    // A refreshable token renews on the server; a fresh one is usable as is.
+    if (config?.google_gmail_connected && config?.google_gmail_refreshable) return false;
+    return !(config?.google_gmail_connected && config?.google_gmail_fresh);
+  }
+
   async function ensureGoogleGmailToken(taskId: string) {
     const task = tasks.find((t) => t.id === taskId);
     const mcp = task?.mcp_servers ?? [];
@@ -923,7 +934,20 @@ export default function App() {
     }
   }
 
-  async function handleSend(prompt: string, files: string[] = []) {
+  function handleSend(prompt: string, files: string[] = []): boolean | Promise<void> {
+    // Gmail is selected but not connected: do not run an agent that cannot read mail.
+    // Open the MCP drawer on the connect button and keep the draft for a retry.
+    const current = activeTaskIdRef.current;
+    if (current && gmailConnectionNeeded(current)) {
+      setConnectNeeded("gmail");
+      setDrawer("mcp");
+      return false;
+    }
+    setConnectNeeded(null);
+    return sendNow(prompt, files);
+  }
+
+  async function sendNow(prompt: string, files: string[] = []) {
     const taskId = await ensureTaskForSend();
     if (!taskId) {
       uiError("chat:send skipped — no active task");
@@ -997,7 +1021,11 @@ export default function App() {
         onNewTask={handleNewTaskAndCloseSidebar}
         onSelectTask={handleSelectTask}
         onOpenDrawer={setDrawer}
-        onCloseDrawer={() => setDrawer(null)}
+        onCloseDrawer={() => {
+          setDrawer(null);
+          setConnectNeeded(null);
+        }}
+        connectNeeded={connectNeeded}
         onPatchTask={handlePatchTask}
         onDeleteTask={handleDeleteTask}
         onLogout={handleLogout}

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 interface Props {
   /** Display name, e.g. "Notion" or "Google Drive". */
@@ -22,6 +22,8 @@ interface Props {
   manualPending?: boolean;
   onSubmitManual?: (url: string) => void;
   onCancelManual?: () => void;
+  /** Set when a send was blocked because this connection is needed: highlight + focus. */
+  attention?: boolean;
 }
 
 /** Connection status + connect/disconnect buttons shown under the MCP drawer. */
@@ -40,8 +42,13 @@ export function OAuthMcpFooter({
   manualPending,
   onSubmitManual,
   onCancelManual,
+  attention,
 }: Props) {
   const [pasted, setPasted] = useState("");
+  const connectRef = useRef<HTMLButtonElement | null>(null);
+  useEffect(() => {
+    if (attention) connectRef.current?.focus();
+  }, [attention]);
   const buttonLabel = connectLabel || label;
   // Keep the same "{mcp} MCP …" sentence shape for connected / expired / needed.
   const status = connected
@@ -51,11 +58,18 @@ export function OAuthMcpFooter({
     : `${mcpName} MCP 사용 전 ${label} 연결 필요`;
 
   return (
-    <div>
-      <div className="config-popover-footer-status">{status}</div>
+    <div className={attention ? "config-popover-footer-attention" : undefined}>
+      <div className="config-popover-footer-status">
+        {attention ? `${label} 연결이 필요합니다. 연결한 뒤 메시지를 다시 보내세요.` : status}
+      </div>
       <div className="config-popover-footer-actions">
         {!connected || !fresh ? (
-          <button type="button" disabled={busy} onClick={() => onConnect(false)}>
+          <button
+            type="button"
+            ref={connectRef}
+            disabled={busy}
+            onClick={() => onConnect(false)}
+          >
             {busy ? "연결 중…" : connected ? "다시 연결" : `${buttonLabel} 연결`}
           </button>
         ) : null}

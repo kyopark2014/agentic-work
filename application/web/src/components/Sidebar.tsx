@@ -70,6 +70,8 @@ interface Props {
   activeTask: Task | null;
   config: AppConfig | null;
   drawer: DrawerKind;
+  /** MCP whose missing connection blocked a send (highlighted in the MCP drawer). */
+  connectNeeded?: string | null;
   open: boolean;
   onClose: () => void;
   onNewTask: () => void;
@@ -101,6 +103,7 @@ export function Sidebar({
   onSelectTask,
   onOpenDrawer,
   onCloseDrawer,
+  connectNeeded,
   onPatchTask,
   onDeleteTask,
   onLogout,
@@ -1248,6 +1251,7 @@ export function Sidebar({
               <OAuthMcpFooter
                 label="Gmail"
                 mcpName="gmail"
+                attention={connectNeeded === "gmail"}
                 connectLabel="Gmail"
                 connected={Boolean(config.google_gmail_connected)}
                 fresh={Boolean(config.google_gmail_fresh)}

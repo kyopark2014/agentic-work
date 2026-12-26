@@ -4886,3 +4886,25 @@ button.config-popover-choice.is-selected {
   min-width: 0;
   margin: 0 auto;
 }
+
+/* A send was blocked because this MCP connection is needed. */
+.config-popover-footer-attention {
+  border-radius: 8px;
+  outline: 2px solid var(--accent, #2563eb);
+  outline-offset: 4px;
+  animation: footer-attention-pulse 1.4s ease-out 2;
+}
+
+.config-popover-footer-attention .config-popover-footer-status {
+  color: var(--text-primary, inherit);
+  font-weight: 600;
+}
+
+@keyframes footer-attention-pulse {
+  0% { outline-color: var(--accent, #2563eb); }
+  100% { outline-color: transparent; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .config-popover-footer-attention { animation: none; }
+}

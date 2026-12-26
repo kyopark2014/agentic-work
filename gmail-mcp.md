@@ -90,6 +90,14 @@ Testing 상태의 앱은 refresh token이 **7일 뒤 만료**됩니다. 장기 �
 - "kim@example.com 에게 내일 회의 일정 변경 안내 메일을 보내줘"
 - "방금 온 메일에 감사 인사로 답장해줘"
 
+### 연결이 필요하면 전송을 막고 연결 UI를 엽니다
+
+`gmail`이 선택돼 있는데 연결이 없거나(미연결) 만료됐고 서버 갱신도 불가능하면, 메시지를 **보내지 않고** MCP 드로어를 자동으로 열어 "Gmail 연결" 버튼을 강조합니다. 입력한 글은 지워지지 않으므로 연결이 끝난 뒤 다시 보내면 됩니다.
+
+- 판단 기준: `google_gmail_connected` / `google_gmail_fresh` / `google_gmail_refreshable`(서버 OAuth로 연결돼 자동 갱신되는 경우는 통과).
+- 팝업은 브라우저 정책상 사용자 클릭 없이 열 수 없어서, 드로어를 열고 버튼을 강조하는 방식입니다.
+- 이 확인은 브라우저의 마지막 config 기준입니다. 토큰은 있는데 MCP 서버 로드가 실패한 경우(예: Gmail MCP API 비활성화)는 연결 UI로 해결되지 않아 이 안내가 뜨지 않습니다. 그 경우는 CloudWatch `Failed to load MCP server 'gmail'`을 확인하세요.
+
 토큰은 약 1시간 후 만료됩니다. 만료 시 MCP 드로어에서 **다시 연결**하거나, `gmail`이 선택된 채팅 전송 시 브라우저가 silent refresh를 시도합니다.
 
 ## 동작 흐름
@@ -126,7 +134,7 @@ Web UI (GSI token client + Gmail scopes)
 | `runtime_agent/langgraph/langgraph_agent.py` | `google_gmail_bearer` auth 연결 |
 | `runtime_agent/langgraph/google_gmail_bearer_auth.py` (신규) | 요청마다 Bearer 주입 |
 | `application/web/src/googleGmailAuth.ts` (신규) | GSI Gmail 권한 요청/재연결 |
-| `application/web/src/{api,types}.ts`, `App.tsx`, `components/Sidebar.tsx` | 연결 UI, 전송 전 silent refresh |
+| `application/web/src/{api,types}.ts`, `App.tsx`, `components/{Sidebar,ChatInput,OAuthMcpFooter}.tsx` | 연결 UI, 연결이 필요하면 전송 차단 + 드로어 강조 |
 | `application/test_gmail_identity.py` (신규) | 본인 계정 검증 테스트 |
 
 ## 도구

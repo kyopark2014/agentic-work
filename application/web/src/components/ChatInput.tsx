@@ -44,7 +44,8 @@ interface Props {
   onSteerQueued?: (id: string) => void;
   onResumeQueue?: () => void;
   onStop?: () => void;
-  onSend: (text: string, files?: string[]) => void;
+  /** Return `false` to refuse the send (e.g. a connection is needed); the draft is kept. */
+  onSend: (text: string, files?: string[]) => void | boolean | Promise<void | boolean>;
   /** Task whose uploads stay attached across screen changes. */
   taskId?: string | null;
 }
@@ -190,7 +191,9 @@ export function ChatInput({
       ...loadedFiles.map((item) => item.path),
     ];
     if ((!text && files.length === 0) || disabled || uploading) return;
-    onSend(text, files);
+    // A synchronous `false` keeps the draft; async handlers cannot veto (they own errors).
+    const accepted = onSend(text, files);
+    if (accepted === false) return;
     setValue("");
     clearAttachments();
   }
