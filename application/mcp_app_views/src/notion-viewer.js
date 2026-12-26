@@ -153,7 +153,7 @@ function reader() {
   const p = S.page || (kind() === "page" ? S.result : null);
   if (!p) return `<div class="nv-reader k-empty k-muted">왼쪽에서 페이지를 선택하세요.</div>`;
   return `<div class="nv-reader">
-    <div class="nv-reader-head"><h2>${kit.esc(iconOf(p.icon))} ${kit.esc(p.title || "제목 없음")}</h2>
+    <div class="nv-reader-head"><div class="nv-page-title"><span class="nv-page-icon" aria-hidden="true">${kit.esc(iconOf(p.icon))}</span><h1>${kit.esc(p.title || "제목 없음")}</h1></div>
       ${kit.safeUrl(p.url) ? `<button class="k-btn" data-act="openurl" data-url="${kit.esc(p.url)}">Notion에서 열기</button>` : ""}</div>
     <div class="k-caption k-faint" style="margin-bottom:8px">${p.page_last_edited_at ? "수정 " + kit.esc(kit.fmtDate(p.page_last_edited_at)) : ""}</div>
     <div class="k-md">${kit.renderMarkdown(p.text || p._text || "", { breaks: true })}</div></div>`;
