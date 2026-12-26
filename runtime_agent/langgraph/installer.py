@@ -531,20 +531,6 @@ def _load_application_config() -> dict:
         return {}
 
 
-def _parse_s3_vectors_names(vector_bucket_arn: str, index_arn: str) -> dict:
-    """Derive vector bucket/index names from S3 Vectors ARNs (legacy)."""
-    vector_bucket_name = ""
-    vector_index_name = ""
-    if vector_bucket_arn and "/bucket/" in vector_bucket_arn:
-        vector_bucket_name = vector_bucket_arn.split("/bucket/", 1)[1].split("/")[0]
-    if index_arn and "/index/" in index_arn:
-        vector_index_name = index_arn.rsplit("/index/", 1)[1]
-    return {
-        "vector_bucket_name": vector_bucket_name,
-        "vector_index_name": vector_index_name,
-    }
-
-
 def _opensearch_endpoint_from_collection_arn(collection_arn: str, region: str) -> str:
     """Best-effort OpenSearch Serverless endpoint from collection ARN."""
     # arn:aws:aoss:region:account:collection/collection-id
@@ -620,10 +606,6 @@ def update_knowledge_base_config() -> bool:
                 "artifact_download_expires_seconds",
                 "collectionArn",
                 "opensearch_url",
-                "vector_bucket_name",
-                "vector_bucket_arn",
-                "vector_index_name",
-                "vector_index_arn",
                 "s3_files_access_point_arn",
                 "s3_files_file_system_id",
                 "agent_runtime_vpc_subnets",
@@ -652,10 +634,6 @@ def update_knowledge_base_config() -> bool:
             "knowledge_base_role": knowledge_base.get("roleArn", ""),
             "collectionArn": "",
             "opensearch_url": "",
-            "vector_bucket_name": "",
-            "vector_bucket_arn": "",
-            "vector_index_name": "",
-            "vector_index_arn": "",
         }
  
         storage = knowledge_base.get("storageConfiguration", {})
@@ -664,23 +642,9 @@ def update_knowledge_base_config() -> bool:
             opensearch_cfg = storage.get("opensearchServerlessConfiguration", {})
             collection_arn = opensearch_cfg.get("collectionArn", "")
             updates["collectionArn"] = collection_arn
-            updates["vector_index_name"] = opensearch_cfg.get("vectorIndexName", "")
             updates["opensearch_url"] = (
                 app_config.get("opensearch_url")
                 or _opensearch_endpoint_from_collection_arn(collection_arn, region)
-            )
-        elif storage_type == "S3_VECTORS":
-            s3_vectors_cfg = storage.get("s3VectorsConfiguration", {})
-            vector_bucket_arn = s3_vectors_cfg.get("vectorBucketArn", "")
-            vector_index_arn = s3_vectors_cfg.get("indexArn", "")
-            parsed_names = _parse_s3_vectors_names(vector_bucket_arn, vector_index_arn)
-            updates.update(
-                {
-                    "vector_bucket_arn": vector_bucket_arn,
-                    "vector_index_arn": vector_index_arn,
-                    "vector_bucket_name": parsed_names["vector_bucket_name"],
-                    "vector_index_name": parsed_names["vector_index_name"],
-                }
             )
 
         for key in (
@@ -691,10 +655,6 @@ def update_knowledge_base_config() -> bool:
             "data_source_id",
             "collectionArn",
             "opensearch_url",
-            "vector_bucket_name",
-            "vector_bucket_arn",
-            "vector_index_name",
-            "vector_index_arn",
             "s3_files_access_point_arn",
             "s3_files_file_system_id",
             "agent_runtime_vpc_subnets",
@@ -725,8 +685,6 @@ def update_knowledge_base_config() -> bool:
             print(f"  - collectionArn: {updates['collectionArn']}")
         if updates.get("opensearch_url"):
             print(f"  - opensearch_url: {updates['opensearch_url']}")
-        if updates.get("vector_index_arn"):
-            print(f"  - vector_index_arn: {updates['vector_index_arn']}")
         return True
     except Exception as e:
         print(f"Error updating Knowledge Base configuration: {e}")

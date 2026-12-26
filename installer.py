@@ -49,11 +49,6 @@ def agent_runtime_name(project_name: str) -> str:
 sts_client = boto3.client("sts", region_name=region)
 account_id = sts_client.get_caller_identity()["Account"]
 
-vector_index_name = project_name
-vector_bucket_name = f"{project_name}-{account_id}"
-embedding_dimensions = 1024
-embedding_data_type = "float32"
-distance_metric = "cosine"
 custom_header_name = "X-Custom-Header"
 # Origin header secret value lives in Secrets Manager (never hardcode in source).
 ALB_ORIGIN_HEADER_SECRET_NAME = f"{project_name}/cloudfront-alb-origin-header"
@@ -180,7 +175,6 @@ BEDROCK_NON_FILTERABLE_METADATA_KEYS = [
 # Initialize boto3 clients
 s3_client = boto3.client("s3", region_name=region)
 iam_client = boto3.client("iam", region_name=region)
-opensearch_client = boto3.client("opensearchserverless", region_name=region)
 s3vectors_client = boto3.client("s3vectors", region_name=region)
 ec2_client = boto3.client("ec2", region_name=region)
 elbv2_client = boto3.client("elbv2", region_name=region)
@@ -210,19 +204,6 @@ APP_DATA_MOUNT_PATH = "/mnt/app-data"
 SESSION_STORAGE_MOUNT_PATH = "/mnt/workspace"
 
 bucket_name = f"storage-for-{project_name}-{account_id}-{region}"
-
-
-def s3_vectors_bucket_arn(bucket_name: str = vector_bucket_name) -> str:
-    """ARN for an S3 vector bucket."""
-    return f"arn:aws:s3vectors:{region}:{account_id}:bucket/{bucket_name}"
-
-
-def s3_vectors_index_arn(
-    index_name: str = vector_index_name,
-    bucket_name: str = vector_bucket_name,
-) -> str:
-    """ARN for a vector index within an S3 vector bucket."""
-    return f"{s3_vectors_bucket_arn(bucket_name)}/index/{index_name}"
 
 
 # Configure logging
@@ -1316,145 +1297,10 @@ def attach_inline_policy(role_name: str, policy_name: str, policy_document: Dict
 
 
 
-def _bedrock_knowledge_base_trust_policy() -> Dict:
-    """Trust policy for Bedrock Knowledge Base service role (AWS recommended)."""
-    return {
-        "Version": "2012-10-17",
-        "Statement": [
-            {
-                "Effect": "Allow",
-                "Principal": {"Service": "bedrock.amazonaws.com"},
-                "Action": "sts:AssumeRole",
-                "Condition": {
-                    "StringEquals": {"aws:SourceAccount": account_id},
-                    "ArnLike": {
-                        "aws:SourceArn": (
-                            f"arn:aws:bedrock:{region}:{account_id}:knowledge-base/*"
-                        )
-                    },
-                },
-            }
-        ],
-    }
-
-
-def wait_for_iam_role_propagation(role_name: str, wait_seconds: int = 15) -> None:
-    """Wait for IAM role and inline policies to propagate."""
-    logger.info(f"  Waiting {wait_seconds}s for IAM role propagation: {role_name}")
-    time.sleep(wait_seconds)
-
-    expected_policies = {
-        f"kb-bedrock-policy-for-{project_name}",
-        f"kb-s3-policy-for-{project_name}",
-        f"kb-opensearch-policy-for-{project_name}",
-    }
-    for attempt in range(3):
-        try:
-            attached = iam_client.list_role_policies(RoleName=role_name)
-            missing = expected_policies - set(attached.get("PolicyNames", []))
-            if not missing:
-                logger.info("  ✓ Knowledge Base role inline policies are attached")
-                return
-            logger.debug(
-                f"  Waiting for inline policies (attempt {attempt + 1}/3): {sorted(missing)}"
-            )
-        except ClientError as e:
-            logger.debug(f"  Could not list role policies yet: {e}")
-        time.sleep(5)
-
-    logger.warning(
-        "  Some Knowledge Base role inline policies may not be visible yet; continuing"
-    )
-
-
 def _project_s3_bucket_arns() -> Tuple[str, str]:
     """Return (bucket ARN, object ARN) for the project storage bucket."""
     bucket_arn = f"arn:aws:s3:::{bucket_name}"
     return bucket_arn, f"{bucket_arn}/*"
-
-
-def create_knowledge_base_role() -> str:
-    """Create Knowledge Base IAM role with least-privilege policies."""
-    logger.info("[2/10] Creating Knowledge Base IAM role")
-    role_name = f"role-knowledge-base-for-{project_name}-{region}"
-    
-    assume_role_policy = _bedrock_knowledge_base_trust_policy()
-    
-    role_existed = False
-    try:
-        iam_client.get_role(RoleName=role_name)
-        role_existed = True
-    except ClientError as e:
-        if e.response.get("Error", {}).get("Code") not in (
-            "NoSuchEntity",
-            "NoSuchEntityException",
-        ):
-            raise
-
-    role_arn = create_iam_role(role_name, assume_role_policy)
-    bucket_arn, object_arn = _project_s3_bucket_arns()
-
-    bedrock_policy = {
-        "Version": "2012-10-17",
-        "Statement": [
-            {
-                "Sid": "InvokeEmbeddingModels",
-                "Effect": "Allow",
-                "Action": [
-                    "bedrock:InvokeModel",
-                    "bedrock:InvokeModelWithResponseStream",
-                    "bedrock:GetInferenceProfile",
-                    "bedrock:GetFoundationModel",
-                ],
-                "Resource": [
-                    "arn:aws:bedrock:*::foundation-model/*",
-                    f"arn:aws:bedrock:{region}:{account_id}:inference-profile/*",
-                    f"arn:aws:bedrock:{region}:*:inference-profile/*",
-                ],
-            }
-        ],
-    }
-    attach_inline_policy(role_name, f"kb-bedrock-policy-for-{project_name}", bedrock_policy)
-
-    s3_policy = {
-        "Version": "2012-10-17",
-        "Statement": [
-            {
-                "Sid": "ListKnowledgeBaseBucket",
-                "Effect": "Allow",
-                "Action": ["s3:ListBucket", "s3:GetBucketLocation"],
-                "Resource": [bucket_arn],
-            },
-            {
-                "Sid": "ReadKnowledgeBaseObjects",
-                "Effect": "Allow",
-                "Action": ["s3:GetObject"],
-                "Resource": [object_arn],
-            },
-        ],
-    }
-    attach_inline_policy(role_name, f"kb-s3-policy-for-{project_name}", s3_policy)
-
-    opensearch_policy = {
-        "Version": "2012-10-17",
-        "Statement": [
-            {
-                "Sid": "OpenSearchServerlessAccess",
-                "Effect": "Allow",
-                "Action": ["aoss:APIAccessAll"],
-                "Resource": [f"arn:aws:aoss:{region}:{account_id}:collection/*"],
-            }
-        ],
-    }
-    attach_inline_policy(role_name, f"kb-opensearch-policy-for-{project_name}", opensearch_policy)
-    
-    if not role_existed:
-        wait_for_iam_role_propagation(role_name)
-    else:
-        logger.info(
-            f"  Skipping IAM wait (KB role already exists: {role_name})"
-        )
-    return role_arn
 
 
 def _agent_runtime_arns_for_name(runtime_name: str) -> List[str]:
@@ -2426,414 +2272,6 @@ def _get_installer_iam_arn() -> str:
             )
             return f"arn:aws:iam::{identity['Account']}:role/{role_name}"
     return arn
-
-
-def _opensearch_identity_center_role_arns() -> List[str]:
-    """IAM Identity Center (SSO) role ARNs used for AWS Console login.
-
-    Dashboards authenticate as the console principal, which is often an
-    ``AWSReservedSSO_*`` role even when the installer itself runs with IAM
-    user access keys. Including these roles (not account root) keeps
-    Dashboards accessible without widening to ``arn:aws:iam::*:root``.
-    """
-    role_arns: List[str] = []
-    try:
-        paginator = iam_client.get_paginator("list_roles")
-        for page in paginator.paginate(
-            PathPrefix="/aws-reserved/sso.amazonaws.com/"
-        ):
-            for role in page.get("Roles", []):
-                arn = role.get("Arn")
-                name = role.get("RoleName", "")
-                if arn and name.startswith("AWSReservedSSO_"):
-                    role_arns.append(arn)
-    except ClientError as e:
-        logger.warning(
-            f"  Could not list IAM Identity Center roles for OpenSearch "
-            f"Dashboards access: {e}"
-        )
-    return role_arns
-
-
-def _opensearch_data_access_principals(
-    knowledge_base_role_arn: Optional[str] = None,
-    ec2_role_arn: Optional[str] = None,
-) -> List[str]:
-    """Principals that need OpenSearch Serverless data-plane access."""
-    principals = [
-        _get_installer_iam_arn(),
-        *_opensearch_identity_center_role_arns(),
-    ]
-    if knowledge_base_role_arn:
-        principals.append(knowledge_base_role_arn)
-    if ec2_role_arn:
-        principals.append(ec2_role_arn)
-    # De-duplicate while preserving order
-    seen = set()
-    unique = []
-    for principal in principals:
-        if principal and principal not in seen:
-            seen.add(principal)
-            unique.append(principal)
-    return unique
-
-
-
-
-def _build_opensearch_data_policy_document(
-    collection_name: str, principals: List[str]
-) -> List[Dict]:
-    """Build OpenSearch Serverless data access policy document."""
-    return [
-        {
-            "Rules": [
-                {
-                    "Resource": [f"collection/{collection_name}"],
-                    "Permission": [
-                        "aoss:CreateCollectionItems",
-                        "aoss:DeleteCollectionItems",
-                        "aoss:UpdateCollectionItems",
-                        "aoss:DescribeCollectionItems",
-                    ],
-                    "ResourceType": "collection",
-                },
-                {
-                    "Resource": [f"index/{collection_name}/*"],
-                    "Permission": [
-                        "aoss:CreateIndex",
-                        "aoss:DeleteIndex",
-                        "aoss:UpdateIndex",
-                        "aoss:DescribeIndex",
-                        "aoss:ReadDocument",
-                        "aoss:WriteDocument",
-                    ],
-                    "ResourceType": "index",
-                },
-            ],
-            "Principal": principals,
-        }
-    ]
-
-
-def _ensure_opensearch_data_access_principals(
-    data_policy_name: str,
-    collection_name: str,
-    knowledge_base_role_arn: Optional[str] = None,
-    ec2_role_arn: Optional[str] = None,
-) -> None:
-    """Ensure data access policy grants installer, SSO console, KB, and optional EC2 roles."""
-    principals_to_add = _opensearch_data_access_principals(
-        knowledge_base_role_arn, ec2_role_arn
-    )
-    try:
-        policy_detail = opensearch_client.get_access_policy(
-            name=data_policy_name, type="data"
-        )
-    except ClientError as e:
-        if e.response["Error"]["Code"] != "ResourceNotFoundException":
-            raise
-        data_policy = _build_opensearch_data_policy_document(
-            collection_name, principals_to_add
-        )
-        opensearch_client.create_access_policy(
-            name=data_policy_name,
-            type="data",
-            policy=json.dumps(data_policy),
-        )
-        logger.info(f"  Created data access policy: {data_policy_name}")
-        logger.info("  Waiting for OpenSearch data access policy to propagate...")
-        time.sleep(20)
-        return
-
-    current_policy = policy_detail["accessPolicyDetail"]["policy"]
-    if isinstance(current_policy, str):
-        current_policy = json.loads(current_policy)
-
-    needs_update = False
-    for rule in current_policy:
-        if "Principal" not in rule:
-            continue
-        current_principals = rule["Principal"]
-        if not isinstance(current_principals, list):
-            current_principals = [current_principals]
-        for principal in principals_to_add:
-            if principal and principal not in current_principals:
-                current_principals.append(principal)
-                needs_update = True
-                logger.info(f"  Adding principal to {data_policy_name}: {principal}")
-        rule["Principal"] = current_principals
-
-    if needs_update:
-        opensearch_client.update_access_policy(
-            name=data_policy_name,
-            type="data",
-            policy=json.dumps(current_policy),
-            policyVersion=policy_detail["accessPolicyDetail"]["policyVersion"],
-        )
-        logger.info(f"  Updated data access policy: {data_policy_name}")
-        logger.info("  Waiting for OpenSearch data access policy to propagate...")
-        time.sleep(20)
-    else:
-        logger.debug(f"  Required principals already present in {data_policy_name}")
-
-
-def create_opensearch_collection(
-    ec2_role_arn: str = None, knowledge_base_role_arn: str = None
-) -> Dict[str, str]:
-    """Create OpenSearch Serverless collection and policies."""
-    logger.info("[4/10] Creating OpenSearch Serverless collection")
-
-    collection_name = vector_index_name
-    enc_policy_name = f"enc-{project_name}-{region}"
-    net_policy_name = f"net-{project_name}-{region}"
-    data_policy_name = f"data-{project_name}"
-
-    # Check if collection already exists first
-    try:
-        existing_collections = opensearch_client.list_collections()
-        for collection in existing_collections.get("collectionSummaries", []):
-            if collection["name"] == collection_name and collection["status"] == "ACTIVE":
-                logger.warning(f"OpenSearch collection already exists: {collection['name']}")
-                collection_arn = collection["arn"]
-
-                collection_details = opensearch_client.batch_get_collection(
-                    names=[collection_name]
-                )
-                collection_detail = collection_details["collectionDetails"][0]
-                collection_endpoint = collection_detail.get("collectionEndpoint")
-
-                if not collection_endpoint:
-                    logger.info(
-                        "  Collection endpoint not yet available, waiting for collection to be ready..."
-                    )
-                    wait_count = 0
-                    while True:
-                        response = opensearch_client.batch_get_collection(
-                            names=[collection_name]
-                        )
-                        collection_detail = response["collectionDetails"][0]
-                        status = collection_detail.get("status")
-                        wait_count += 1
-                        if wait_count % 6 == 0:
-                            logger.debug(
-                                f"  Collection status: {status} (waited {wait_count * 10} seconds)"
-                            )
-
-                        if (
-                            "collectionEndpoint" in collection_detail
-                            and collection_detail["collectionEndpoint"]
-                        ):
-                            collection_endpoint = collection_detail["collectionEndpoint"]
-                            if status == "ACTIVE":
-                                break
-                        elif status == "ACTIVE":
-                            time.sleep(10)
-                            response = opensearch_client.batch_get_collection(
-                                names=[collection_name]
-                            )
-                            collection_detail = response["collectionDetails"][0]
-                            collection_endpoint = collection_detail.get(
-                                "collectionEndpoint"
-                            )
-                            if collection_endpoint:
-                                break
-
-                        if wait_count > 60:
-                            raise Exception(
-                                f"Timeout waiting for collection endpoint. Collection status: {status}"
-                            )
-                        time.sleep(10)
-
-                _ensure_opensearch_data_access_principals(
-                    data_policy_name,
-                    collection_name,
-                    knowledge_base_role_arn,
-                    ec2_role_arn,
-                )
-
-                return {
-                    "arn": collection_arn,
-                    "endpoint": collection_endpoint,
-                }
-    except Exception as e:
-        logger.debug(f"Error checking existing collections: {e}")
-
-    enc_policy = {
-        "Rules": [
-            {
-                "ResourceType": "collection",
-                "Resource": [f"collection/{collection_name}"],
-            }
-        ],
-        "AWSOwnedKey": True,
-    }
-
-    try:
-        opensearch_client.create_security_policy(
-            name=enc_policy_name,
-            type="encryption",
-            description=f"opensearch encryption policy for {project_name}",
-            policy=json.dumps(enc_policy),
-        )
-        logger.debug(f"Created encryption policy: {enc_policy_name}")
-    except ClientError as e:
-        if e.response["Error"]["Code"] == "ConflictException":
-            logger.warning(f"Encryption policy already exists: {enc_policy_name}")
-        else:
-            logger.error(f"Failed to create encryption policy: {e}")
-            raise
-
-    net_policy = [
-        {
-            "Rules": [
-                {
-                    "ResourceType": "dashboard",
-                    "Resource": [f"collection/{collection_name}"],
-                },
-                {
-                    "ResourceType": "collection",
-                    "Resource": [f"collection/{collection_name}"],
-                },
-            ],
-            "AllowFromPublic": True,
-        }
-    ]
-
-    try:
-        opensearch_client.create_security_policy(
-            name=net_policy_name,
-            type="network",
-            description=f"opensearch network policy for {project_name}",
-            policy=json.dumps(net_policy),
-        )
-        logger.debug(f"Created network policy: {net_policy_name}")
-    except ClientError as e:
-        if e.response["Error"]["Code"] == "ConflictException":
-            logger.warning(f"Network policy already exists: {net_policy_name}")
-        else:
-            logger.error(f"Failed to create network policy: {e}")
-            raise
-
-    principals = _opensearch_data_access_principals(
-        knowledge_base_role_arn, ec2_role_arn
-    )
-    data_policy = _build_opensearch_data_policy_document(collection_name, principals)
-
-    try:
-        opensearch_client.create_access_policy(
-            name=data_policy_name,
-            type="data",
-            policy=json.dumps(data_policy),
-        )
-        logger.debug(f"Created data access policy: {data_policy_name}")
-    except ClientError as e:
-        if e.response["Error"]["Code"] == "ConflictException":
-            logger.warning(f"Data access policy already exists: {data_policy_name}")
-            _ensure_opensearch_data_access_principals(
-                data_policy_name,
-                collection_name,
-                knowledge_base_role_arn,
-                ec2_role_arn,
-            )
-        else:
-            logger.error(f"Failed to create data access policy: {e}")
-            raise
-
-    logger.debug("Waiting for policies to be ready...")
-    time.sleep(5)
-
-    try:
-        response = opensearch_client.create_collection(
-            name=collection_name,
-            description=f"opensearch correction for {project_name}",
-            type="VECTORSEARCH",
-        )
-        collection_detail = response["createCollectionDetail"]
-        collection_arn = collection_detail["arn"]
-
-        logger.info("  Waiting for collection to be active (this may take a few minutes)...")
-        collection_endpoint = None
-        wait_count = 0
-        while True:
-            response = opensearch_client.batch_get_collection(names=[collection_name])
-            collection_detail = response["collectionDetails"][0]
-            status = collection_detail["status"]
-            wait_count += 1
-            if wait_count % 6 == 0:
-                logger.debug(
-                    f"  Collection status: {status} (waited {wait_count * 10} seconds)"
-                )
-
-            if "collectionEndpoint" in collection_detail:
-                collection_endpoint = collection_detail["collectionEndpoint"]
-                if status == "ACTIVE":
-                    break
-            time.sleep(10)
-
-        logger.debug("Waiting for opensearch correction to be ready...")
-        time.sleep(30)
-
-        logger.info(f"✓ OpenSearch collection created: {collection_name}")
-        logger.info(f"  Endpoint: {collection_endpoint}")
-        return {
-            "arn": collection_arn,
-            "endpoint": collection_endpoint,
-        }
-
-    except ClientError as e:
-        if e.response["Error"]["Code"] == "ConflictException":
-            logger.warning(f"OpenSearch collection already exists: {collection_name}")
-            logger.info("  Waiting for collection endpoint to be available...")
-            wait_count = 0
-            collection_endpoint = None
-            while True:
-                response = opensearch_client.batch_get_collection(names=[collection_name])
-                collection_detail = response["collectionDetails"][0]
-                status = collection_detail.get("status")
-                wait_count += 1
-                if wait_count % 6 == 0:
-                    logger.debug(
-                        f"  Collection status: {status} (waited {wait_count * 10} seconds)"
-                    )
-
-                if (
-                    "collectionEndpoint" in collection_detail
-                    and collection_detail["collectionEndpoint"]
-                ):
-                    collection_endpoint = collection_detail["collectionEndpoint"]
-                    if status == "ACTIVE":
-                        break
-                elif status == "ACTIVE":
-                    time.sleep(10)
-                    response = opensearch_client.batch_get_collection(
-                        names=[collection_name]
-                    )
-                    collection_detail = response["collectionDetails"][0]
-                    collection_endpoint = collection_detail.get("collectionEndpoint")
-                    if collection_endpoint:
-                        break
-
-                if wait_count > 60:
-                    raise Exception(
-                        f"Timeout waiting for collection endpoint. Collection status: {status}"
-                    )
-                time.sleep(10)
-
-            if not collection_endpoint:
-                raise Exception("Collection endpoint is not available even after waiting")
-
-            _ensure_opensearch_data_access_principals(
-                data_policy_name,
-                collection_name,
-                knowledge_base_role_arn,
-                ec2_role_arn,
-            )
-            return {
-                "arn": collection_detail["arn"],
-                "endpoint": collection_endpoint,
-            }
-        logger.error(f"Failed to create OpenSearch collection: {e}")
-        raise
 
 
 def get_available_cidr_block() -> str:
@@ -4848,632 +4286,6 @@ def create_lambda_role() -> str:
 
 
 
-def check_knowledge_base_exists() -> Optional[str]:
-    """Check if Knowledge Base exists and return its ID if found."""
-    bedrock_agent_client = boto3.client("bedrock-agent", region_name=region)
-    
-    try:
-        kb_list = bedrock_agent_client.list_knowledge_bases()
-        for kb in kb_list.get("knowledgeBaseSummaries", []):
-            if kb["name"] == project_name:
-                logger.debug(f"Knowledge Base found: {kb['knowledgeBaseId']}")
-                return kb["knowledgeBaseId"]
-        return None
-    except Exception as e:
-        logger.debug(f"Error checking Knowledge Base existence: {e}")
-        return None
-
-
-def delete_knowledge_base(knowledge_base_id: str) -> None:
-    """Delete Knowledge Base and its data sources."""
-    bedrock_agent_client = boto3.client("bedrock-agent", region_name=region)
-    
-    try:
-        # Delete all data sources first
-        try:
-            data_sources = bedrock_agent_client.list_data_sources(
-                knowledgeBaseId=knowledge_base_id,
-                maxResults=100
-            )
-            for ds in data_sources.get("dataSourceSummaries", []):
-                try:
-                    bedrock_agent_client.delete_data_source(
-                        knowledgeBaseId=knowledge_base_id,
-                        dataSourceId=ds["dataSourceId"]
-                    )
-                    logger.debug(f"Deleted data source: {ds['dataSourceId']}")
-                except Exception as e:
-                    logger.warning(f"Failed to delete data source {ds['dataSourceId']}: {e}")
-        except Exception as e:
-            logger.debug(f"Error listing/deleting data sources: {e}")
-        
-        # Delete the knowledge base
-        bedrock_agent_client.delete_knowledge_base(knowledgeBaseId=knowledge_base_id)
-        logger.info(f"Deleted Knowledge Base: {knowledge_base_id}")
-        
-        # Wait for deletion to complete
-        logger.debug("Waiting for Knowledge Base deletion to complete...")
-        max_wait = 60  # Wait up to 60 seconds
-        waited = 0
-        while waited < max_wait:
-            try:
-                kb_response = bedrock_agent_client.get_knowledge_base(knowledgeBaseId=knowledge_base_id)
-                status = kb_response["knowledgeBase"]["status"]
-                if status == "DELETED":
-                    break
-                time.sleep(5)
-                waited += 5
-            except ClientError as e:
-                if e.response["Error"]["Code"] == "ResourceNotFoundException":
-                    logger.debug("Knowledge Base deletion confirmed")
-                    break
-                raise
-        
-    except ClientError as e:
-        if e.response["Error"]["Code"] == "ResourceNotFoundException":
-            logger.debug(f"Knowledge Base {knowledge_base_id} already deleted")
-        else:
-            logger.error(f"Failed to delete Knowledge Base {knowledge_base_id}: {e}")
-            raise
-
-
-def create_s3_vectors_store() -> Dict[str, str]:
-    """Create S3 vector bucket and index for Bedrock Knowledge Base."""
-    logger.info("[4/10] Creating S3 Vectors store (vector bucket + index)")
-
-    vector_bucket_arn = s3_vectors_bucket_arn()
-    index_arn = s3_vectors_index_arn()
-
-    try:
-        s3vectors_client.create_vector_bucket(vectorBucketName=vector_bucket_name)
-        logger.info(f"  ✓ Vector bucket created: {vector_bucket_name}")
-    except ClientError as e:
-        code = e.response["Error"]["Code"]
-        if code in ("ConflictException", "ResourceAlreadyExistsException"):
-            logger.warning(f"  Vector bucket already exists: {vector_bucket_name}")
-            try:
-                existing = s3vectors_client.get_vector_bucket(
-                    vectorBucketName=vector_bucket_name
-                )
-                vector_bucket_arn = existing["vectorBucket"]["vectorBucketArn"]
-            except ClientError:
-                pass
-        else:
-            logger.error(f"Failed to create vector bucket: {e}")
-            raise
-
-    try:
-        response = s3vectors_client.create_index(
-            vectorBucketName=vector_bucket_name,
-            indexName=vector_index_name,
-            dataType=embedding_data_type,
-            dimension=embedding_dimensions,
-            distanceMetric=distance_metric,
-            metadataConfiguration={
-                "nonFilterableMetadataKeys": BEDROCK_NON_FILTERABLE_METADATA_KEYS,
-            },
-        )
-        index_arn = response.get("indexArn", index_arn)
-        logger.info(f"  ✓ Vector index created: {vector_index_name}")
-        logger.info("  Waiting for vector index to be ready...")
-        time.sleep(15)
-    except ClientError as e:
-        code = e.response["Error"]["Code"]
-        if code in ("ConflictException", "ResourceAlreadyExistsException"):
-            logger.warning(f"  Vector index already exists: {vector_index_name}")
-            try:
-                existing = s3vectors_client.get_index(
-                    vectorBucketName=vector_bucket_name,
-                    indexName=vector_index_name,
-                )
-                index_arn = existing["index"]["indexArn"]
-            except ClientError:
-                pass
-        else:
-            logger.error(f"Failed to create vector index: {e}")
-            raise
-
-    logger.info("✓ S3 Vectors store ready")
-    logger.info(f"  Vector bucket ARN: {vector_bucket_arn}")
-    logger.info(f"  Vector index ARN: {index_arn}")
-
-    return {
-        "vectorBucketName": vector_bucket_name,
-        "vectorBucketArn": vector_bucket_arn,
-        "indexName": vector_index_name,
-        "indexArn": index_arn,
-    }
-
-
-def ensure_data_source(
-    bedrock_agent_client,
-    knowledge_base_id: str,
-    s3_bucket_name: str,
-) -> str:
-    """Create S3 data source with hierarchical chunking and foundation-model parsing."""
-    data_sources = bedrock_agent_client.list_data_sources(
-        knowledgeBaseId=knowledge_base_id,
-        maxResults=100,
-    )
-    for ds in data_sources.get("dataSourceSummaries", []):
-        if ds["name"] == s3_bucket_name:
-            logger.info(f"  Data source already exists: {ds['dataSourceId']}")
-            return ds["dataSourceId"]
-
-    # parsing_model_arn = f"arn:aws:bedrock:{region}:{account_id}:inference-profile/global.anthropic.claude-haiku-4-5-20251001-v1:0"
-    parsing_model_arn = (
-        f"arn:aws:bedrock:{region}:{account_id}:"
-        "inference-profile/global.anthropic.claude-sonnet-4-6"
-    )
-
-    logger.info("  Creating data source with hierarchical chunking + foundation model parsing...")
-    data_source_response = bedrock_agent_client.create_data_source(
-        knowledgeBaseId=knowledge_base_id,
-        name=s3_bucket_name,
-        description=f"S3 data source: {s3_bucket_name}",
-        dataDeletionPolicy="RETAIN",
-        dataSourceConfiguration={
-            "type": "S3",
-            "s3Configuration": {
-                "bucketArn": f"arn:aws:s3:::{s3_bucket_name}",
-                "inclusionPrefixes": ["docs/"],
-            },
-        },
-        vectorIngestionConfiguration={
-            "chunkingConfiguration": {
-                "chunkingStrategy": "HIERARCHICAL",
-                "hierarchicalChunkingConfiguration": {
-                    "levelConfigurations": [
-                        {"maxTokens": 1500},
-                        {"maxTokens": 300},
-                    ],
-                    "overlapTokens": 60,
-                },
-            },
-            "parsingConfiguration": {
-                "parsingStrategy": "BEDROCK_FOUNDATION_MODEL",
-                "bedrockFoundationModelConfiguration": {
-                    "modelArn": parsing_model_arn,
-                },
-            },
-        },
-    )
-    data_source_id = data_source_response["dataSource"]["dataSourceId"]
-    logger.info(f"  ✓ Data source created: {data_source_id}")
-    return data_source_id
-
-
-def _bedrock_kb_opensearch_index_body() -> Dict[str, Any]:
-    """Index body for Bedrock KB on OpenSearch Serverless.
-
-    Filterable sidecar metadata must be mapped explicitly. Otherwise AOSS may
-    infer ``created_time`` as ``date`` from an earlier ISO-string ingest, and
-    later Unix-epoch NUMBER values fail ingestion.
-    """
-    return {
-        "settings": {
-            "index": {
-                "knn": True,
-                "knn.algo_param.ef_search": 512,
-            }
-        },
-        "mappings": {
-            "properties": {
-                "vector_field": {
-                    "type": "knn_vector",
-                    "dimension": embedding_dimensions,
-                    "method": {
-                        "name": "hnsw",
-                        "space_type": "cosinesimil",
-                        "engine": "faiss",
-                        "parameters": {
-                            "ef_construction": 512,
-                            "m": 16,
-                        },
-                    },
-                },
-                "AMAZON_BEDROCK_TEXT": {"type": "text"},
-                "AMAZON_BEDROCK_METADATA": {"type": "text"},
-                # Legacy OpenSearch mapping kept for older vector indexes
-                "owner": {"type": "keyword"},
-                "team": {"type": "keyword"},
-                "created_time": {"type": "long"},
-                "is_confidential": {"type": "boolean"},
-            }
-        },
-    }
-
-
-def create_vector_index_in_opensearch(
-    collection_endpoint: str,
-    index_name: str,
-    *,
-    force_recreate: bool = False,
-) -> bool:
-    """Create vector index in OpenSearch Serverless collection.
-
-    When ``force_recreate`` is True, delete an existing index first so mapping
-    changes (e.g. ``created_time`` date → long) can take effect.
-    """
-    try:
-        if not collection_endpoint or not collection_endpoint.strip():
-            logger.error(
-                f"  Invalid collection endpoint: '{collection_endpoint}'. "
-                "Collection endpoint is required."
-            )
-            return False
-
-        if not collection_endpoint.startswith(("http://", "https://")):
-            logger.error(
-                f"  Invalid collection endpoint format: '{collection_endpoint}'. "
-                "Must start with http:// or https://"
-            )
-            return False
-
-        try:
-            import requests
-            from requests_aws4auth import AWS4Auth
-        except ImportError:
-            logger.info("  Installing required packages for OpenSearch index creation...")
-            subprocess.check_call(
-                [sys.executable, "-m", "pip", "install", "requests-aws4auth"]
-            )
-            import requests
-            from requests_aws4auth import AWS4Auth
-
-        session = boto3.Session()
-        credentials = session.get_credentials()
-        awsauth = AWS4Auth(
-            credentials.access_key,
-            credentials.secret_key,
-            region,
-            "aoss",
-            session_token=credentials.token,
-        )
-
-        url = f"{collection_endpoint.rstrip('/')}/{index_name}"
-        index_exists = False
-        for attempt in range(6):
-            response = requests.get(url, auth=awsauth, timeout=30)
-            if response.status_code == 200:
-                index_exists = True
-                break
-            if response.status_code in (401, 403) and attempt < 5:
-                wait_seconds = 10 * (attempt + 1)
-                logger.info(
-                    f"  OpenSearch returned {response.status_code}; "
-                    f"waiting {wait_seconds}s for data access policy propagation "
-                    f"(attempt {attempt + 1}/5)..."
-                )
-                time.sleep(wait_seconds)
-                continue
-            if response.status_code == 401:
-                logger.error(
-                    "  Unauthorized (401) accessing OpenSearch. "
-                    f"Ensure {_get_installer_iam_arn()} (and any IAM Identity Center "
-                    "console roles) are in the collection data access policy."
-                )
-                return False
-            if response.status_code == 403:
-                logger.error(f"  Forbidden (403) accessing OpenSearch index '{index_name}'")
-                return False
-            break
-
-        if index_exists and not force_recreate:
-            logger.debug(f"Vector index '{index_name}' already exists")
-            return True
-
-        if index_exists and force_recreate:
-            logger.warning(
-                f"  Deleting existing OpenSearch index '{index_name}' for remapping..."
-            )
-            delete_response = requests.delete(url, auth=awsauth, timeout=60)
-            if delete_response.status_code not in (200, 404):
-                logger.error(
-                    f"  Failed to delete index '{index_name}': "
-                    f"{delete_response.status_code} - {delete_response.text}"
-                )
-                return False
-            logger.info(f"  ✓ Deleted OpenSearch index '{index_name}'")
-            # AOSS needs a short pause before the same index name can be recreated.
-            time.sleep(15)
-
-        index_mapping = _bedrock_kb_opensearch_index_body()
-        headers = {"Content-Type": "application/json"}
-        response = requests.put(
-            url,
-            auth=awsauth,
-            headers=headers,
-            data=json.dumps(index_mapping),
-            timeout=30,
-        )
-
-        if response.status_code in [200, 201]:
-            logger.info(f"  ✓ Vector index '{index_name}' created successfully")
-            logger.info("  Waiting for index to be ready...")
-            time.sleep(30)
-            return True
-
-        logger.error(
-            f"  Failed to create vector index: {response.status_code} - {response.text}"
-        )
-        return False
-
-    except ImportError:
-        logger.error(
-            "  requests-aws4auth package is required. "
-            "Install with: pip install requests-aws4auth"
-        )
-        return False
-    except Exception as e:
-        logger.error(f"  Error creating vector index: {e}")
-        return False
-
-
-def create_knowledge_base_with_opensearch(
-    opensearch_info: Dict[str, str], knowledge_base_role_arn: str, s3_bucket_name: str
-) -> Tuple[str, str]:
-    """Create Knowledge Base with OpenSearch Serverless as the vector store."""
-    logger.info("[4.5/10] Creating Knowledge Base with OpenSearch collection")
-
-    logger.info("  Creating vector index in OpenSearch collection...")
-    if not create_vector_index_in_opensearch(
-        opensearch_info["endpoint"], vector_index_name
-    ):
-        raise Exception("Failed to create vector index in OpenSearch collection")
-
-    bedrock_agent_client = boto3.client("bedrock-agent", region_name=region)
-
-    try:
-        logger.info("  Checking if Knowledge Base already exists...")
-        kb_list = bedrock_agent_client.list_knowledge_bases()
-        for kb in kb_list.get("knowledgeBaseSummaries", []):
-            if kb["name"] == project_name:
-                logger.warning(f"Knowledge Base already exists: {kb['knowledgeBaseId']}")
-
-                kb_details = bedrock_agent_client.get_knowledge_base(
-                    knowledgeBaseId=kb["knowledgeBaseId"]
-                )
-                storage = kb_details["knowledgeBase"]["storageConfiguration"]
-                storage_type = storage.get("type")
-                opensearch_cfg = storage.get("opensearchServerlessConfiguration", {})
-                kb_collection_arn = opensearch_cfg.get("collectionArn")
-
-                if (
-                    storage_type != "OPENSEARCH_SERVERLESS"
-                    or kb_collection_arn != opensearch_info["arn"]
-                ):
-                    logger.warning(
-                        "Knowledge Base is not using the expected OpenSearch collection:"
-                    )
-                    logger.warning(f"  Storage type: {storage_type}")
-                    logger.warning(f"  Current collection ARN: {kb_collection_arn}")
-                    logger.warning(f"  Expected collection ARN: {opensearch_info['arn']}")
-                    delete_knowledge_base(kb["knowledgeBaseId"])
-                    break
-
-                logger.info("Knowledge Base is using correct OpenSearch collection")
-                data_source_id = ensure_data_source(
-                    bedrock_agent_client, kb["knowledgeBaseId"], s3_bucket_name
-                )
-                return kb["knowledgeBaseId"], data_source_id
-        logger.info("  Knowledge Base does not exist. Creating new one...")
-    except Exception as e:
-        logger.debug(f"Error checking existing Knowledge Base: {e}")
-
-    logger.info("  Verifying Knowledge Base role configuration...")
-    try:
-        role_response = iam_client.get_role(
-            RoleName=f"role-knowledge-base-for-{project_name}-{region}"
-        )
-        policy_doc = role_response["Role"]["AssumeRolePolicyDocument"]
-        if isinstance(policy_doc, str):
-            trust_policy = json.loads(policy_doc)
-        else:
-            trust_policy = policy_doc
-        logger.debug(f"  Role trust policy: {json.dumps(trust_policy, indent=2)}")
-
-        statements = trust_policy.get("Statement", [])
-        bedrock_allowed = False
-        for statement in statements:
-            if statement.get("Effect") == "Allow":
-                principal = statement.get("Principal", {})
-                if principal.get("Service") == "bedrock.amazonaws.com":
-                    bedrock_allowed = True
-                    break
-
-        if not bedrock_allowed:
-            logger.error(
-                "  ✗ Knowledge Base role trust policy does not allow bedrock.amazonaws.com"
-            )
-            logger.error(
-                "  Please update the role trust policy manually or delete and recreate the role"
-            )
-            raise Exception("Knowledge Base role trust policy is incorrect")
-
-        logger.info("  ✓ Knowledge Base role trust policy is correct")
-    except ClientError as role_error:
-        logger.error(f"  ✗ Failed to verify Knowledge Base role: {role_error}")
-        raise
-
-    logger.debug(
-        f"Creating Knowledge Base with OpenSearch collection: {opensearch_info['arn']}"
-    )
-    response = bedrock_agent_client.create_knowledge_base(
-        name=project_name,
-        description="Knowledge base based on OpenSearch",
-        roleArn=knowledge_base_role_arn,
-        tags={project_name: "true"},
-        knowledgeBaseConfiguration={
-            "type": "VECTOR",
-            "vectorKnowledgeBaseConfiguration": {
-                "embeddingModelArn": f"arn:aws:bedrock:{region}::foundation-model/amazon.titan-embed-text-v2:0",
-                "embeddingModelConfiguration": {
-                    "bedrockEmbeddingModelConfiguration": {
-                        "dimensions": embedding_dimensions,
-                    }
-                },
-            },
-        },
-        storageConfiguration={
-            "type": "OPENSEARCH_SERVERLESS",
-            "opensearchServerlessConfiguration": {
-                "collectionArn": opensearch_info["arn"],
-                "fieldMapping": {
-                    "metadataField": "AMAZON_BEDROCK_METADATA",
-                    "textField": "AMAZON_BEDROCK_TEXT",
-                    "vectorField": "vector_field",
-                },
-                "vectorIndexName": vector_index_name,
-            },
-        },
-    )
-
-    knowledge_base_id = response["knowledgeBase"]["knowledgeBaseId"]
-    logger.info(f"✓ Knowledge Base created: {knowledge_base_id}")
-
-    logger.info("  Waiting for Knowledge Base to be active...")
-    while True:
-        kb_response = bedrock_agent_client.get_knowledge_base(
-            knowledgeBaseId=knowledge_base_id
-        )
-        status = kb_response["knowledgeBase"]["status"]
-
-        if status == "ACTIVE":
-            logger.info("  Knowledge Base is now active")
-            break
-        if status == "FAILED":
-            raise Exception("Knowledge Base creation failed")
-
-        logger.debug(f"  Knowledge Base status: {status} (waiting...)")
-        time.sleep(10)
-
-    data_source_id = ensure_data_source(
-        bedrock_agent_client, knowledge_base_id, s3_bucket_name
-    )
-    return knowledge_base_id, data_source_id
-
-
-def create_knowledge_base_with_s3_vectors(
-    s3_vectors_info: Dict[str, str], knowledge_base_role_arn: str, s3_bucket_name: str
-) -> Tuple[str, str]:
-    """Legacy: Create Knowledge Base with S3 Vectors as the vector store."""
-    logger.info("[4.5/10] Creating Knowledge Base with S3 Vectors")
-
-    bedrock_agent_client = boto3.client("bedrock-agent", region_name=region)
-
-    try:
-        logger.info("  Checking if Knowledge Base already exists...")
-        kb_list = bedrock_agent_client.list_knowledge_bases()
-        for kb in kb_list.get("knowledgeBaseSummaries", []):
-            if kb["name"] == project_name:
-                logger.warning(f"Knowledge Base already exists: {kb['knowledgeBaseId']}")
-
-                kb_details = bedrock_agent_client.get_knowledge_base(
-                    knowledgeBaseId=kb["knowledgeBaseId"]
-                )
-                storage = kb_details["knowledgeBase"]["storageConfiguration"]
-                s3_cfg = storage.get("s3VectorsConfiguration", {})
-                kb_index_arn = s3_cfg.get("indexArn")
-                storage_type = storage.get("type")
-
-                if storage_type != "S3_VECTORS" or kb_index_arn != s3_vectors_info["indexArn"]:
-                    logger.warning("Knowledge Base is not using the expected S3 Vectors index:")
-                    logger.warning(f"  Storage type: {storage_type}")
-                    logger.warning(f"  Current index ARN: {kb_index_arn}")
-                    logger.warning(f"  Expected index ARN: {s3_vectors_info['indexArn']}")
-
-                    delete_knowledge_base(kb["knowledgeBaseId"])
-                    break
-
-                logger.info("Knowledge Base is using correct S3 Vectors index")
-                data_source_id = ensure_data_source(
-                    bedrock_agent_client, kb["knowledgeBaseId"], s3_bucket_name
-                )
-                return kb["knowledgeBaseId"], data_source_id
-        logger.info("  Knowledge Base does not exist. Creating new one...")
-    except Exception as e:
-        logger.debug(f"Error checking existing Knowledge Base: {e}")
-
-    logger.info("  Verifying Knowledge Base role configuration...")
-    try:
-        role_response = iam_client.get_role(
-            RoleName=f"role-knowledge-base-for-{project_name}-{region}"
-        )
-        policy_doc = role_response["Role"]["AssumeRolePolicyDocument"]
-        if isinstance(policy_doc, str):
-            trust_policy = json.loads(policy_doc)
-        else:
-            trust_policy = policy_doc
-        logger.debug(f"  Role trust policy: {json.dumps(trust_policy, indent=2)}")
-
-        statements = trust_policy.get("Statement", [])
-        bedrock_allowed = False
-        for statement in statements:
-            if statement.get("Effect") == "Allow":
-                principal = statement.get("Principal", {})
-                if principal.get("Service") == "bedrock.amazonaws.com":
-                    bedrock_allowed = True
-                    break
-
-        if not bedrock_allowed:
-            logger.error("  ✗ Knowledge Base role trust policy does not allow bedrock.amazonaws.com")
-            logger.error("  Please update the role trust policy manually or delete and recreate the role")
-            raise Exception("Knowledge Base role trust policy is incorrect")
-
-        logger.info("  ✓ Knowledge Base role trust policy is correct")
-    except ClientError as role_error:
-        logger.error(f"  ✗ Failed to verify Knowledge Base role: {role_error}")
-        raise
-
-    logger.debug(f"Creating Knowledge Base with S3 Vectors index: {s3_vectors_info['indexArn']}")
-    response = bedrock_agent_client.create_knowledge_base(
-        name=project_name,
-        description="Knowledge base with default parser (S3 Vectors)",
-        roleArn=knowledge_base_role_arn,
-        tags={project_name: "true"},
-        knowledgeBaseConfiguration={
-            "type": "VECTOR",
-            "vectorKnowledgeBaseConfiguration": {
-                "embeddingModelArn": f"arn:aws:bedrock:{region}::foundation-model/amazon.titan-embed-text-v2:0",
-                "embeddingModelConfiguration": {
-                    "bedrockEmbeddingModelConfiguration": {
-                        "dimensions": embedding_dimensions,
-                        "embeddingDataType": "FLOAT32",
-                    }
-                },
-            },
-        },
-        storageConfiguration={
-            "type": "S3_VECTORS",
-            "s3VectorsConfiguration": {
-                "vectorBucketArn": s3_vectors_info["vectorBucketArn"],
-                "indexArn": s3_vectors_info["indexArn"],
-            },
-        },
-    )
-
-    knowledge_base_id = response["knowledgeBase"]["knowledgeBaseId"]
-    logger.info(f"✓ Knowledge Base created: {knowledge_base_id}")
-
-    logger.info("  Waiting for Knowledge Base to be active...")
-    while True:
-        kb_response = bedrock_agent_client.get_knowledge_base(knowledgeBaseId=knowledge_base_id)
-        status = kb_response["knowledgeBase"]["status"]
-
-        if status == "ACTIVE":
-            logger.info("  Knowledge Base is now active")
-            break
-        if status == "FAILED":
-            raise Exception("Knowledge Base creation failed")
-
-        logger.debug(f"  Knowledge Base status: {status} (waiting...)")
-        time.sleep(10)
-
-    data_source_id = ensure_data_source(bedrock_agent_client, knowledge_base_id, s3_bucket_name)
-    return knowledge_base_id, data_source_id
-
-
 def create_agentcore_memory_role() -> str:
     """Create AgentCore Memory IAM role."""
     logger.info("[2/10] Creating AgentCore Memory IAM role")
@@ -5599,7 +4411,7 @@ SEMANTIC_CONSOLIDATION_PROMPT = (
     "Use Korean.\n"
 )
 
-MEMORY_EXTRACTION_MODEL_ID = "us.anthropic.claude-haiku-4-5-20251001-v1:0"
+MEMORY_EXTRACTION_MODEL_ID = "global.anthropic.claude-haiku-5-5"
 
 
 def _shared_memory_strategies() -> list:
@@ -6822,7 +5634,6 @@ def _merge_runtime_agent_settings(app_config: Dict[str, str]) -> Dict[str, str]:
 
 def build_app_environment(
     knowledge_base_role_arn: str,
-    opensearch_info: Dict[str, str],
     s3_bucket_name: str,
     cloudfront_domain: str,
     knowledge_base_id: str,
@@ -6839,12 +5650,6 @@ def build_app_environment(
         "knowledge_base_id": knowledge_base_id,
         "data_source_id": data_source_id if data_source_id else "",
         "knowledge_base_role": knowledge_base_role_arn,
-        "collectionArn": opensearch_info["arn"],
-        "opensearch_url": opensearch_info["endpoint"],
-        "vector_bucket_name": "",
-        "vector_bucket_arn": "",
-        "vector_index_name": vector_index_name,
-        "vector_index_arn": "",
         "s3_bucket": s3_bucket_name,
         "s3_arn": f"arn:aws:s3:::{s3_bucket_name}",
         "sharing_url": f"https://{cloudfront_domain}",
@@ -7028,7 +5833,6 @@ def build_config_from_deployment_state(
     knowledge_base_id: Optional[str] = None,
     data_source_id: Optional[str] = None,
     knowledge_base_role_arn: Optional[str] = None,
-    opensearch_info: Optional[Dict[str, str]] = None,
     s3_bucket_name: Optional[str] = None,
     cloudfront_info: Optional[Dict[str, str]] = None,
     s3_files_info: Optional[Dict[str, object]] = None,
@@ -7041,12 +5845,6 @@ def build_config_from_deployment_state(
         "projectName": project_name,
         "accountId": account_id,
         "region": region,
-        "collectionArn": "",
-        "opensearch_url": "",
-        "vector_bucket_name": "",
-        "vector_bucket_arn": "",
-        "vector_index_name": "",
-        "vector_index_arn": "",
     }
     if knowledge_base_id:
         config_data["knowledge_base_id"] = knowledge_base_id
@@ -7054,10 +5852,6 @@ def build_config_from_deployment_state(
         config_data["data_source_id"] = data_source_id
     if knowledge_base_role_arn:
         config_data["knowledge_base_role"] = knowledge_base_role_arn
-    if opensearch_info:
-        config_data["collectionArn"] = opensearch_info.get("arn", "")
-        config_data["opensearch_url"] = opensearch_info.get("endpoint", "")
-        config_data["vector_index_name"] = vector_index_name
     if s3_bucket_name:
         config_data["s3_bucket"] = s3_bucket_name
         config_data["s3_arn"] = f"arn:aws:s3:::{s3_bucket_name}"
@@ -8653,7 +7447,7 @@ def run_setup_script_via_ssm(instance_id: str, environment: Dict[str, str], git_
 
 
 def create_ec2_instance(vpc_info: Dict[str, str], ec2_role_arn: str, 
-                       knowledge_base_role_arn: str, opensearch_info: Dict[str, str],
+                       knowledge_base_role_arn: str,
                        s3_bucket_name: str, cloudfront_domain: str, knowledge_base_id: str,
                        data_source_id: str = None) -> str:
     """Create EC2 instance."""
@@ -8714,12 +7508,6 @@ def create_ec2_instance(vpc_info: Dict[str, str], ec2_role_arn: str,
         "knowledge_base_id": knowledge_base_id,
         "data_source_id": data_source_id if data_source_id else "",
         "knowledge_base_role": knowledge_base_role_arn,
-        "collectionArn": opensearch_info["arn"],
-        "opensearch_url": opensearch_info["endpoint"],
-        "vector_bucket_name": "",
-        "vector_bucket_arn": "",
-        "vector_index_name": vector_index_name,
-        "vector_index_arn": "",
         "s3_bucket": s3_bucket_name,
         "s3_arn": f"arn:aws:s3:::{s3_bucket_name}",
         "sharing_url": f"https://{cloudfront_domain}"
@@ -8973,12 +7761,6 @@ def run_setup_on_existing_instance(instance_id: Optional[str] = None):
                 "knowledge_base_id": config_data.get("knowledge_base_id", ""),
                 "data_source_id": config_data.get("data_source_id", ""),
                 "knowledge_base_role": config_data.get("knowledge_base_role", ""),
-                "collectionArn": config_data.get("collectionArn", ""),
-                "opensearch_url": config_data.get("opensearch_url", ""),
-                "vector_bucket_name": config_data.get("vector_bucket_name", ""),
-                "vector_bucket_arn": config_data.get("vector_bucket_arn", ""),
-                "vector_index_name": config_data.get("vector_index_name", ""),
-                "vector_index_arn": config_data.get("vector_index_arn", ""),
                 "s3_bucket": config_data.get("s3_bucket", ""),
                 "s3_arn": config_data.get("s3_arn", ""),
                 "sharing_url": config_data.get("sharing_url", ""),
@@ -9010,12 +7792,6 @@ def run_setup_on_existing_instance(instance_id: Optional[str] = None):
             "knowledge_base_id": "",
             "data_source_id": "",
             "knowledge_base_role": "",
-            "collectionArn": "",
-            "opensearch_url": "",
-            "vector_bucket_name": "",
-            "vector_bucket_arn": "",
-            "vector_index_name": "",
-            "vector_index_arn": "",
             "s3_bucket": "",
             "s3_arn": "",
             "sharing_url": "",
@@ -10545,7 +9321,6 @@ def main():
 
     s3_bucket_name = None
     knowledge_base_role_arn = None
-    opensearch_info = None
     knowledge_base_id = None
     data_source_id = None
     vpc_info = None
@@ -10602,7 +9377,6 @@ def main():
 
         # 3-4. Managed Knowledge Base (agentic-work-managed-kb) via AWS Context stack.
         # Replaces OpenSearch Serverless + customer-managed KB named agentic-work.
-        opensearch_info = {"name": "", "endpoint": "", "arn": ""}
         aws_context_cfg = None
         if not args.skip_aws_context:
             from aws_context_stack import install_aws_context_stack
@@ -10675,7 +9449,6 @@ def main():
         sync_application_capability_lists()
         app_environment = build_app_environment(
             knowledge_base_role_arn,
-            opensearch_info,
             s3_bucket_name,
             cloudfront_info["domain"],
             knowledge_base_id,
@@ -10910,7 +9683,6 @@ def main():
                 knowledge_base_id=knowledge_base_id,
                 data_source_id=data_source_id,
                 knowledge_base_role_arn=knowledge_base_role_arn,
-                opensearch_info=opensearch_info,
                 s3_bucket_name=s3_bucket_name,
                 cloudfront_info=cloudfront_info,
                 s3_files_info=s3_files_info,
@@ -10918,10 +9690,6 @@ def main():
                 agentcore_memory_role_arn=agentcore_memory_role_arn,
                 memory_id=memory_id,
             )
-
-        if opensearch_info:
-            logger.info(f"OpenSearch Endpoint: {opensearch_info.get('endpoint', 'N/A')}")
-            logger.info(f"OpenSearch Collection ARN: {opensearch_info.get('arn', 'N/A')}")
 
         if write_application_config(config_data):
             if deployment_success:

@@ -138,6 +138,8 @@ def get_max_output_tokens(model_id: str = "") -> int:
         return 128000
     if "claude-opus-5" in mid or "claude-5-opus" in mid:
         return 128000
+    if "claude-haiku-5" in mid or "claude-5-haiku" in mid:
+        return 128000
     if "claude-opus-4-6" in mid or "claude-opus-4-7" in mid:
         return 128000
     if "claude-opus-4-5" in mid:
@@ -230,6 +232,8 @@ def get_chat(extended_thinking=None):
         or "claude-5-sonnet" in _mid
         or "claude-opus-5" in _mid
         or "claude-5-opus" in _mid
+        or "claude-haiku-5" in _mid
+        or "claude-5-haiku" in _mid
     ):
         parameters.pop("temperature", None)
         parameters.pop("top_k", None)

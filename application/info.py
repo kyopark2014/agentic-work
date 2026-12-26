@@ -233,42 +233,21 @@ claude_fable_5_1_models = [   # Claude Fable 5.1
     }
 ]
 
-claude_4_8_opus_models = [   # Opus 4.8
+claude_fable_5_2_models = [   # Claude Fable 5.2
     {
         "bedrock_region": "us-west-2", # Oregon
         "model_type": "claude",
-        "model_id": "us.anthropic.claude-opus-4-8"
+        "model_id": "us.anthropic.claude-fable-5-2"
     },
     {
         "bedrock_region": "us-east-1", # N.Virginia
         "model_type": "claude",
-        "model_id": "us.anthropic.claude-opus-4-8"
-    }
-]
-
-claude_4_7_opus_models = [   # Opus 4.7
-    {
-        "bedrock_region": "us-west-2", # Oregon
-        "model_type": "claude",
-        "model_id": "us.anthropic.claude-opus-4-7"
+        "model_id": "us.anthropic.claude-fable-5-2"
     },
     {
-        "bedrock_region": "us-east-1", # N.Virginia
+        "bedrock_region": "us-east-2", # Ohio
         "model_type": "claude",
-        "model_id": "us.anthropic.claude-opus-4-7"
-    }
-]
-
-claude_4_6_sonnet_models = [   # Sonnet 4.6
-    {
-        "bedrock_region": "us-west-2", # Oregon
-        "model_type": "claude",
-        "model_id": "us.anthropic.claude-sonnet-4-6"
-    },
-    {
-        "bedrock_region": "us-east-1", # N.Virginia
-        "model_type": "claude",
-        "model_id": "us.anthropic.claude-sonnet-4-6"
+        "model_id": "us.anthropic.claude-fable-5-2"
     }
 ]
 
@@ -285,21 +264,22 @@ claude_4_6_opus_models = [   # Opus 4.6
     }
 ]
 
-claude_4_5_haiku_models = [   # Haiku 4.5
+# Haiku 5.5 has no geo inference profile; Bedrock exposes only the global ID.
+claude_5_5_haiku_models = [   # Haiku 5.5
     {
         "bedrock_region": "us-west-2", # Oregon
         "model_type": "claude",
-        "model_id": "us.anthropic.claude-haiku-4-5-20251001-v1:0"
+        "model_id": "global.anthropic.claude-haiku-5-5"
     },
     {
         "bedrock_region": "us-east-1", # N.Virginia
         "model_type": "claude",
-        "model_id": "us.anthropic.claude-haiku-4-5-20251001-v1:0"
+        "model_id": "global.anthropic.claude-haiku-5-5"
     },
     {
         "bedrock_region": "us-east-2", # Ohio
         "model_type": "claude",
-        "model_id": "us.anthropic.claude-haiku-4-5-20251001-v1:0"
+        "model_id": "global.anthropic.claude-haiku-5-5"
     }
 ]
 
@@ -621,14 +601,14 @@ def get_model_info(model_name):
         models = claude_fable_5_models
     elif model_name == "Claude Fable 5.1":
         models = claude_fable_5_1_models
+    elif model_name == "Claude Fable 5.2":
+        models = claude_fable_5_2_models
     elif model_name == "Claude 4.5 Opus":
         models = claude_4_5_opus_models
     elif model_name == "Claude 4.5 Sonnet":
         models = claude_4_5_sonnet_models
-    elif model_name == "Claude 4.5 Haiku":
-        models = claude_4_5_haiku_models
-    elif model_name == "Claude 4.6 Sonnet":
-        models = claude_4_6_sonnet_models
+    elif model_name == "Claude 5.5 Haiku":
+        models = claude_5_5_haiku_models
     elif model_name == "Claude 5.0 Sonnet":
         models = claude_5_0_sonnet_models
     elif model_name == "Claude 5.5 Sonnet":
@@ -643,10 +623,6 @@ def get_model_info(model_name):
         models = claude_5_6_opus_models
     elif model_name == "Claude 4.6 Opus":
         models = claude_4_6_opus_models
-    elif model_name == "Claude 4.7 Opus":
-        models = claude_4_7_opus_models
-    elif model_name == "Claude 4.8 Opus":
-        models = claude_4_8_opus_models
     elif model_name == "Nova Premier":
         models = nova_premier
     elif model_name == "OpenAI GPT 5.4":

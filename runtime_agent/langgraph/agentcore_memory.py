@@ -184,7 +184,7 @@ def load_memory_strategy(memory_id: str):
 # Must be an inference profile available in the configured region (us-west-2).
 # Foundation IDs like anthropic.claude-3-5-haiku-... fail UpdateMemory with:
 # "Bedrock model is not available in region us-west-2"
-MEMORY_EXTRACTION_MODEL_ID = "us.anthropic.claude-haiku-4-5-20251001-v1:0"
+MEMORY_EXTRACTION_MODEL_ID = "global.anthropic.claude-haiku-5-5"
 
 # Shared strategies per memory_id (not per actor). Isolation via {actorId}/{sessionId}.
 # AgentCore allows at most 6 strategies per memory — treat that as strategy *kinds*.

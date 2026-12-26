@@ -51,7 +51,7 @@ async def main():
     prompt = "서울 날씨는?"
     mcp_servers = ["tavily", "web_fetch", "korea-weather"]
     skill_list = ["skill-creator"]
-    model_name = "Claude 4.5 Haiku"
+    model_name = "Claude 5.5 Haiku"
     user_id = target
 
     payload = json.dumps({

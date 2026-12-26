@@ -31,7 +31,7 @@ CDK 스택과 동등한 AWS 인프라를 프로그래밍 방식으로 배포합�
 - **에러 핸들링**: 각 단계별 예외 처리, 실패 시에도 `application/config.json`에 부분 정보 저장
 - **로깅**: 상세한 배포 진행 상황 출력
 - **Secrets Manager**: 프로젝트 비의존 공유 Secret (`tavilyapikey`, `notionapikey`, `scrapecreatorsapikey`, `monidapikey`, `supadataapikey`)
-- **S3 Vectors 기반 RAG**: Bedrock Knowledge Base가 OpenSearch Serverless 대신 S3 Vectors를 벡터 스토어로 사용
+- **Managed Knowledge Base**: `aws_context_stack`이 Bedrock Managed KB(`agentic-work-managed-kb`, Smart Parsing)를 생성 (자세한 내용은 [aws-context.md](aws-context.md))
 - **S3 Files 세션 스토리지**: AgentCore `/mnt/workspace` + ECS `/mnt/app-data` 영속 마운트
 - **ECS Fargate 배포**: multi-stage Dockerfile 이미지를 ECR에 push한 뒤 ECS Fargate(ARM64) 서비스로 실행
 - **AgentCore 연동**: CloudFront URL·S3 Files 반영 후 LangGraph Runtime installer를 자동 호출
@@ -68,13 +68,6 @@ ALB_IDLE_TIMEOUT_SECONDS = 120
 # 자동 생성되는 변수
 account_id = sts_client.get_caller_identity()["Account"]
 bucket_name = f"storage-for-{project_name}-{account_id}-{region}"
-vector_bucket_name = f"{project_name}-{account_id}"
-vector_index_name = project_name
-
-# 벡터 인덱스 설정
-embedding_dimensions = 1024
-embedding_data_type = "float32"
-distance_metric = "cosine"
 
 # S3 Files (AgentCore session storage)
 S3_FILES_SESSION_PREFIX = "agentcore-sessions/"
@@ -236,14 +229,13 @@ VPC 생성 직후 **두 개의** S3 Files FS를 **멱등**으로 프로비저닝
   (`maximumPercent=200`: 구 태스크 drain/S3 Files unmount 중에도 교체 태스크를 기동해 일시 503을 줄임. `100`이면 desired=1일 때 구 태스크가 STOPPED될 때까지 새 태스크를 띄우지 못함.)
 - **로그**: CloudWatch Logs `/ecs/app-for-{project_name}`
 
-### 9. Bedrock Knowledge Base
-- **스토리지**: S3 Vectors (`S3_VECTORS` 타입)
-- **임베딩 모델**: Amazon Titan Embed Text v2 (1024차원, FLOAT32)
-- **파싱**: 기본 파서 (default parser)
-- **청킹**: Fixed Size (300 토큰, 20% 오버랩)
-- **데이터 소스**: S3 `docs/` 프리픽스
+### 9. Bedrock Managed Knowledge Base
+- **종류**: Managed Knowledge Base (`agentic-work-managed-kb`), `install_aws_context_stack()`이 생성
+- **파싱**: `SMART_PARSING` (파싱 모델을 직접 지정하지 않음)
+- **데이터 소스**: 사용자별 S3 데이터 소스 (ACL 설정에 따라 `aclEnabled` 결정)
+- **역할**: Managed KB 역할 ARN(`managed_kb_role_arn`)을 받아 config의 `knowledge_base_role`에 기록
 
-> `create_opensearch_collection()` 함수는 이전 버전 호환을 위해 코드에 남아 있으나, 현재 배포 흐름에서는 사용하지 않습니다.
+> 고객 관리형 KB(OpenSearch Serverless / S3 Vectors)를 만들던 코드(`create_opensearch_collection()`, `create_s3_vectors_store()`, `create_knowledge_base_with_*()`, `create_knowledge_base_role()`)는 제거되었습니다.
 
 ### 10. AgentCore 리소스
 
@@ -292,11 +284,8 @@ def create_secrets() -> Dict[str, str]:
 #### `create_s3_bucket()`
 S3 버킷 생성, CORS·퍼블릭 액세스 차단, **versioning Enabled**
 
-#### `create_iam_role()` / `create_knowledge_base_role()` / `create_agent_role()` / `create_ecs_roles()` / `create_agentcore_websearch_gateway_role()`
+#### `create_iam_role()` / `create_agent_role()` / `create_ecs_roles()` / `create_agentcore_websearch_gateway_role()`
 각 서비스별 IAM 역할 및 인라인 정책 생성
-
-#### `create_s3_vectors_store()` / `create_knowledge_base_with_s3_vectors()`
-S3 Vectors 벡터 버킷·인덱스 생성 및 Bedrock Knowledge Base 연결
 
 #### `create_vpc()` / `create_alb()` / `create_cloudfront_distribution()`
 VPC·ALB·CloudFront 생성
@@ -340,7 +329,6 @@ AgentCore Web Search gateway 및 managed web-search 타겟 생성/조회
 | 함수 | 설명 |
 |------|------|
 | `agent_runtime_name()` | `project_name`의 `-` → `_` |
-| `s3_vectors_bucket_arn()` / `s3_vectors_index_arn()` | S3 Vectors ARN |
 | `ensure_private_subnet_vpc_endpoints()` | ECR/Logs/Secrets/AgentCore/S3 엔드포인트 |
 | `ensure_alb_idle_timeout()` | ALB idle timeout 120초 |
 | `get_or_create_alb_origin_header()` | Secrets Manager 오리진 헤더 생성·재사용 |
@@ -359,7 +347,6 @@ AgentCore Web Search gateway 및 managed web-search 타겟 생성/조회
 
 | 함수 | 설명 |
 |------|------|
-| `create_opensearch_collection()` | OpenSearch Serverless (레거시) |
 | `get_setup_script()` / `run_setup_script_via_ssm()` | EC2 SSM 설정 |
 | `create_ec2_instance()` / `create_alb_target_group_and_listener()` | EC2 배포 |
 | `verify_ec2_subnet_deployment()` | EC2 서브넷 검증 |
@@ -508,7 +495,6 @@ Total deployment time: XX.XX minutes
 |------|------|
 | `projectName`, `accountId`, `region` | 프로젝트 기본 정보 |
 | `knowledge_base_id`, `data_source_id`, `knowledge_base_role` | Bedrock KB |
-| `vector_bucket_*`, `vector_index_*` | S3 Vectors |
 | `s3_bucket`, `s3_arn` | 문서·세션 S3 |
 | `s3_files_file_system_id`, `s3_files_access_point_arn` | S3 Files |
 | `agent_runtime_vpc_subnets`, `agent_runtime_security_groups` | Runtime VPC |
@@ -516,7 +502,6 @@ Total deployment time: XX.XX minutes
 | `agent_runtime_arn`, `agent_runtime_role` | LangGraph Runtime |
 | `latest_image_tag`, `build_number` | ECS 이미지 태그 |
 | `agentcore_websearch_gateway_*` | Web Search gateway |
-| `collectionArn`, `opensearch_url` | 레거시 빈 값 |
 
 ECS에는 `APP_CONFIG_JSON`이 주입되며, S3 Files 마운트 시 `TASK_DB_MOUNT=/mnt/app-data`, `TASK_DB_PROJECT=agentic-work`도 설정됩니다.  
 Tavily/Notion 키는 config.json에 저장되지 않고 Secrets Manager(`tavilyapikey`, `notionapikey`)에서 읽습니다.
@@ -553,7 +538,6 @@ CMD ["uvicorn", "application.server:app", "--host", "0.0.0.0", "--port", "8501",
 - Docker·ECS·AgentCore 모두 **ARM64** 전용 (t4g/m7g 등에서 실행)
 - CloudFront 완전 활성화까지 15–20분 소요 가능
 - `application/config.json`은 부분 배포 실패 시에도 `finally`에서 저장
-- KB가 OpenSearch Serverless면 S3 Vectors 마이그레이션 시 삭제 후 재생성
 - `TG-for-{project_name}`이 `instance` 타입이면 ECS 전 삭제 필요 (`ip` 타입)
 - Private Subnet Fargate는 NAT + VPC Endpoint로 ECR pull
 - S3 Files 사용 시 Runtime은 **VPC 모드** (mount AZ·SG 2049 정합 필요)

@@ -29,18 +29,15 @@ _MODEL_ALIASES: dict[str, str] = {
     "Claude 5.5 Sonnet": "claude-sonnet-5-5",
     "Claude 5.0 Sonnet": "claude-sonnet-5",
     "Claude 5.0 Opus": "claude-opus-5",
-    "Claude 4.6 Sonnet": "claude-sonnet-4-6",
     "Claude 4.5 Sonnet": "claude-sonnet-4-5",
     "Claude Fable 5": "claude-fable-5",
     "Claude Fable 5.1": "claude-fable-5-1",
-    "Claude 4.8 Opus": "claude-opus-4-8",
-    "Claude 4.7 Opus": "claude-opus-4-7",
+    "Claude Fable 5.2": "claude-fable-5-2",
     "Claude 4.6 Opus": "claude-opus-4-6",
     "Claude 4.5 Opus": "claude-opus-4-5",
-    "Claude 4.5 Haiku": "claude-haiku-4-5-20251001",
-    "haiku 4.5": "claude-haiku-4-5-20251001",
-    "haiku-4.5": "claude-haiku-4-5-20251001",
-    "claude-haiku-4-5": "claude-haiku-4-5-20251001",
+    "Claude 5.5 Haiku": "claude-haiku-5-5",
+    "haiku 5.5": "claude-haiku-5-5",
+    "haiku-5.5": "claude-haiku-5-5",
     "OpenAI GPT 5.5": "gpt-5.5",
     "OpenAI GPT 5.4": "gpt-5.4",
     "OpenAI GPT 6.3 Astra": "gpt-6.3-astra",
@@ -61,8 +58,8 @@ _MODEL_ALIASES: dict[str, str] = {
 _BEDROCK_MODEL_IDS: dict[str, str] = {
     "claude-sonnet-5-6": "global.anthropic.claude-sonnet-5-6",
     "claude-opus-5-6": "global.anthropic.claude-opus-5-6",
-    "claude-haiku-4-5": "us.anthropic.claude-haiku-4-5-20251001-v1:0",
-    "claude-haiku-4-5-20251001": "us.anthropic.claude-haiku-4-5-20251001-v1:0",
+    "claude-haiku-5-5": "global.anthropic.claude-haiku-5-5",
+    "claude-sonnet-5-5": "global.anthropic.claude-sonnet-5-5",
     "claude-sonnet-4-5": "us.anthropic.claude-sonnet-4-5-20250929-v1:0",
     "claude-opus-4-5": "us.anthropic.claude-opus-4-5-20251101-v1:0",
     "claude-opus-4-6": "us.anthropic.claude-opus-4-6-v1",
@@ -72,6 +69,7 @@ _BEDROCK_MODEL_IDS: dict[str, str] = {
     "claude-opus-5-5": "global.anthropic.claude-opus-5-5",
     "claude-fable-5": "us.anthropic.claude-fable-5",
     "claude-fable-5-1": "us.anthropic.claude-fable-5-1",
+    "claude-fable-5-2": "us.anthropic.claude-fable-5-2",
     "gpt-6.3-astra": "us.openai.gpt-6.3-astra",
     "gpt-6-astra": "us.openai.gpt-6-astra",
     "gpt-6.1-sol": "us.openai.gpt-6.1-sol",
@@ -103,7 +101,7 @@ def resolve_bedrock_model_id(model: str) -> str:
     """Map gateway alias / UI name to a Bedrock model id."""
     raw = (model or "").strip()
     if not raw:
-        return _BEDROCK_MODEL_IDS["claude-haiku-4-5"]
+        return _BEDROCK_MODEL_IDS["claude-haiku-5-5"]
     # Already a Bedrock / inference-profile id.
     if (
         raw.startswith("us.")
@@ -139,7 +137,7 @@ def resolve_bedrock_model_id(model: str) -> str:
     raise SystemExit(
         f"No Bedrock model mapping for '{raw}'.\n"
         "Set GRAPHIFY_BEDROCK_MODEL to a full Bedrock id "
-        "(e.g. us.anthropic.claude-haiku-4-5-20251001-v1:0), "
+        "(e.g. global.anthropic.claude-haiku-5-5), "
         "or configure llm_gateway_url / llm_gateway_key in application/config.json."
     )
 
@@ -159,6 +157,8 @@ def get_max_output_tokens(model_id: str = "") -> int:
     if "claude-sonnet-5" in mid or "claude-5-sonnet" in mid:
         return 128000
     if "claude-opus-5" in mid or "claude-5-opus" in mid:
+        return 128000
+    if "claude-haiku-5" in mid or "claude-5-haiku" in mid:
         return 128000
     if "claude-opus-4-6" in mid or "claude-opus-4-7" in mid or "claude-opus-4-8" in mid:
         return 128000
@@ -257,6 +257,8 @@ def _completion_kwargs(
             or "claude-5-sonnet" in mid
             or "claude-opus-5" in mid
             or "claude-5-opus" in mid
+            or "claude-haiku-5" in mid
+            or "claude-5-haiku" in mid
         ):
             kwargs["temperature"] = temperature
 
