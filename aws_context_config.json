@@ -66,6 +66,6 @@
   "agentic_work_context_mcp_url": "https://bedrock-agentcore.us-west-2.amazonaws.com/runtimes/arn%3Aaws%3Abedrock-agentcore%3Aus-west-2%3A262976740991%3Aruntime%2Fagentic_work_context-V9Om5wABWj/invocations?qualifier=DEFAULT",
   "agentic_work_context_mcp_role": "arn:aws:iam::262976740991:role/role-agentic-work-context-mcp-for-agentic-work-us-west-2",
   "agentic_work_context_mcp_ecr_repository": "agentic_work_context",
-  "agentic_work_context_mcp_image_tag": "20261226145505",
+  "agentic_work_context_mcp_image_tag": "20261226152834",
   "agentic_work_context_mcp_region": "us-west-2"
 }
