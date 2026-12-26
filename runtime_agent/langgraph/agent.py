@@ -18,6 +18,8 @@ from botocore.auth import SigV4Auth as BotocoreSigV4Auth
 from botocore.awsrequest import AWSRequest
 
 from langchain_core.messages import HumanMessage, ToolMessage, AIMessageChunk, AIMessage
+from langgraph.types import Command
+import elicitation_flow
 from bedrock_agentcore.runtime import BedrockAgentCoreApp
 from opentelemetry.instrumentation.langchain import LangchainInstrumentor
 
@@ -347,6 +349,56 @@ async def agent_langgraph(payload):
         inputs = {
             "messages": [HumanMessage(content=message_content)]
         }
+        elicitation_answer = payload.get("elicitation_response")
+        is_elicitation_resume = False
+        if not (isinstance(payload.get("elicitation_response"), dict)):
+            # A normal message while an approval is still waiting: drop that request
+            # so the dangling tool call does not break the new turn.
+            try:
+                if elicitation_flow.pending_from_state(await app.aget_state(config)):
+                    logger.info("dropping unanswered approval before a new message")
+                    await _heal_cancelled_checkpoint(app, config)
+            except Exception as exc:
+                logger.warning(f"pending approval cleanup skipped: {exc}")
+        if isinstance(elicitation_answer, dict) and elicitation_answer.get("action"):
+            # The user answered a confirmation the previous turn stopped on.
+            waiting = elicitation_flow.pending_from_state(await app.aget_state(config))
+            if not waiting:
+                yield {
+                    "result": {
+                        "messages": [
+                            {
+                                "role": "assistant",
+                                "content": "승인을 기다리는 작업이 없습니다. 이미 처리되었거나 만료되었습니다.",
+                            }
+                        ],
+                        "image_url": [],
+                    }
+                }
+                return
+            try:
+                inputs = Command(
+                    resume=elicitation_flow.build_resume(
+                        waiting,
+                        str(elicitation_answer.get("action")),
+                        elicitation_answer.get("content"),
+                    )
+                )
+            except ValueError as exc:
+                logger.warning(f"invalid elicitation answer: {exc}")
+                yield {
+                    "result": {
+                        "messages": [{"role": "assistant", "content": "승인 응답이 올바르지 않습니다."}],
+                        "image_url": [],
+                    }
+                }
+                return
+            is_elicitation_resume = True
+            logger.info(
+                "resuming after elicitation: action=%s waiting=%s",
+                elicitation_answer.get("action"),
+                len(waiting),
+            )
 
         result_text = ""
         tool_used = False
@@ -467,8 +519,8 @@ async def agent_langgraph(payload):
 
         # call_model이 chain.astream을 쓰므로 LLM 토큰/청크가 그래프로 전달됨 (langgraph_agent.call_model)
         # "custom" carries bash keepalive pings while a long shell command is quiet.
-        async for stream in app.astream(
-            inputs, config, stream_mode=["messages", "custom"]
+        async for stream in _astream_with_auto_approval(
+            app, inputs, config, ["messages", "custom"]
         ):
             if runtime_session_id and run_cancel.is_cancelled(runtime_session_id):
                 cancelled = True
@@ -727,6 +779,21 @@ async def agent_langgraph(payload):
         if not cancelled and runtime_session_id and run_cancel.is_cancelled(runtime_session_id):
             cancelled = True
 
+        awaiting_approval = False
+        if not cancelled:
+            try:
+                waiting = elicitation_flow.pending_from_state(await app.aget_state(config))
+            except Exception as exc:
+                logger.warning(f"pending elicitation check failed: {exc}")
+                waiting = []
+            if waiting:
+                awaiting_approval = True
+                yield {"elicitation": elicitation_flow.ui_event(waiting)}
+                logger.info(
+                    "run stopped for user approval: tool=%s",
+                    (waiting[0][1] or {}).get("tool_name"),
+                )
+
         if cancelled:
             try:
                 await _heal_cancelled_checkpoint(app, config)
@@ -743,6 +810,10 @@ async def agent_langgraph(payload):
                 f"Run cancelled for session {runtime_session_id}; "
                 f"partial result len={len(result_text)}"
             )
+        elif awaiting_approval:
+            skip_memory = True
+            if not result_text.strip():
+                result_text = elicitation_flow.PENDING_TEXT
         elif stop_reason == "content_filtered":
             result_text = (
                 "요청이 모델 안전 정책에 의해 차단되었습니다. "
@@ -764,7 +835,7 @@ async def agent_langgraph(payload):
         elif not result_text.strip():
             result_text = "답변을 찾지 못하였습니다."
 
-        if chat.memory_enabled and not skip_memory:
+        if chat.memory_enabled and not skip_memory and not is_elicitation_resume:
             chat.save_to_memory(query, result_text)
 
         final_output = {
@@ -782,6 +853,30 @@ async def agent_langgraph(payload):
         raise
     finally:
         await chat.persist_checkpoint_to_session_storage()
+
+
+async def _astream_with_auto_approval(app, inputs, config, stream_mode):
+    """app.astream that approves non-destructive MCP confirmations by itself.
+
+    Deletions stop the run (the interrupt stays in the checkpoint) so the UI can ask.
+    """
+    current = inputs
+    for attempt in range(4):
+        async for item in app.astream(current, config, stream_mode=stream_mode):
+            yield item
+        try:
+            waiting = elicitation_flow.pending_from_state(await app.aget_state(config))
+        except Exception as exc:
+            logger.warning(f"pending elicitation check failed: {exc}")
+            return
+        if attempt < 3 and elicitation_flow.all_auto_approvable(waiting):
+            logger.info(
+                "auto-approving MCP confirmation: %s",
+                [(v or {}).get("tool_name") for _, v in waiting],
+            )
+            current = Command(resume=elicitation_flow.build_resume(waiting, "accept"))
+            continue
+        return
 
 
 async def _heal_cancelled_checkpoint(app, agent_config) -> None:

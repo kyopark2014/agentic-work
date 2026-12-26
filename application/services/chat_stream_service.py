@@ -270,6 +270,9 @@ class ChatStreamService:
         if event_type == "context":
             return {"type": "context", "data": data}
 
+        if event_type == "elicitation":
+            return {"type": "elicitation", "data": data}
+
         if event_type == "markdown":
             return {"type": "token", "data": data}
 
@@ -328,6 +331,7 @@ class ChatStreamService:
         files: list[str],
         message_queue: queue.Queue,
         result_holder: dict[str, Any],
+        elicitation_response: dict[str, Any] | None = None,
     ) -> None:
         sink = QueueNotificationSink(message_queue)
         mcp_servers = utils._normalize_mcp_list(mcp_servers)
@@ -351,6 +355,7 @@ class ChatStreamService:
                 llm_gateway_enabled=llm_gateway_enabled,
                 files=files,
                 task_id=task_id,
+                elicitation_response=elicitation_response,
             )
             if not isinstance(response, str):
                 response = json.dumps(response, ensure_ascii=False)
@@ -381,12 +386,17 @@ class ChatStreamService:
         user_id: str,
         prompt: str,
         files: list[str],
+        elicitation_response: dict[str, Any] | None = None,
     ) -> tuple[queue.Queue, dict[str, Any]]:
         """Configure chat, persist the user turn, and start the agent worker."""
         chat.user_id = user_id
         chat.update(task["model_name"])
 
-        task_store.add_message(task_id, "user", prompt, user_id=user_id, images=files)
+        if not elicitation_response:
+            # An approval answer continues the previous turn; it is not a new user message.
+            task_store.add_message(
+                task_id, "user", prompt, user_id=user_id, images=files
+            )
 
         logger.info(
             "chat stream files user=%s files=%s prompt_chars=%s",
@@ -417,6 +427,7 @@ class ChatStreamService:
             files=files,
             message_queue=message_queue,
             result_holder=result_holder,
+            elicitation_response=elicitation_response,
         )
 
         return message_queue, result_holder
@@ -460,6 +471,13 @@ class ChatStreamService:
             committed = self.flush_text_segment(tool_events, mapped["data"])
             events = [committed] if committed else []
             return "", events
+
+        if mapped["type"] == "elicitation":
+            # Persisted so the approval card survives a refresh.
+            committed = self.flush_text_segment(tool_events, streamed_text)
+            tool_events[:] = [e for e in tool_events if e.get("type") != "elicitation"]
+            tool_events.append(mapped)
+            return "", ([committed] if committed else []) + [mapped]
 
         if mapped["type"] == "context":
             # Keep only the latest breakdown in the persisted timeline so it

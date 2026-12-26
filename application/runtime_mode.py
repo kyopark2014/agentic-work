@@ -44,6 +44,7 @@ def run_agent(
     llm_gateway_enabled=None,
     files=None,
     task_id=None,
+    elicitation_response=None,
 ):
     """Dispatch agent calls to AgentCore runtime only.
 
@@ -177,4 +178,5 @@ def run_agent(
         mcp_oauth_tokens=mcp_oauth_tokens,
         files=files,
         task_id=task_id,
+        elicitation_response=elicitation_response,
     )

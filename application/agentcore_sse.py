@@ -248,6 +248,12 @@ def _process_langgraph_sse_event(data_json: dict, notification_queue, stream_sta
             notification_queue.context(data_json["context"])
         return
 
+    if isinstance(data_json.get("elicitation"), dict):
+        # The run stopped for a user approval (e.g. deleting a calendar event).
+        if notification_queue is not None and hasattr(notification_queue, "elicitation"):
+            notification_queue.elicitation(data_json["elicitation"])
+        return
+
     if "data" in data_json:
         text = normalize_bedrock_message_content(data_json["data"])
         logger.info("[data] %s", _truncate_text(text, _LOG_TRUNCATE_CHARS))

@@ -35,7 +35,7 @@ export interface McpAppPayload {
 }
 
 export interface ToolEvent {
-  type: "text" | "tool" | "tool_result" | "info" | "context";
+  type: "text" | "tool" | "tool_result" | "info" | "context" | "elicitation";
   tool?: string;
   /** MCP server name when the tool belongs to a selected MCP server. */
   mcpServer?: string;
@@ -184,7 +184,7 @@ export interface ContextBreakdown {
 }
 
 export interface StreamEvent {
-  type: "token" | "text" | "tool" | "tool_result" | "info" | "context" | "done" | "error";
+  type: "token" | "text" | "tool" | "tool_result" | "info" | "context" | "elicitation" | "done" | "error";
   data?: string;
   content?: string;
   images?: string[];
@@ -222,3 +222,17 @@ export interface TaskRun {
   tool_events?: ToolEvent[];
   tool_summary?: ToolSummary;
 }
+
+/** Approval the agent paused on (an MCP server asked the user to confirm an action). */
+export interface ElicitationRequest {
+  tool_name: string;
+  requests: Array<{
+    key: string;
+    message: string;
+    mode: "form" | "url";
+    url?: string;
+  }>;
+  count?: number;
+}
+
+export type ElicitationAction = "accept" | "decline" | "cancel";

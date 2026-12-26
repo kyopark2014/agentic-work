@@ -9,7 +9,14 @@ import {
 } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import type { ContextBreakdown, Message, ToolEvent } from "../types";
+import type {
+  ContextBreakdown,
+  ElicitationAction,
+  ElicitationRequest,
+  Message,
+  ToolEvent,
+} from "../types";
+import { ElicitationCard } from "./ElicitationCard";
 import { MermaidBlock } from "./MermaidBlock";
 import { ToolTimeline } from "./ToolTimeline";
 import { ContextBar, fmt } from "./AgentActivityStrip";
@@ -23,6 +30,8 @@ interface Props {
   live?: boolean;
   /** Set on the latest assistant message only: shows the Compact button. */
   compactTaskId?: string;
+  /** Answers an approval card; only the latest message gets one. */
+  onElicitationAnswer?: (action: ElicitationAction) => void;
 }
 
 interface ContextMenuState {
@@ -727,12 +736,37 @@ function extractContext(events: ToolEvent[]): {
   return { rest: events.filter((e) => e.type !== "context"), context };
 }
 
+function extractElicitation(events: ToolEvent[]): {
+  rest: ToolEvent[];
+  request?: ElicitationRequest;
+} {
+  const ev = [...events].reverse().find((e) => e.type === "elicitation");
+  if (!ev) return { rest: events };
+  const raw = ev.data as unknown;
+  const request =
+    raw && typeof raw === "object" ? (raw as ElicitationRequest) : undefined;
+  return { rest: events.filter((e) => e.type !== "elicitation"), request };
+}
+
 export function MessageBubble(props: Props) {
-  const { rest, context: persisted } = extractContext(props.toolEvents ?? []);
+  const { rest: withoutCtx, context: persisted } = extractContext(props.toolEvents ?? []);
+  const { rest, request: elicitation } = extractElicitation(withoutCtx);
   // Breakdown recomputed by Compact; shown in both the summary line and the bar.
   const [compacted, setCompacted] = useState<ContextBreakdown | null>(null);
   const context = compacted ?? persisted;
-  const bubble = <MessageBubbleBody {...props} toolEvents={rest} />;
+  const bubbleBody = <MessageBubbleBody {...props} toolEvents={rest} />;
+  const bubble = elicitation ? (
+    <>
+      {bubbleBody}
+      <ElicitationCard
+        request={elicitation}
+        actionable={!!props.onElicitationAnswer && (props.live || !!props.compactTaskId)}
+        onAnswer={props.onElicitationAnswer}
+      />
+    </>
+  ) : (
+    bubbleBody
+  );
   if (!context || props.role !== "assistant" || props.live) return bubble;
   return (
     <>
@@ -804,13 +838,16 @@ function MessageBubbleBody({ role, content, images = [], toolEvents = [], live =
 export function MessageFromRecord({
   message,
   compactTaskId,
+  onElicitationAnswer,
 }: {
   message: Message;
   compactTaskId?: string;
+  onElicitationAnswer?: (action: ElicitationAction) => void;
 }) {
   return (
     <MessageBubble
       compactTaskId={compactTaskId}
+      onElicitationAnswer={onElicitationAnswer}
       role={message.role}
       content={message.content}
       images={message.images}

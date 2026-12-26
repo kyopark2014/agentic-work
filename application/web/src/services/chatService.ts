@@ -7,7 +7,8 @@ export const chatService = {
     prompt: string,
     files: string[] = [],
     signal?: AbortSignal,
+    elicitationAction?: "accept" | "decline" | "cancel",
   ) {
-    return api.streamChat(taskId, prompt, files, signal);
+    return api.streamChat(taskId, prompt, files, signal, elicitationAction);
   },
 };

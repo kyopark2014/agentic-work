@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, type ReactNode } from "react";
-import type { Message, ToolEvent } from "../types";
+import type { ElicitationAction, Message, ToolEvent } from "../types";
 import { MessageBubble, MessageFromRecord } from "./MessageBubble";
 import { MenuIcon, SidebarToggleIcon } from "./SidebarIcons";
 
@@ -29,6 +29,7 @@ interface Props {
   onMenuClick?: () => void;
   sidebarHidden?: boolean;
   footer?: ReactNode;
+  onElicitationAnswer?: (action: ElicitationAction) => void;
 }
 
 export function ChatThread({
@@ -41,6 +42,7 @@ export function ChatThread({
   onMenuClick,
   sidebarHidden = false,
   footer,
+  onElicitationAnswer,
 }: Props) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const shouldAutoScrollRef = useRef(true);
@@ -119,6 +121,9 @@ export function ChatThread({
                 message={m}
                 compactTaskId={
                   taskId && !streaming && i === messages.length - 1 ? taskId : undefined
+                }
+                onElicitationAnswer={
+                  !streaming && i === messages.length - 1 ? onElicitationAnswer : undefined
                 }
               />
             ))}

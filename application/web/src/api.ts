@@ -624,13 +624,20 @@ export const api = {
     prompt: string,
     files: string[] = [],
     signal?: AbortSignal,
+    elicitationAction?: "accept" | "decline" | "cancel",
   ): AsyncGenerator<StreamEvent> {
-    uiLog("chat:stream start", { taskId, prompt, files });
+    uiLog("chat:stream start", { taskId, prompt, files, elicitationAction });
     const res = await fetch(`/api/tasks/${taskId}/chat`, {
       method: "POST",
       credentials: "include",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ prompt, files }),
+      body: JSON.stringify({
+        prompt,
+        files,
+        ...(elicitationAction
+          ? { elicitation_response: { action: elicitationAction } }
+          : {}),
+      }),
       signal,
     });
     if (!res.ok || !res.body) {

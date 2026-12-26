@@ -164,6 +164,7 @@ class AgentCoreService:
         files=None,
         task_id=None,
         action=None,
+        elicitation_response=None,
     ) -> str:
         # The runtime cannot read per-user settings (they live in DynamoDB and
         # only the ECS task role reaches them), so send the flag it needs.
@@ -206,6 +207,11 @@ class AgentCoreService:
                 ),
                 "files": files or [],
                 **({"action": action} if action else {}),
+                **(
+                    {"elicitation_response": elicitation_response}
+                    if elicitation_response
+                    else {}
+                ),
             }
         )
 
@@ -333,6 +339,7 @@ class AgentCoreService:
         mcp_oauth_tokens=None,
         files=None,
         task_id=None,
+        elicitation_response=None,
     ):
         tool_info_list.clear()
         tool_result_list.clear()
@@ -364,6 +371,7 @@ class AgentCoreService:
             mcp_oauth_tokens=mcp_oauth_tokens,
             files=files,
             task_id=task_id,
+            elicitation_response=elicitation_response,
         )
 
         agent_runtime_arn = self.resolve_runtime_arn()
@@ -471,6 +479,7 @@ def run_agent(
     mcp_oauth_tokens=None,
     files=None,
     task_id=None,
+    elicitation_response=None,
 ):
     return AgentCoreService().run(
         prompt,
@@ -492,4 +501,5 @@ def run_agent(
         mcp_oauth_tokens=mcp_oauth_tokens,
         files=files,
         task_id=task_id,
+        elicitation_response=elicitation_response,
     )

@@ -1028,8 +1028,9 @@ def load_config(mcp_type):
             "mcpServers": {
                 "gcalendar": {
                     "type": "streamable_http",
-                    # /mcp/v1self: no elicitation (the host has no interrupt UI); delete_event is not offered there.
-                    "url": "https://calendarmcp.googleapis.com/mcp/v1self",
+                    # /mcp/v1 asks for confirmation (MCP elicitation) on some tools; the web UI answers
+                    # deletions and agent.py auto-approves the rest. /mcp/v1self has no delete_event.
+                    "url": "https://calendarmcp.googleapis.com/mcp/v1",
                     "auth_type": "google_calendar_bearer",
                 }
             }

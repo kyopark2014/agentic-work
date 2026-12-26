@@ -30,6 +30,11 @@ class QueueNotificationSink:
         """Per-request token breakdown for the UI (not part of the transcript)."""
         self._message_queue.put({"type": "context", "data": breakdown})
 
+    def elicitation(self, request: dict):
+        """The agent paused and needs the user to approve or cancel an action."""
+        self._streaming_slot = None
+        self._message_queue.put({"type": "elicitation", "data": request})
+
     def respond(self, message: str):
         self._streaming_slot = None
         self._message_queue.put({"type": "markdown", "data": message})

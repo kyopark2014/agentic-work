@@ -1,5 +1,5 @@
 import { useCallback, useRef, useState } from "react";
-import type { ContextBreakdown, ToolEvent } from "../types";
+import type { ContextBreakdown, ElicitationAction, ToolEvent } from "../types";
 import { uiError, uiLog, uiWarn } from "../debug";
 import { chatService } from "../services/chatService";
 import { appDataService } from "../services/appDataService";
@@ -144,6 +144,7 @@ export function useChatStream() {
       prompt: string,
       onDone: (final?: ChatFinalMessage) => void | Promise<void>,
       files: string[] = [],
+      elicitationAction?: ElicitationAction,
     ) => {
       if (streamingTaskIdsRef.current.has(taskId)) {
         uiWarn("chat:send skipped — task already streaming", { taskId });
@@ -194,6 +195,7 @@ export function useChatStream() {
           prompt,
           files,
           controller.signal,
+          elicitationAction,
         )) {
           if (event.type === "token" && event.data !== undefined) {
             const previous = streamTextRefs.current[taskId] ?? "";
@@ -241,6 +243,13 @@ export function useChatStream() {
                 prior?.input ?? toolEvent.input,
               );
             }
+          } else if (event.type === "elicitation") {
+            flushTextSegment();
+            localEvents = [
+              ...localEvents.filter((e) => e.type !== "elicitation"),
+              event as ToolEvent,
+            ];
+            patchStream(taskId, (s) => ({ ...s, events: localEvents }));
           } else if (event.type === "context") {
             const ctx = event.data as unknown as ContextBreakdown | undefined;
             if (ctx && typeof ctx === "object") {

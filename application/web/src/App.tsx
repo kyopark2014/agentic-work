@@ -23,7 +23,7 @@ import { api } from "./api";
 import { refreshGoogleDriveIfNeeded } from "./googleDriveAuth";
 import { refreshGoogleGmailIfNeeded } from "./googleGmailAuth";
 import { refreshGoogleCalendarIfNeeded } from "./googleCalendarAuth";
-import type { AppConfig, Message, Task } from "./types";
+import type { AppConfig, ElicitationAction, Message, Task } from "./types";
 import { hasAuthenticatedConfig } from "./types";
 import { Sidebar, type DrawerKind } from "./components/Sidebar";
 import { ChatThread } from "./components/ChatThread";
@@ -860,19 +860,22 @@ export default function App() {
     taskId: string,
     prompt: string,
     files: string[] = [],
+    elicitationAction?: ElicitationAction,
   ) {
     await ensureGoogleDriveToken(taskId);
     await ensureGoogleGmailToken(taskId);
     await ensureGoogleCalendarToken(taskId);
     const displayPrompt = buildDisplayPrompt(prompt, files);
-    uiLog("chat:handleSend", { taskId, prompt: displayPrompt, files });
-    if (activeTaskIdRef.current === taskId) {
+    uiLog("chat:handleSend", { taskId, prompt: displayPrompt, files, elicitationAction });
+    if (activeTaskIdRef.current === taskId && !elicitationAction) {
       setMessages((prev) => [
         ...prev,
         buildOptimisticUserMessage(taskId, displayPrompt, files),
       ]);
     }
-    setTasks((prev) => applyTaskTitleFromPrompt(prev, taskId, displayPrompt));
+    if (!elicitationAction) {
+      setTasks((prev) => applyTaskTitleFromPrompt(prev, taskId, displayPrompt));
+    }
 
     try {
       await sendMessage(
@@ -927,11 +930,19 @@ export default function App() {
           await drainQueue(taskId);
         },
         files,
+        elicitationAction,
       );
     } catch (err) {
       uiError("chat:send failed", err);
       setBootError(CHAT_ERROR_MESSAGE);
     }
+  }
+
+  /** The user answered an approval card (e.g. deleting a calendar event). */
+  async function answerElicitation(action: ElicitationAction) {
+    const taskId = activeTaskIdRef.current;
+    if (!taskId || getStreamForTask(taskId).streaming) return;
+    await dispatchSend(taskId, "", [], action);
   }
 
   async function drainQueue(taskId: string) {
@@ -1127,6 +1138,7 @@ export default function App() {
             taskTitle={activeTask?.title ?? "New task"}
             onMenuClick={handleMenuClick}
             sidebarHidden={!isMobileViewport && sidebarCollapsed}
+            onElicitationAnswer={(action) => void answerElicitation(action)}
             footer={
               <ChatInput
                 disabled={!activeTask || messagesLoading}

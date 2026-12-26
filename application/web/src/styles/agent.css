@@ -4908,3 +4908,54 @@ button.config-popover-choice.is-selected {
 @media (prefers-reduced-motion: reduce) {
   .config-popover-footer-attention { animation: none; }
 }
+
+/* Approval card for an action an MCP server asked the user to confirm. */
+.elicitation-card {
+  margin: 8px 0;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--accent);
+  border-radius: 8px;
+  background: var(--surface, transparent);
+}
+
+.elicitation-card-title {
+  font-weight: 600;
+  margin-bottom: 4px;
+}
+
+.elicitation-card-message {
+  white-space: pre-wrap;
+  margin-bottom: 8px;
+  opacity: 0.9;
+}
+
+.elicitation-card-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.elicitation-btn {
+  padding: 6px 14px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+}
+
+.elicitation-btn:hover {
+  border-color: var(--accent);
+}
+
+.elicitation-btn-danger {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+
+.elicitation-card-status {
+  opacity: 0.7;
+  font-size: 0.9em;
+}

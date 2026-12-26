@@ -1,6 +1,6 @@
 import os
 import logging
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import StreamingResponse
@@ -20,13 +20,24 @@ _IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp", ".gif"}
 DEFAULT_FILE_PROMPT = "첨부한 파일을 분석해주세요."
 
 
+class ElicitationResponse(BaseModel):
+    """The user's answer to an approval the agent paused on."""
+
+    action: Literal["accept", "decline", "cancel"]
+
+
 class ChatRequest(BaseModel):
     prompt: str = ""
     files: list[str] = Field(default_factory=list)
+    elicitation_response: ElicitationResponse | None = None
 
     @model_validator(mode="after")
     def require_prompt_or_files(self):
-        if not self.prompt.strip() and not self.files:
+        if (
+            not self.prompt.strip()
+            and not self.files
+            and self.elicitation_response is None
+        ):
             raise ValueError("prompt or files is required")
         return self
 
@@ -95,6 +106,11 @@ def chat_stream(task_id: str, body: ChatRequest, request: Request):
         user_id=user_id,
         prompt=prompt,
         files=files,
+        elicitation_response=(
+            body.elicitation_response.model_dump()
+            if body.elicitation_response
+            else None
+        ),
     )
 
     pending_graph_kick = {"yes": False}

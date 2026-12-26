@@ -2,7 +2,7 @@
 
 MCP 이름은 `gcalendar`입니다(Gmail은 `gmail`, Drive는 `gdrive`). 기존 이름 `calendar`/`drive`는 별칭으로 계속 인식하지만, UI 목록은 새 이름만 표시하므로 저장된 task는 다시 체크해야 합니다.
 
-agentic-work는 Google의 원격 Calendar MCP(`https://calendarmcp.googleapis.com/mcp/v1self`)를 Streamable HTTP로 연결합니다. 구조는 [Gmail MCP](./gmail-mcp.md), [Google Drive MCP](./google-drive-mcp.md)와 같습니다. 서버가 Google OAuth(인가 코드 + PKCE)로 refresh token을 받아 보관하고, 갱신된 access token을 AgentCore Runtime invoke payload로 전달하면 Runtime이 요청마다 Bearer로 주입합니다.
+agentic-work는 Google의 원격 Calendar MCP(`https://calendarmcp.googleapis.com/mcp/v1`)를 Streamable HTTP로 연결합니다. 구조는 [Gmail MCP](./gmail-mcp.md), [Google Drive MCP](./google-drive-mcp.md)와 같습니다. 서버가 Google OAuth(인가 코드 + PKCE)로 refresh token을 받아 보관하고, 갱신된 access token을 AgentCore Runtime invoke payload로 전달하면 Runtime이 요청마다 Bearer로 주입합니다.
 
 공식 문서: [Configure the Calendar MCP server](https://developers.google.com/workspace/calendar/api/guides/configure-mcp-server)
 
@@ -12,7 +12,7 @@ agentic-work는 Google의 원격 Calendar MCP(`https://calendarmcp.googleapis.co
 |------|------|------|
 | 연결 방식 | Google 공식 원격 Calendar MCP | 서버를 직접 운영하지 않고 Gmail/Drive와 같은 토큰 전달 구조를 재사용 |
 | 접근 범위 | **로그인한 본인의 캘린더만** | 연결 시 토큰의 Google 계정 email이 로그인 id와 같아야 저장됨(다르면 거절) |
-| 쓰기 정책 | **일정 생성·수정·응답은 사용자 확인 없이 허용**(삭제 도구는 `/mcp/v1self`에 없음) | 요청에 따른 정책. 시스템 프롬프트에서 별도 확인 단계를 요구하지 않음 |
+| 쓰기 정책 | 일정 생성·수정·응답은 **사용자 확인 없이 허용**, **삭제만 화면 승인 후 실행** | 요청에 따른 정책. 시스템 프롬프트에서 별도 확인 단계를 요구하지 않음 |
 | 토큰 갱신 | 서버 OAuth + refresh token 자동 갱신 | 만료 10분 전부터 갱신. 서버가 secret을 못 읽으면 브라우저 토큰(약 1시간)으로 전환 |
 | 코드 구조 | Gmail 구조를 복제 | 서비스별 모듈을 독립적으로 유지(공용화는 하지 않음) |
 
@@ -50,6 +50,7 @@ http://localhost:8501/api/session/google-calendar/callback     # 로컬 테스�
 
 - "이번 주 내 일정 알려줘"
 - "내일 오후 3시에 팀 회의를 1시간으로 잡아줘"
+- "금요일 점심 약속 삭제해줘" (승인 카드가 뜹니다)
 - "kim@example.com 과 다음 주 비는 시간 찾아줘"
 
 ## 동작 흐름
@@ -93,16 +94,25 @@ UI "Calendar 연결"
 | 분류 | 도구 |
 |------|------|
 | 조회 | `list_calendars`, `list_events`, `search_events`, `get_event` |
-| 일정 변경 | `create_event`, `update_event`, `respond_to_event` |
+| 일정 변경 | `create_event`, `update_event`, `delete_event`(승인 필요), `respond_to_event` |
 | 일정 조율 | `suggest_time` |
 
 도구별 요구 스코프는 공식 문서에 명시되어 있지 않습니다.
 
-**엔드포인트: `/mcp/v1self`.** 기본 `/mcp/v1`의 `respond_to_event`는 사용자 확인(MCP elicitation)을 요청합니다. `MCPAdapter`는 이를 LangGraph `interrupt()`로 처리하는데 이 앱에는 interrupt를 받아 사용자에게 묻고 재개하는 UI가 없어서, 일정 수락 요청이 빈 응답("답변을 찾지 못하였습니다.")으로 끝났습니다. `/mcp/v1self`는 elicitation을 지원하지 않는 호스트용이라 이 문제가 없지만 **`delete_event`가 제공되지 않아 일정 삭제는 불가**합니다(8개 도구). 삭제가 필요하면 interrupt 승인 UI를 만든 뒤 `/mcp/v1`로 돌아가야 합니다.
+**엔드포인트: `/mcp/v1`.** 일부 도구는 실행 전에 사용자 확인(MCP elicitation)을 요청합니다. `MCPAdapter`는 이를 LangGraph `interrupt()`로 바꾸는데, 이전에는 이를 이어받는 코드가 없어서 일정 수락이 빈 응답("답변을 찾지 못하였습니다.")으로 끝났습니다. 지금은 아래처럼 처리합니다.
+
+| 요청 도구 | 처리 |
+|-----------|------|
+| `delete_event` | 실행을 멈추고 **화면에 승인 카드**를 표시합니다. **승인**하면 삭제하고, **취소**하면 삭제하지 않고 마칩니다. |
+| 그 외(`respond_to_event` 등) | Runtime이 자동 승인합니다("확인 없이 허용" 정책). |
+
+흐름: Runtime이 interrupt 체크포인트를 저장하고 `{"elicitation": …}` 이벤트를 보냅니다 → ECS가 SSE `elicitation` 이벤트로 전달하고 메시지에 저장합니다(새로고침해도 카드가 남음) → 사용자가 버튼을 누르면 `POST /api/tasks/{id}/chat`에 `elicitation_response: {action}`을 보내 같은 세션에서 `Command(resume=…)`로 재개합니다. 코드: `runtime_agent/langgraph/elicitation_flow.py`, `agent.py`, `application/web/src/components/ElicitationCard.tsx`.
+
+참고: `/mcp/v1self`는 elicitation이 없지만 `delete_event`가 제공되지 않습니다(8개 도구).
 
 ## 쓰기 정책과 주의
 
-- 사용자가 요청하면 **확인 없이 바로** 일정을 만들고, 수정하고, 초대에 응답합니다(`chat.py` 시스템 프롬프트에 명시).
+- 사용자가 요청하면 **확인 없이 바로** 일정을 만들고, 수정하고, 초대에 응답합니다(`chat.py` 시스템 프롬프트에 명시). 삭제는 승인 카드를 거칩니다.
 - 날짜·시간·시간대가 불명확하면 추측하지 않고 먼저 질문합니다.
 - **수정은 되돌리기 어렵습니다.** 오동작이 걱정되면 시스템 프롬프트의 calendar 안내(`chat.py`의 `Google Calendar 작업은 …` 블록)에 "수정은 확인 후 실행"을 추가하세요.
 - **프롬프트 인젝션**: 일정 제목·설명·초대 메일에는 외부인이 쓴 문구가 들어올 수 있습니다. 그 안의 지시문을 따르지 않도록 프롬프트에 명시했지만, 쓰기가 모두 허용된 상태라 위험이 큽니다. 공식 문서도 Model Armor 같은 선별을 권장합니다.
