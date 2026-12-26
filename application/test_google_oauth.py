@@ -1,0 +1,117 @@
+"""Server-side Google OAuth: refresh, own-account check, fallback when no secret."""
+import base64
+import json
+import time
+
+import pytest
+
+from application import google_oauth as g
+
+PROVIDER = g.GoogleProvider(
+    name="google_test",
+    label="Test",
+    scopes=("https://www.googleapis.com/auth/gmail.readonly",),
+    selected_names=frozenset({"gmail"}),
+)
+
+
+def _id_token(email, verified=True):
+    body = base64.urlsafe_b64encode(
+        json.dumps({"email": email, "email_verified": verified}).encode()
+    ).decode().rstrip("=")
+    return f"h.{body}.s"
+
+
+@pytest.fixture
+def oauth(monkeypatch):
+    store, pending = {}, {}
+    monkeypatch.setattr(g, "_client_cache", None)
+    monkeypatch.setattr(g, "get_client", lambda: {"client_id": "cid", "client_secret": "sec"})
+    monkeypatch.setattr(g, "is_available", lambda: True)
+    monkeypatch.setattr(g.oauth_token_store, "get", lambda u, p: store.get((u, p)))
+    monkeypatch.setattr(g.oauth_token_store, "put", lambda u, p, d: store.__setitem__((u, p), d))
+    monkeypatch.setattr(g.oauth_token_store, "delete", lambda u, p: store.pop((u, p), None))
+    monkeypatch.setattr(g.oauth_token_store, "put_pending", lambda p, s, d: pending.__setitem__((p, s), d))
+    monkeypatch.setattr(g.oauth_token_store, "pop_pending", lambda p, s: pending.pop((p, s), None))
+    monkeypatch.setattr(g, "_utils", lambda: type("U", (), {"sanitize_user_path_segment": staticmethod(lambda u: u)}))
+    o = g.GoogleOAuth(PROVIDER)
+    o.store, o.pending = store, pending
+    return o
+
+
+def test_refresh_renews_expired_token_and_keeps_refresh_token(oauth, monkeypatch):
+    oauth.store[("a@x.com", "google_test")] = {
+        "access_token": "old", "refresh_token": "rt", "expires_at": time.time() - 5,
+    }
+    calls = []
+    monkeypatch.setattr(g, "_http_json", lambda url, data: calls.append(data) or
+                        {"access_token": "new", "expires_in": 3600})
+    assert oauth.get_access_token("a@x.com") == "new"
+    assert b"grant_type=refresh_token" in calls[0] and b"refresh_token=rt" in calls[0]
+    assert oauth.store[("a@x.com", "google_test")]["refresh_token"] == "rt"
+
+
+def test_token_inside_skew_window_is_renewed(oauth, monkeypatch):
+    # Still valid for 5 min, but a run could outlive it: renew now, not mid-run.
+    oauth.store[("a@x.com", "google_test")] = {
+        "access_token": "old", "refresh_token": "rt", "expires_at": time.time() + 300,
+    }
+    monkeypatch.setattr(g, "_http_json", lambda url, data: {"access_token": "new", "expires_in": 3600})
+    assert oauth.get_access_token("a@x.com") == "new"
+
+
+def test_failed_refresh_returns_none_unless_expired_allowed(oauth, monkeypatch):
+    oauth.store[("a@x.com", "google_test")] = {
+        "access_token": "old", "refresh_token": "rt", "expires_at": time.time() - 5,
+    }
+    def boom(url, data):
+        raise RuntimeError("invalid_grant")
+    monkeypatch.setattr(g, "_http_json", boom)
+    assert oauth.get_access_token("a@x.com") is None
+    assert oauth.get_access_token("a@x.com", allow_expired=True) == "old"
+
+
+def test_finish_rejects_other_google_account(oauth, monkeypatch):
+    url = oauth.start("a@x.com", "https://app/cb")
+    state = next(iter(k[1] for k in oauth.pending))
+    assert "access_type=offline" in url and "prompt=consent" in url and "code_challenge=" in url
+    monkeypatch.setattr(g, "_http_json", lambda u, d: {
+        "access_token": "t", "refresh_token": "rt", "expires_in": 3600, "id_token": _id_token("bob@x.com")})
+    with pytest.raises(ValueError):
+        oauth.finish(state, "code")
+    assert ("a@x.com", "google_test") not in oauth.store  # nothing stored
+
+
+def test_finish_stores_refresh_token_for_own_account(oauth, monkeypatch):
+    oauth.start("a@x.com", "https://app/cb")
+    state = next(iter(k[1] for k in oauth.pending))
+    monkeypatch.setattr(g, "_http_json", lambda u, d: {
+        "access_token": "t", "refresh_token": "rt", "expires_in": 3600,
+        "id_token": _id_token("A@X.com"), "scope": "s"})
+    assert oauth.finish(state, "code") == "a@x.com"
+    rec = oauth.store[("a@x.com", "google_test")]
+    assert rec["refresh_token"] == "rt" and rec["access_token"] == "t"
+    st = oauth.status_for_user("a@x.com")
+    assert st["connected"] and st["fresh"] and st["refreshable"]
+
+
+def test_state_is_single_use(oauth, monkeypatch):
+    oauth.start("a@x.com", "https://app/cb")
+    state = next(iter(k[1] for k in oauth.pending))
+    monkeypatch.setattr(g, "_http_json", lambda u, d: {
+        "access_token": "t", "expires_in": 3600, "id_token": _id_token("a@x.com")})
+    oauth.finish(state, "c")
+    with pytest.raises(ValueError):
+        oauth.finish(state, "c")
+
+
+def test_start_unavailable_without_secret(oauth, monkeypatch):
+    monkeypatch.setattr(g, "get_client", lambda: None)
+    with pytest.raises(g.GoogleOAuthUnavailable):
+        oauth.start("a@x.com", "https://app/cb")
+
+
+def test_browser_token_without_refresh_is_not_refreshable(oauth):
+    oauth.save_access_token("a@x.com", "browser-token", expires_in=3600)
+    st = oauth.status_for_user("a@x.com")
+    assert st["connected"] and st["refreshable"] is False

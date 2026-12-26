@@ -363,6 +363,7 @@ def get_config(request: Request):
         "google_gmail_connected": bool(gmail_status.get("connected")),
         "google_gmail_fresh": bool(gmail_status.get("fresh")),
         "google_gmail_scopes": list(gmail_status.get("scopes") or []),
+        "google_gmail_refreshable": bool(gmail_status.get("refreshable")),
     }
 
 

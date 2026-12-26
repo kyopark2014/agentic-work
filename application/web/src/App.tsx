@@ -780,6 +780,7 @@ export default function App() {
       const status = await refreshGoogleGmailIfNeeded(clientId, {
         connected: Boolean(config?.google_gmail_connected),
         fresh: Boolean(config?.google_gmail_fresh),
+        refreshable: Boolean(config?.google_gmail_refreshable),
         scopes: config?.google_gmail_scopes,
       });
       if (status && (!config?.google_gmail_connected || !config?.google_gmail_fresh)) {

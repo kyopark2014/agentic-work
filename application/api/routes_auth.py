@@ -80,6 +80,13 @@ class GoogleGmailConnectRequest(BaseModel):
     token_type: str | None = Field(default=None, description="Usually Bearer")
 
 
+class McpOAuthAuthorizeResponse(BaseModel):
+    url: str
+    # True when the provider only accepts loopback redirects and this deployment is not
+    # loopback: the user must paste the post-approval address-bar URL to /exchange.
+    manual: bool = False
+
+
 class GoogleDriveStatusResponse(BaseModel):
     connected: bool
     fresh: bool
@@ -87,6 +94,10 @@ class GoogleDriveStatusResponse(BaseModel):
     scope: str | None = None
     scopes: list[str] = Field(default_factory=list)
     updated_at: str | None = None
+    # Server-side OAuth: a refresh token is stored, so the token renews itself.
+    refreshable: bool = False
+    # The server can run the authorization-code flow (client secret readable).
+    server_oauth: bool = False
 
 
 def _google_client_id() -> str:
@@ -617,6 +628,62 @@ def connect_google_gmail(
     return GoogleDriveStatusResponse(**status)
 
 
+def _google_gmail_auth():
+    try:
+        from application import google_gmail_auth
+    except ImportError:
+        import google_gmail_auth
+    return google_gmail_auth
+
+
+@router.get("/google-gmail/authorize", response_model=McpOAuthAuthorizeResponse)
+def authorize_google_gmail(request: Request) -> McpOAuthAuthorizeResponse:
+    """Return the Google consent URL for the server-side flow (opened in a popup)."""
+    user_id = require_user_id(request)
+    auth = _google_gmail_auth()
+    redirect_uri = _oauth_redirect_uri(request, "google-gmail")
+    try:
+        url = auth.start(user_id, redirect_uri)
+    except Exception as e:
+        # Includes GoogleOAuthUnavailable: the client falls back to the browser token.
+        logger.warning("Gmail authorize unavailable: %s", e)
+        raise HTTPException(
+            status_code=503, detail="서버 OAuth를 사용할 수 없습니다."
+        ) from e
+    return McpOAuthAuthorizeResponse(url=url)
+
+
+@router.get("/google-gmail/callback")
+def google_gmail_callback(
+    code: str | None = None,
+    state: str | None = None,
+    error: str | None = None,
+) -> Response:
+    """Google redirect target. Identity comes from ``state`` (single-use, server-side)."""
+    ok = False
+    message = error or "Gmail connection failed"
+    if not error and code and state:
+        try:
+            _google_gmail_auth().finish(state, code)
+            ok = True
+            message = "connected"
+        except ValueError as e:
+            logger.warning("Gmail OAuth callback rejected: %s", e)
+            message = str(e)
+        except Exception as e:
+            logger.warning("Gmail OAuth callback failed: %s", e)
+            message = "Gmail 연결에 실패했습니다. 다시 시도하세요."
+    payload = json.dumps({"type": "google-gmail-oauth", "ok": ok, "message": message})
+    title = "Gmail 연결됨" if ok else "Gmail 연결 실패"
+    html = (
+        "<!doctype html><meta charset=utf-8><title>%s</title>"
+        "<body style=\"font-family:system-ui;padding:2rem\"><p>%s. 이 창은 닫아도 됩니다.</p>"
+        "<script>try{window.opener&&window.opener.postMessage(%s,window.location.origin)}"
+        "catch(e){}window.close()</script></body>"
+    ) % (title, title, payload.replace("<", "\\u003c"))
+    return Response(content=html, media_type="text/html", status_code=200 if ok else 400)
+
+
 @router.delete("/google-gmail", status_code=204)
 def disconnect_google_gmail(request: Request) -> None:
     user_id = require_user_id(request)
@@ -634,13 +701,6 @@ class McpOAuthStatusResponse(BaseModel):
     expires_at: float | None = None
     updated_at: str | None = None
     write: bool = False
-
-
-class McpOAuthAuthorizeResponse(BaseModel):
-    url: str
-    # True when the provider only accepts loopback redirects and this deployment is not
-    # loopback: the user must paste the post-approval address-bar URL to /exchange.
-    manual: bool = False
 
 
 class McpOAuthExchangeRequest(BaseModel):

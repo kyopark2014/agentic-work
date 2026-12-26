@@ -1875,6 +1875,8 @@ def _get_ecs_task_inline_policies() -> List[Dict]:
                             f"arn:aws:secretsmanager:{region}:{account_id}:secret:{project_name}/llm-gateway-key*",
                             f"arn:aws:secretsmanager:{region}:{account_id}:secret:{project_name}/schedule-agent-token*",
                             f"arn:aws:secretsmanager:{region}:{account_id}:secret:{project_name}/vault-agent-token*",
+                            # Google OAuth client (refresh-token exchange for Gmail/Drive MCP).
+                            f"arn:aws:secretsmanager:{region}:{account_id}:secret:{project_name}/google-oauth-client*",
                         ],
                     },
                     {

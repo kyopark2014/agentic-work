@@ -11,7 +11,7 @@ agentic-work는 Google의 원격 Gmail MCP(`https://gmailmcp.googleapis.com/mcp/
 | 연결 방식 | Google 공식 원격 Gmail MCP | 서버를 직접 운영하지 않고, Drive MCP와 같은 토큰 전달 구조를 재사용 |
 | 접근 범위 | **로그인한 본인의 메일함만** | Gmail 연결 시 토큰의 Google 계정 email이 로그인 id와 같아야 저장됨 (다르면 403) |
 | 발신 정책 | **사용자 확인 없이 즉시 발신 가능** | 요청에 따른 정책. 시스템 프롬프트에서 별도 확인 단계를 요구하지 않음 |
-| 토큰 갱신 | access token(약 1시간) + UI 재연결 | Drive와 동일. refresh token 서버 갱신은 아직 없음 |
+| 토큰 갱신 | **서버 OAuth + refresh token 자동 갱신** | 브라우저 토큰은 1시간 뒤 만료되고 실행 중에는 갱신할 수 없어, 서버가 인가 코드 흐름으로 refresh token을 받아 보관하고 만료 10분 전부터 자동 갱신 |
 
 ### 본인 메일함만 접근되는 이유
 
@@ -45,6 +45,36 @@ agentic-work는 Google의 원격 Gmail MCP(`https://gmailmcp.googleapis.com/mcp/
 | 같은 Workspace 조직 내부 사용 | consent screen Audience를 **Internal**로 설정 — 앱 검증 불필요 |
 | 개인/소수 테스트 | **External + Testing** 상태에서 Test users 등록 (최대 100명, 토큰 7일 만료 정책이 적용될 수 있음) |
 | 불특정 외부 사용자 공개 | Google 앱 검증 + 보안 평가(CASA) 필요 |
+
+## 서버 OAuth와 토큰 갱신
+
+브라우저(GSI) 토큰은 약 1시간 뒤 만료되고 서버가 갱신할 수 없습니다. 에이전트 실행이 만료 시각에 걸리면 `get_thread` 등 모든 호출이 401(`-32603`)로 실패합니다. 그래서 서버가 인가 코드 흐름(PKCE)을 직접 수행합니다.
+
+```
+UI "Gmail 연결"
+  → GET  /api/session/google-gmail/authorize   (state·PKCE 저장, access_type=offline, prompt=consent)
+  → 팝업: Google 동의 → GET /api/session/google-gmail/callback?code&state
+       ├─ 코드 교환 (client_secret 은 서버만 보유)
+       ├─ id_token 의 email == 로그인 user_id ? 저장 : 거절
+       └─ access_token + refresh_token 저장 (DynamoDB oauth-tokens)
+  → invoke 시 get_access_token(): 만료 10분 전이면 refresh_token 으로 갱신
+```
+
+- client id/secret: Secrets Manager `agentic-work/google-oauth-client` (`client_id`, `client_secret`). ECS 태스크 역할에 `GetSecretValue` 권한이 필요합니다(`installer.py`에 포함). Runtime은 시크릿을 읽지 못하며 갱신된 access token만 payload로 받습니다.
+- 갱신 여유 10분: 한 번의 실행이 길어도 시작 시점의 토큰이 도중에 만료되지 않도록 합니다.
+- 서버가 시크릿을 읽지 못하면 `authorize`가 503을 반환하고 UI가 기존 브라우저 토큰 방식으로 자동 전환합니다(갱신 불가, 1시간 제한).
+- 갱신 실패(`invalid_grant`: 사용자가 권한을 철회했거나 refresh token 만료)이면 저장된 토큰을 그대로 두고 재연결을 안내합니다.
+
+### 추가 설정 (Google Cloud)
+
+OAuth 클라이언트(웹 애플리케이션) > **승인된 리디렉션 URI**에 아래를 추가합니다.
+
+```
+https://cowork.my-agentic-ai.click/api/session/google-gmail/callback
+http://localhost:8501/api/session/google-gmail/callback     # 로컬 테스트용(선택)
+```
+
+Testing 상태의 앱은 refresh token이 **7일 뒤 만료**됩니다. 장기 사용하려면 앱을 Production으로 게시하거나(restricted 스코프는 검증 필요), Workspace 내부(Internal) 앱으로 두세요.
 
 ## 사용 방법
 
@@ -83,7 +113,8 @@ Web UI (GSI token client + Gmail scopes)
 
 | 파일 | 역할 |
 |------|------|
-| `application/google_gmail_auth.py` (신규) | 사용자별 토큰 저장/조회, 스코프 정의, `mcp_selected` |
+| `application/google_oauth.py` (신규) | 서버 OAuth 공용 모듈: 인가 코드+PKCE, refresh token 갱신, 본인 계정 검증, client secret 로드 |
+| `application/google_gmail_auth.py` | Gmail 프로바이더 설정(스코프, 선택 이름)과 공개 함수 |
 | `application/api/routes_auth.py` | `GET/POST/DELETE /api/session/google-gmail`, 본인 계정 검증, 세션 응답에 `google_gmail_connected/fresh` |
 | `application/api/routes_config.py` | config 응답에 `google_gmail_connected/fresh/scopes` |
 | `application/runtime_mode.py` | gmail 선택 시 토큰 조회 후 invoke에 전달 |
@@ -132,7 +163,9 @@ Gmail MCP가 제공하는 도구 (공식 문서 기준):
 | `invalid token` | OAuth 클라이언트에 **Use this client for an AI-powered agent** 미체크 | 체크하거나 에이전트 전용 클라이언트 생성 |
 | payload에 `gmail` 없음 / 토큰 빈 값 | MCP 미선택 또는 미연결 | `gmail` 체크 + Gmail 연결 |
 | `Popup window closed` | OAuth 팝업 중단 | 다시 연결 후 동의 완료 |
-| 일정 시간 후 도구 호출 실패 | access token 1시간 만료 | MCP 드로어에서 다시 연결 (다음 전송 때 silent refresh도 시도) |
+| 일정 시간 후 도구 호출 실패(`-32603`, 401) | refresh token 없이 연결한 토큰이 1시간 뒤 만료 | **Gmail 다시 연결**(서버 OAuth). 리디렉션 URI 미등록이면 `redirect_uri_mismatch` |
+| 연결 팝업이 `redirect_uri_mismatch` | OAuth 클라이언트에 콜백 URI 미등록 | 위 "추가 설정"의 URI 등록 |
+| `invalid_grant` 로 갱신 실패 | 권한 철회 / Testing 7일 만료 | Gmail 다시 연결 |
 
 로그 예:
 
@@ -145,7 +178,8 @@ ERROR Failed to load MCP server 'gmail': Server returned an error response
 
 ## 제한
 
-- refresh token / client secret 기반 서버 갱신은 아직 없습니다. GSI access token + UI 재연결에 의존합니다. 스케줄(예약) 작업처럼 브라우저 없이 실행되는 경우 토큰이 만료되어 Gmail을 쓸 수 없습니다.
+- 서버 OAuth로 연결한 경우에만 자동 갱신됩니다. 기존 브라우저 토큰 연결(refresh token 없음)은 1시간 뒤 만료되므로 **한 번 다시 연결**해야 합니다.
+- Testing 상태 앱의 refresh token은 7일 뒤 만료됩니다(위 참고).
 - AgentCore Runtime은 앱 디스크의 토큰을 읽지 않으므로 매 invoke payload로 토큰을 전달합니다.
 - Gmail MCP 로드 실패 후 동일 `runtimeSessionId`는 캐시된 도구 목록을 재사용할 수 있으므로, 설정 수정 후 **새 task**에서 확인하세요.
 - 도구 이름은 공식 문서 기준입니다. 실제 `tools/list` 결과와 다르면 `chat.py`의 안내 문구를 맞추세요.
@@ -153,7 +187,7 @@ ERROR Failed to load MCP server 'gmail': Server returned an error response
 ## 테스트
 
 ```bash
-python3 -m pytest application/test_gmail_identity.py -q   # 본인 계정만 연결, 스코프/선택 로직
+python3 -m pytest application/test_gmail_identity.py application/test_google_oauth.py -q   # 본인 계정만 연결, 갱신, 상태 재사용 방지
 (cd application/web && npx tsc --noEmit -p .)               # 프런트엔드 타입 체크
 ```
 

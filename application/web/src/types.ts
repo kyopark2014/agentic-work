@@ -95,6 +95,7 @@ export interface AppConfig {
   google_gmail_connected?: boolean;
   google_gmail_fresh?: boolean;
   google_gmail_scopes?: string[];
+  google_gmail_refreshable?: boolean;
   notion_connected?: boolean;
   notion_fresh?: boolean;
 }

@@ -268,6 +268,10 @@ export interface GoogleDriveStatus {
   scope?: string | null;
   scopes?: string[];
   updated_at?: string | null;
+  /** A refresh token is stored: the server renews the access token itself. */
+  refreshable?: boolean;
+  /** The server can run the authorization-code flow (client secret readable). */
+  server_oauth?: boolean;
 }
 
 export interface CompactResult {
@@ -325,6 +329,8 @@ export const api = {
       method: "POST",
       body: JSON.stringify(body),
     }),
+  getGoogleGmailAuthorizeUrl: () =>
+    request<{ url: string }>("/api/session/google-gmail/authorize"),
   disconnectGoogleGmail: () =>
     request<void>("/api/session/google-gmail", { method: "DELETE" }),
   getNotionStatus: () => request<NotionStatus>("/api/session/notion"),
