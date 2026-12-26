@@ -758,11 +758,13 @@ export function MessageBubble(props: Props) {
   const bubble = elicitation ? (
     <>
       {bubbleBody}
-      <ElicitationCard
-        request={elicitation}
-        actionable={!!props.onElicitationAnswer && (props.live || !!props.compactTaskId)}
-        onAnswer={props.onElicitationAnswer}
-      />
+      <div className="message-row assistant">
+        <ElicitationCard
+          request={elicitation}
+          actionable={!!props.onElicitationAnswer && (props.live || !!props.compactTaskId)}
+          onAnswer={props.onElicitationAnswer}
+        />
+      </div>
     </>
   ) : (
     bubbleBody

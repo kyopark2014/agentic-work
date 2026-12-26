@@ -4911,7 +4911,9 @@ button.config-popover-choice.is-selected {
 
 /* Approval card for an action an MCP server asked the user to confirm. */
 .elicitation-card {
-  margin: 8px 0;
+  box-sizing: border-box;
+  width: 100%;
+  margin: 0;
   padding: 12px 14px;
   border: 1px solid var(--border);
   border-left: 3px solid var(--accent);
