@@ -1384,7 +1384,7 @@ flowchart LR
 |---|---|
 | 항상 core | `execute_code`, `bash`, `write_file`, `read_file`, `grep`, `get_skill_instructions`, `get_current_time`, `recall_memory`, `tavily_web_search`, `search_documentation` |
 | 항상 지연 | `recall_wiki`, `wiki_search`, `websearch`, `upload_file_to_s3`, `view_image`, web_fetch 4개 (`get_raw_text`, `get_rendered_html`, `get_markdown`, `get_markdown_summary`) |
-| 서버 단위 | tool이 4개 이하인 서버는 전부 core, 5개 이상이면 위 표 외 tool은 지연. system prompt가 tool 이름을 나열하는 `drive`, `notion-remote`는 전부 core |
+| 서버 단위 | tool이 4개 이하인 서버는 전부 core, 5개 이상이면 위 표 외 tool은 지연. system prompt가 tool 이름을 나열하는 `gdrive`, `notion-remote`는 전부 core |
 | 매핑 없는 tool | skill 등 서버 매핑이 없으면 안전하게 core |
 
 `upload_file_to_s3`가 지연되면 카탈로그 힌트가 "결과 파일을 만들었다면 먼저 로드한 뒤 업로드해 Download URL(파일에 대한 presigned URL)을 제공하라"고 안내합니다.
@@ -2777,13 +2777,13 @@ Google의 원격 Drive MCP(`https://drivemcp.googleapis.com/mcp/v1`)를 Streamab
 
 ### 2. 웹 UI에서 연결
 
-1. 로그인 후 Sidebar → **MCP** → **`drive` 체크**
+1. 로그인 후 Sidebar → **MCP** → **`gdrive` 체크**
 2. 상태가 “연결됨”이 아니면 **Drive 연결** 클릭 → Google 권한 동의 완료  
    (`Popup window closed`가 나오면 팝업을 닫지 말고 동의를 끝까지 완료하세요.)
 3. MCP 패널에 **「Google Drive 연결됨」**이 보이는지 확인
 4. 채팅에서 Drive 관련 요청 (예: “드라이브 최근 파일 목록 보여줘”)
 
-토큰은 약 1시간 후 만료됩니다. 만료 시 **다시 연결**하거나, `drive`가 선택된 채팅 전송 시 브라우저가 silent refresh를 시도합니다.
+토큰은 약 1시간 후 만료됩니다. 만료 시 **다시 연결**하거나, `gdrive`가 선택된 채팅 전송 시 브라우저가 silent refresh를 시도합니다.
 
 ### 3. 동작 흐름
 
@@ -2798,7 +2798,7 @@ Web UI (GSI token client + Drive scopes)
      Authorization: Bearer <access_token>
 ```
 
-로그인만으로는 Drive가 붙지 않습니다. **MCP에서 `drive`를 켜고** OAuth 연결이 있어야 Runtime 도구 목록에 `search_files`, `list_recent_files` 등이 등록됩니다.
+로그인만으로는 Drive가 붙지 않습니다. **MCP에서 `gdrive`를 켜고** OAuth 연결이 있어야 Runtime 도구 목록에 `search_files`, `list_recent_files` 등이 등록됩니다.
 
 ### 4. 제공 도구
 
@@ -2811,7 +2811,7 @@ Web UI (GSI token client + Drive scopes)
 | [application/google_drive_auth.py](./application/google_drive_auth.py) | 사용자별 토큰 저장/조회 |
 | [application/api/routes_auth.py](./application/api/routes_auth.py) | `/api/session/google-drive` API |
 | [application/runtime_mode.py](./application/runtime_mode.py) | invoke 시 토큰 주입 |
-| [runtime_agent/langgraph/mcp_config.py](./runtime_agent/langgraph/mcp_config.py) | `drive` MCP 정의 |
+| [runtime_agent/langgraph/mcp_config.py](./runtime_agent/langgraph/mcp_config.py) | `gdrive` MCP 정의 |
 | [runtime_agent/langgraph/google_drive_bearer_auth.py](./runtime_agent/langgraph/google_drive_bearer_auth.py) | 요청마다 Bearer 주입 |
 | [application/web/src/googleDriveAuth.ts](./application/web/src/googleDriveAuth.ts) | GSI Drive 권한 요청 |
 
@@ -2822,7 +2822,7 @@ Web UI (GSI token client + Drive scopes)
 | `403 access_denied` (인증 절차 미완료 / 테스터만 가능) | OAuth consent가 Testing이고 계정이 테스터 아님 | GCP → OAuth 동의 화면 → Test users에 계정 추가 |
 | UI는 “연결됨”인데 에이전트가 Drive 도구 없다고 함 | Runtime에서 Drive MCP 로드 실패, 또는 같은 session에 실패 결과가 캐시됨 | CloudWatch에서 `Failed to load MCP server 'drive'` 확인 후 **새 task**로 재시도 |
 | `drivemcp.googleapis.com` → **403 Forbidden** | Drive MCP API 미활성화, 또는 OAuth 클라이언트에 AI agent 미설정, 스코프 부족 | API 활성화 + “Use this client for an AI-powered agent” + 스코프 확인 후 **다시 연결** |
-| payload에 `drive` 없음 / `google_drive_access_token` 빈 문자열 | MCP에서 `drive` 미선택 또는 토큰 미연결 | Sidebar에서 `drive` 체크 + Drive 연결 |
+| payload에 `gdrive` 없음 / `google_drive_access_token` 빈 문자열 | MCP에서 `gdrive` 미선택 또는 토큰 미연결 | Sidebar에서 `gdrive` 체크 + Drive 연결 |
 | `Popup window closed` | OAuth 팝업을 닫아 재인증 중단 | **다시 연결** 후 팝업에서 동의 완료 |
 
 AgentCore Runtime 로그 예:

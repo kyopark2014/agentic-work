@@ -59,7 +59,7 @@ def _build():
     servers = {t.name: "use-vault" for t in vault}
     servers.update({t.name: "knowledge-wiki" for t in wiki})
     servers.update({t.name: "korea-weather" for t in small})
-    servers.update({t.name: "drive" for t in drive})
+    servers.update({t.name: "gdrive" for t in drive})
     return builtin + vault + wiki + small + drive, servers
 
 

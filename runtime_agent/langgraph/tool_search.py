@@ -67,7 +67,7 @@ FORCE_DEFER = frozenset(
 )
 
 # Servers whose tools are listed by name in system-prompt guidance.
-CORE_ALL_SERVERS = frozenset({"drive", "notion-remote"})
+CORE_ALL_SERVERS = frozenset({"gdrive", "notion-remote"})
 
 # A server with this many tools or fewer stays fully bound (no search round trip).
 SMALL_SERVER_MAX = 4

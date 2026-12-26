@@ -336,6 +336,17 @@ def get_config(request: Request):
     except Exception:
         logger.exception("Failed to load Gmail status for config")
 
+    calendar_status = {"connected": False, "fresh": False, "scopes": []}
+    try:
+        try:
+            from application import google_calendar_auth
+        except ImportError:
+            import google_calendar_auth
+
+        calendar_status = google_calendar_auth.status_for_user(session_user)
+    except Exception:
+        logger.exception("Failed to load Calendar status for config")
+
     return {
         **public,
         "is_admin": is_admin_user(session_user)
@@ -365,6 +376,10 @@ def get_config(request: Request):
         "google_gmail_fresh": bool(gmail_status.get("fresh")),
         "google_gmail_scopes": list(gmail_status.get("scopes") or []),
         "google_gmail_refreshable": bool(gmail_status.get("refreshable")),
+        "google_calendar_connected": bool(calendar_status.get("connected")),
+        "google_calendar_fresh": bool(calendar_status.get("fresh")),
+        "google_calendar_scopes": list(calendar_status.get("scopes") or []),
+        "google_calendar_refreshable": bool(calendar_status.get("refreshable")),
     }
 
 

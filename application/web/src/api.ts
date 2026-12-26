@@ -252,6 +252,8 @@ export interface SessionInfo {
   google_drive_fresh?: boolean;
   google_gmail_connected?: boolean;
   google_gmail_fresh?: boolean;
+  google_calendar_connected?: boolean;
+  google_calendar_fresh?: boolean;
 }
 
 export interface NotionStatus {
@@ -329,6 +331,20 @@ export const api = {
       method: "POST",
       body: JSON.stringify(body),
     }),
+  getGoogleCalendarStatus: () =>
+    request<GoogleDriveStatus>("/api/session/google-calendar"),
+  connectGoogleCalendar: (body: {
+    access_token: string;
+    expires_in?: number;
+    scope?: string;
+    token_type?: string;
+  }) =>
+    request<GoogleDriveStatus>("/api/session/google-calendar", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  disconnectGoogleCalendar: () =>
+    request<void>("/api/session/google-calendar", { method: "DELETE" }),
   /** Consent URL for the server-side Google OAuth flow ("google-gmail" | "google-drive"). */
   getGoogleAuthorizeUrl: (slug: string) =>
     request<{ url: string }>(`/api/session/${slug}/authorize`),

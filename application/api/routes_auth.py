@@ -58,6 +58,8 @@ class SessionResponse(BaseModel):
     google_drive_fresh: bool = False
     google_gmail_connected: bool = False
     google_gmail_fresh: bool = False
+    google_calendar_connected: bool = False
+    google_calendar_fresh: bool = False
     notion_connected: bool = False
     notion_fresh: bool = False
 
@@ -68,6 +70,13 @@ class SessionSettingsPatch(BaseModel):
 
 class GoogleDriveConnectRequest(BaseModel):
     access_token: str = Field(..., min_length=1, description="Google OAuth access token with Drive scopes")
+    expires_in: int | None = Field(default=None, description="Token lifetime in seconds")
+    scope: str | None = Field(default=None, description="Granted OAuth scopes")
+    token_type: str | None = Field(default=None, description="Usually Bearer")
+
+
+class GoogleCalendarConnectRequest(BaseModel):
+    access_token: str = Field(..., min_length=1, description="Google OAuth access token with Calendar scopes")
     expires_in: int | None = Field(default=None, description="Token lifetime in seconds")
     scope: str | None = Field(default=None, description="Granted OAuth scopes")
     token_type: str | None = Field(default=None, description="Usually Bearer")
@@ -299,6 +308,19 @@ def _google_drive_status(user_id: str) -> dict:
         return {"connected": False, "fresh": False}
 
 
+def _google_calendar_status(user_id: str) -> dict:
+    try:
+        try:
+            from application import google_calendar_auth
+        except ImportError:
+            import google_calendar_auth
+
+        return google_calendar_auth.status_for_user(user_id)
+    except Exception:
+        logger.exception("Failed to load Calendar status for %s", user_id)
+        return {"connected": False, "fresh": False}
+
+
 def _google_gmail_status(user_id: str) -> dict:
     try:
         try:
@@ -330,6 +352,7 @@ def _session_response(
     settings = utils.load_user_settings(user_id)
     drive = _google_drive_status(user_id)
     gmail = _google_gmail_status(user_id)
+    calendar = _google_calendar_status(user_id)
     notion = _oauth_status(user_id, "notion")
     return SessionResponse(
         user_id=user_id,
@@ -350,6 +373,8 @@ def _session_response(
         google_drive_fresh=bool(drive.get("fresh")),
         google_gmail_connected=bool(gmail.get("connected")),
         google_gmail_fresh=bool(gmail.get("fresh")),
+        google_calendar_connected=bool(calendar.get("connected")),
+        google_calendar_fresh=bool(calendar.get("fresh")),
         notion_connected=bool(notion.get("connected")),
         notion_fresh=bool(notion.get("fresh")),
     )
@@ -699,6 +724,59 @@ def _register_google_oauth_routes(slug: str, module: str, label: str) -> None:
 
 _register_google_oauth_routes("google-gmail", "google_gmail_auth", "Gmail")
 _register_google_oauth_routes("google-drive", "google_drive_auth", "Google Drive")
+_register_google_oauth_routes("google-calendar", "google_calendar_auth", "Google Calendar")
+
+
+@router.get("/google-calendar", response_model=GoogleDriveStatusResponse)
+def get_google_calendar_status(request: Request) -> GoogleDriveStatusResponse:
+    user_id = require_user_id(request)
+    return GoogleDriveStatusResponse(
+        **_google_auth_module("google_calendar_auth").status_for_user(user_id)
+    )
+
+
+@router.post("/google-calendar", response_model=GoogleDriveStatusResponse)
+def connect_google_calendar(
+    body: GoogleCalendarConnectRequest, request: Request
+) -> GoogleDriveStatusResponse:
+    """Store a browser-obtained Calendar token (fallback when server OAuth is unavailable).
+
+    The calendar must belong to the signed-in user: the token's account email has to
+    equal the login id, so one user can never attach another user's calendar.
+    """
+    user_id = require_user_id(request)
+    access_token = (body.access_token or "").strip()
+    if not access_token:
+        raise HTTPException(status_code=400, detail="access_token is required")
+    try:
+        profile = verify_google_access_token(access_token, _google_client_id())
+    except ValueError as e:
+        logger.warning("Calendar connect rejected: %s", e)
+        raise HTTPException(status_code=401, detail="Invalid Google access token") from e
+    if "@" in user_id and not local_auth_bypass_enabled(request):
+        email = (profile.get("email") or "").strip().lower()
+        if email != user_id.strip().lower():
+            logger.warning(
+                "Calendar connect rejected: account %s != signed-in user %s", email, user_id
+            )
+            raise HTTPException(
+                status_code=403,
+                detail="로그인한 계정과 같은 Google 계정으로 Calendar를 연결하세요.",
+            )
+    status = _google_auth_module("google_calendar_auth").save_access_token(
+        user_id,
+        access_token,
+        expires_in=body.expires_in,
+        scope=body.scope,
+        token_type=body.token_type,
+    )
+    return GoogleDriveStatusResponse(**status)
+
+
+@router.delete("/google-calendar", status_code=204)
+def disconnect_google_calendar(request: Request) -> None:
+    user_id = require_user_id(request)
+    _google_auth_module("google_calendar_auth").clear_token(user_id)
 
 
 @router.delete("/google-gmail", status_code=204)

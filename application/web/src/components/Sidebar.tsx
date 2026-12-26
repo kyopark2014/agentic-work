@@ -3,6 +3,7 @@ import { api, type KnowledgeWikiDistillStatus } from "../api";
 import { formatBrandTitle } from "../formatBrandTitle";
 import { connectGoogleDrive } from "../googleDriveAuth";
 import { connectGoogleGmail } from "../googleGmailAuth";
+import { connectGoogleCalendar } from "../googleCalendarAuth";
 import { connectMcpOAuth } from "../mcpOAuth";
 import { OAuthMcpFooter } from "./OAuthMcpFooter";
 import { useTheme } from "../hooks/useTheme";
@@ -122,6 +123,8 @@ export function Sidebar({
   const [driveError, setDriveError] = useState<string | null>(null);
   const [gmailBusy, setGmailBusy] = useState(false);
   const [gmailError, setGmailError] = useState<string | null>(null);
+  const [calendarBusy, setCalendarBusy] = useState(false);
+  const [calendarError, setCalendarError] = useState<string | null>(null);
   const [notionBusy, setNotionBusy] = useState(false);
   const [notionError, setNotionError] = useState<string | null>(null);
   const modelBtnRef = useRef<HTMLButtonElement>(null);
@@ -1100,9 +1103,11 @@ export function Sidebar({
           onChange={async (next) => {
             if (!activeTask) return;
             const enablingDrive =
-              next.includes("drive") && !mcpServers.includes("drive");
+              next.includes("gdrive") && !mcpServers.includes("gdrive");
             const enablingGmail =
               next.includes("gmail") && !mcpServers.includes("gmail");
+            const enablingCalendar =
+              next.includes("gcalendar") && !mcpServers.includes("gcalendar");
             const enablingNotion =
               next.includes("notion-remote") &&
               !mcpServers.includes("notion-remote");
@@ -1120,6 +1125,25 @@ export function Sidebar({
                 setNotionError(err instanceof Error ? err.message : String(err));
               } finally {
                 setNotionBusy(false);
+              }
+            }
+            if (
+              enablingCalendar &&
+              config.google_client_id &&
+              !(config.google_calendar_connected && config.google_calendar_fresh)
+            ) {
+              setCalendarError(null);
+              setCalendarBusy(true);
+              try {
+                await connectGoogleCalendar(
+                  config.google_client_id,
+                  config.google_calendar_scopes,
+                );
+                if (onRefreshConfig) await onRefreshConfig();
+              } catch (err) {
+                setCalendarError(err instanceof Error ? err.message : String(err));
+              } finally {
+                setCalendarBusy(false);
               }
             }
             if (
@@ -1202,11 +1226,11 @@ export function Sidebar({
                 }}
               />
             ) : null}
-            {mcpServers.includes("drive") ? (
+            {mcpServers.includes("gdrive") ? (
               <OAuthMcpFooter
                 label="Google Drive"
-                mcpName="drive"
-                attention={connectNeeded === "drive"}
+                mcpName="gdrive"
+                attention={connectNeeded === "gdrive"}
                 connectLabel="Drive"
                 connected={Boolean(config.google_drive_connected)}
                 fresh={Boolean(config.google_drive_fresh)}
@@ -1244,6 +1268,52 @@ export function Sidebar({
                     setDriveError(err instanceof Error ? err.message : String(err));
                   } finally {
                     setDriveBusy(false);
+                  }
+                }}
+              />
+            ) : null}
+            {mcpServers.includes("gcalendar") ? (
+              <OAuthMcpFooter
+                label="Google Calendar"
+                mcpName="gcalendar"
+                attention={connectNeeded === "gcalendar"}
+                connectLabel="Calendar"
+                connected={Boolean(config.google_calendar_connected)}
+                fresh={Boolean(config.google_calendar_fresh)}
+                busy={calendarBusy}
+                error={
+                  calendarError ||
+                  (!config.google_client_id ? "Google client id가 설정되지 않았습니다." : null)
+                }
+                onConnect={async () => {
+                  if (!config.google_client_id) {
+                    setCalendarError("Google client id가 설정되지 않았습니다.");
+                    return;
+                  }
+                  setCalendarError(null);
+                  setCalendarBusy(true);
+                  try {
+                    await connectGoogleCalendar(
+                      config.google_client_id,
+                      config.google_calendar_scopes,
+                    );
+                    if (onRefreshConfig) await onRefreshConfig();
+                  } catch (err) {
+                    setCalendarError(err instanceof Error ? err.message : String(err));
+                  } finally {
+                    setCalendarBusy(false);
+                  }
+                }}
+                onDisconnect={async () => {
+                  setCalendarError(null);
+                  setCalendarBusy(true);
+                  try {
+                    await api.disconnectGoogleCalendar();
+                    if (onRefreshConfig) await onRefreshConfig();
+                  } catch (err) {
+                    setCalendarError(err instanceof Error ? err.message : String(err));
+                  } finally {
+                    setCalendarBusy(false);
                   }
                 }}
               />

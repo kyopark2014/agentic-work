@@ -22,6 +22,7 @@ import {
 import { api } from "./api";
 import { refreshGoogleDriveIfNeeded } from "./googleDriveAuth";
 import { refreshGoogleGmailIfNeeded } from "./googleGmailAuth";
+import { refreshGoogleCalendarIfNeeded } from "./googleCalendarAuth";
 import type { AppConfig, Message, Task } from "./types";
 import { hasAuthenticatedConfig } from "./types";
 import { Sidebar, type DrawerKind } from "./components/Sidebar";
@@ -754,7 +755,7 @@ export default function App() {
   async function ensureGoogleDriveToken(taskId: string) {
     const task = tasks.find((t) => t.id === taskId);
     const mcp = task?.mcp_servers ?? [];
-    if (!mcp.includes("drive")) return;
+    if (!mcp.includes("gdrive")) return;
     const clientId = config?.google_client_id?.trim();
     if (!clientId) return;
     try {
@@ -774,10 +775,10 @@ export default function App() {
   }
 
   /**
-   * First selected Google MCP ("gmail" | "drive") that has no usable connection, or null.
+   * First selected Google MCP ("gmail" | "gdrive") that has no usable connection, or null.
    * A refreshable token renews on the server; a fresh one is usable as is.
    */
-  function googleConnectionNeeded(taskId: string): "gmail" | "drive" | null {
+  function googleConnectionNeeded(taskId: string): "gmail" | "gdrive" | "gcalendar" | null {
     const selected = tasks.find((t) => t.id === taskId)?.mcp_servers ?? [];
     const usable = (c?: boolean, fresh?: boolean, refreshable?: boolean) =>
       Boolean(c && (refreshable || fresh));
@@ -792,14 +793,24 @@ export default function App() {
       return "gmail";
     }
     if (
-      selected.includes("drive") &&
+      selected.includes("gdrive") &&
       !usable(
         config?.google_drive_connected,
         config?.google_drive_fresh,
         config?.google_drive_refreshable,
       )
     ) {
-      return "drive";
+      return "gdrive";
+    }
+    if (
+      selected.includes("gcalendar") &&
+      !usable(
+        config?.google_calendar_connected,
+        config?.google_calendar_fresh,
+        config?.google_calendar_refreshable,
+      )
+    ) {
+      return "gcalendar";
     }
     return null;
   }
@@ -825,6 +836,26 @@ export default function App() {
     }
   }
 
+  async function ensureGoogleCalendarToken(taskId: string) {
+    const task = tasks.find((t) => t.id === taskId);
+    if (!(task?.mcp_servers ?? []).includes("gcalendar")) return;
+    const clientId = config?.google_client_id?.trim();
+    if (!clientId) return;
+    try {
+      const status = await refreshGoogleCalendarIfNeeded(clientId, {
+        connected: Boolean(config?.google_calendar_connected),
+        fresh: Boolean(config?.google_calendar_fresh),
+        refreshable: Boolean(config?.google_calendar_refreshable),
+        scopes: config?.google_calendar_scopes,
+      });
+      if (status && (!config?.google_calendar_connected || !config?.google_calendar_fresh)) {
+        await refreshConfig();
+      }
+    } catch (err) {
+      uiError("google-calendar:refresh failed", err);
+    }
+  }
+
   async function dispatchSend(
     taskId: string,
     prompt: string,
@@ -832,6 +863,7 @@ export default function App() {
   ) {
     await ensureGoogleDriveToken(taskId);
     await ensureGoogleGmailToken(taskId);
+    await ensureGoogleCalendarToken(taskId);
     const displayPrompt = buildDisplayPrompt(prompt, files);
     uiLog("chat:handleSend", { taskId, prompt: displayPrompt, files });
     if (activeTaskIdRef.current === taskId) {

@@ -2938,6 +2938,10 @@ def load_multiple_mcp_server_parameters(mcp_json: dict):
                     import google_gmail_bearer_auth
 
                     connection["auth"] = google_gmail_bearer_auth.GoogleGmailBearerAuth()
+                elif config.get("auth_type") == "google_calendar_bearer":
+                    import google_calendar_bearer_auth
+
+                    connection["auth"] = google_calendar_bearer_auth.GoogleCalendarBearerAuth()
                 elif config.get("auth_type") == "mcp_bearer":
                     import mcp_bearer_auth
 

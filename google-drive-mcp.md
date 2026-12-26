@@ -21,14 +21,14 @@ README 요약: [README.md — Google Drive 연결](./README.md#google-drive-연�
 
 ## 사용 방법
 
-1. 웹 UI 로그인 후 Sidebar → **MCP** → `drive` 체크
+1. 웹 UI 로그인 후 Sidebar → **MCP** → `gdrive` 체크
 2. 처음이면 Google Drive 권한 동의 팝업이 뜹니다. MCP 드로어의 **Drive 연결**으로도 가능합니다.
 3. MCP 패널에 **「Google Drive 연결됨」** 확인
 4. 채팅에서 Drive 파일 검색·읽기 등을 요청합니다. 설정 변경 후에는 **새 task**를 권장합니다.
 
 서버 OAuth(refresh token)로 연결하면 토큰이 자동 갱신됩니다(아래 "서버 OAuth와 토큰 갱신"). 기존 브라우저 토큰 연결은 약 1시간 후 만료되므로 한 번 **다시 연결**하세요.
 
-`drive`가 선택돼 있는데 연결이 없거나 만료됐고 서버 갱신도 불가능하면, 메시지를 보내지 않고 MCP 드로어를 열어 "Drive 연결" 버튼을 강조합니다. 입력한 글은 유지됩니다.
+`gdrive`가 선택돼 있는데 연결이 없거나 만료됐고 서버 갱신도 불가능하면, 메시지를 보내지 않고 MCP 드로어를 열어 "Drive 연결" 버튼을 강조합니다. 입력한 글은 유지됩니다.
 
 ## 서버 OAuth와 토큰 갱신
 
@@ -59,7 +59,7 @@ Web UI (GSI token client + Drive scopes)
      Authorization: Bearer <access_token>
 ```
 
-로그인만으로는 Drive가 붙지 않습니다. **MCP에서 `drive`를 켜고** OAuth 연결이 있어야 도구가 등록됩니다.
+로그인만으로는 Drive가 붙지 않습니다. **MCP에서 `gdrive`를 켜고** OAuth 연결이 있어야 도구가 등록됩니다.
 
 ## 주요 파일
 
@@ -69,7 +69,7 @@ Web UI (GSI token client + Drive scopes)
 | `application/google_drive_auth.py` | Drive 프로바이더 설정(스코프, 선택 이름)과 공개 함수 |
 | `application/api/routes_auth.py` | `/api/session/google-drive` API |
 | `application/runtime_mode.py` | invoke 시 토큰 주입 |
-| `runtime_agent/langgraph/mcp_config.py` | `drive` MCP 정의 |
+| `runtime_agent/langgraph/mcp_config.py` | `gdrive` MCP 정의 |
 | `runtime_agent/langgraph/google_drive_bearer_auth.py` | 요청마다 Bearer 주입 |
 | `application/web/src/googleDriveAuth.ts` | Drive 연결(서버 OAuth 우선, 실패 시 GSI 토큰) |
 | `application/web/src/googleServerOAuth.ts` | Gmail/Drive 공용 서버 OAuth 팝업 |
@@ -85,7 +85,7 @@ Google Drive MCP가 제공하는 도구: `search_files`, `list_recent_files`, `g
 | `403 access_denied` (테스터만 가능) | OAuth Testing + 테스터 미등록 | GCP Test users에 계정 추가 |
 | UI는 “연결됨”인데 Drive 도구 없음 | Runtime MCP 로드 실패 또는 session 캐시 | CloudWatch `Failed to load MCP server 'drive'` 확인 후 **새 task** |
 | `drivemcp.googleapis.com` **403** | Drive MCP API / AI agent 클라이언트 / 스코프 문제 | API·OAuth 설정 후 **다시 연결** |
-| payload에 `drive` 없음 / 토큰 빈 값 | MCP 미선택 또는 미연결 | `drive` 체크 + Drive 연결 |
+| payload에 `gdrive` 없음 / 토큰 빈 값 | MCP 미선택 또는 미연결 | `gdrive` 체크 + Drive 연결 |
 | `Popup window closed` | OAuth 팝업 중단 | 다시 연결 후 동의 완료 |
 
 로그 예:

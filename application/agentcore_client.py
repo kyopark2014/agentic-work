@@ -158,6 +158,7 @@ class AgentCoreService:
         llm_gateway_key=None,
         google_drive_access_token=None,
         google_gmail_access_token=None,
+        google_calendar_access_token=None,
         notion_access_token=None,
         mcp_oauth_tokens=None,
         files=None,
@@ -193,6 +194,7 @@ class AgentCoreService:
                 "llm_gateway_key": llm_gateway_key or "",
                 "google_drive_access_token": google_drive_access_token or "",
                 "google_gmail_access_token": google_gmail_access_token or "",
+                "google_calendar_access_token": google_calendar_access_token or "",
                 "notion_access_token": notion_access_token or "",
                 "mcp_oauth_tokens": mcp_oauth_tokens or {},
                 "runtime_session_id": runtime_session_id,
@@ -326,6 +328,7 @@ class AgentCoreService:
         llm_gateway_key=None,
         google_drive_access_token=None,
         google_gmail_access_token=None,
+        google_calendar_access_token=None,
         notion_access_token=None,
         mcp_oauth_tokens=None,
         files=None,
@@ -356,6 +359,7 @@ class AgentCoreService:
             llm_gateway_key=llm_gateway_key,
             google_drive_access_token=google_drive_access_token,
             google_gmail_access_token=google_gmail_access_token,
+            google_calendar_access_token=google_calendar_access_token,
             notion_access_token=notion_access_token,
             mcp_oauth_tokens=mcp_oauth_tokens,
             files=files,
@@ -373,6 +377,8 @@ class AgentCoreService:
                 payload_log["google_drive_access_token"] = "***"
             if payload_log.get("google_gmail_access_token"):
                 payload_log["google_gmail_access_token"] = "***"
+            if payload_log.get("google_calendar_access_token"):
+                payload_log["google_calendar_access_token"] = "***"
             if payload_log.get("schedule_token"):
                 payload_log["schedule_token"] = "***"
             if payload_log.get("identity_token"):
@@ -460,6 +466,7 @@ def run_agent(
     llm_gateway_key=None,
     google_drive_access_token=None,
     google_gmail_access_token=None,
+    google_calendar_access_token=None,
     notion_access_token=None,
     mcp_oauth_tokens=None,
     files=None,
@@ -480,6 +487,7 @@ def run_agent(
         llm_gateway_key=llm_gateway_key,
         google_drive_access_token=google_drive_access_token,
         google_gmail_access_token=google_gmail_access_token,
+        google_calendar_access_token=google_calendar_access_token,
         notion_access_token=notion_access_token,
         mcp_oauth_tokens=mcp_oauth_tokens,
         files=files,

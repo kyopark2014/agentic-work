@@ -97,6 +97,10 @@ export interface AppConfig {
   google_gmail_fresh?: boolean;
   google_gmail_scopes?: string[];
   google_gmail_refreshable?: boolean;
+  google_calendar_connected?: boolean;
+  google_calendar_fresh?: boolean;
+  google_calendar_scopes?: string[];
+  google_calendar_refreshable?: boolean;
   notion_connected?: boolean;
   notion_fresh?: boolean;
 }

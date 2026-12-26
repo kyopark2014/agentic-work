@@ -25,7 +25,7 @@ PROVIDER = GoogleProvider(
     name="google_drive",
     label="Google Drive",
     scopes=DRIVE_SCOPES,
-    selected_names=frozenset({"drive", "google-drive", "google drive", "google_drive"}),
+    selected_names=frozenset({"gdrive", "drive", "google-drive", "google drive", "google_drive"}),
 )
 oauth = GoogleOAuth(PROVIDER)
 

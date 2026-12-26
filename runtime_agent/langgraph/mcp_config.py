@@ -995,12 +995,12 @@ def load_config(mcp_type):
             }
         }
 
-    elif mcp_type in ("drive", "google-drive", "google drive", "google_drive"):
+    elif mcp_type in ("gdrive", "drive", "google-drive", "google drive", "google_drive"):
         # Google remote Drive MCP (OAuth bearer injected at create_agent time).
         # https://developers.google.com/workspace/drive/api/guides/configure-mcp-server
         return {
             "mcpServers": {
-                "drive": {
+                "gdrive": {
                     "type": "streamable_http",
                     "url": "https://drivemcp.googleapis.com/mcp/v1",
                     "auth_type": "google_drive_bearer",
@@ -1017,6 +1017,19 @@ def load_config(mcp_type):
                     "type": "streamable_http",
                     "url": "https://gmailmcp.googleapis.com/mcp/v1",
                     "auth_type": "google_gmail_bearer",
+                }
+            }
+        }
+
+    elif mcp_type in ("gcalendar", "calendar", "google-calendar", "google calendar", "google_calendar"):
+        # Google remote Calendar MCP (OAuth bearer injected at create_agent time).
+        # https://developers.google.com/workspace/calendar/api/guides/configure-mcp-server
+        return {
+            "mcpServers": {
+                "gcalendar": {
+                    "type": "streamable_http",
+                    "url": "https://calendarmcp.googleapis.com/mcp/v1",
+                    "auth_type": "google_calendar_bearer",
                 }
             }
         }

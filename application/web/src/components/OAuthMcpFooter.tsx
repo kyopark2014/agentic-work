@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 interface Props {
   /** Display name, e.g. "Notion" or "Google Drive". */
   label: string;
-  /** MCP name used in status hints, e.g. "notion-remote" / "drive". */
+  /** MCP name used in status hints, e.g. "notion-remote" / "gdrive". */
   mcpName: string;
   /** Short label on the connect button (defaults to `label`). Drive uses "Drive". */
   connectLabel?: string;

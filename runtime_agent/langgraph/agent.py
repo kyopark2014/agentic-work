@@ -151,6 +151,8 @@ async def agent_langgraph(payload):
             _payload_log["google_drive_access_token"] = "***"
         if _payload_log.get("google_gmail_access_token"):
             _payload_log["google_gmail_access_token"] = "***"
+        if _payload_log.get("google_calendar_access_token"):
+            _payload_log["google_calendar_access_token"] = "***"
         if _payload_log.get("notion_access_token"):
             _payload_log["notion_access_token"] = "***"
         for _secret_key in ("identity_token", "schedule_token", "cognito_jwt"):
@@ -225,6 +227,7 @@ async def agent_langgraph(payload):
         llmGatewayKey=payload.get("llm_gateway_key"),
         googleDriveAccessToken=payload.get("google_drive_access_token"),
         googleGmailAccessToken=payload.get("google_gmail_access_token"),
+        googleCalendarAccessToken=payload.get("google_calendar_access_token"),
         notionAccessToken=payload.get("notion_access_token"),
         mcpOauthTokens=payload.get("mcp_oauth_tokens"),
         knowledgeGraphEnabled=payload.get("knowledge_graph_enabled"),

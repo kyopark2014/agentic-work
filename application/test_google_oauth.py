@@ -156,3 +156,16 @@ def test_existing_drive_browser_token_keeps_working(monkeypatch):
     assert d.get_access_token("a@x.com") == "legacy"
     st = d.status_for_user("a@x.com")
     assert st["connected"] and st["fresh"] and st["refreshable"] is False
+
+
+def test_calendar_consent_url_requests_calendar_scopes_only(monkeypatch):
+    from application import google_calendar_auth as c
+
+    pending = {}
+    monkeypatch.setattr(g, "get_client", lambda: {"client_id": "cid", "client_secret": "sec"})
+    monkeypatch.setattr(g.oauth_token_store, "put_pending", lambda p, s, d: pending.__setitem__(s, (p, d)))
+    url = c.start("a@x.com", "https://app/api/session/google-calendar/callback")
+    assert "calendar.events" in url and "gmail" not in url and "drive" not in url
+    assert "access_type=offline" in url
+    (provider, data), = pending.values()
+    assert provider == "google_calendar" and data["user_id"] == "a@x.com"
