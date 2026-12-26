@@ -376,11 +376,20 @@ uvicorn application.server:app --host 0.0.0.0 --port 8501
 python installer.py --skip-docker-build
 ```
 
+### Web UI(App)만 배포
+
+```bash
+python installer.py --app
+python installer.py --app --skip-docker-build
+```
+
+ECR 빌드 → ECS 서비스 갱신만 수행합니다. 인프라·Agent Runtime·CloudFront는 기존 리소스를 그대로 씁니다.
+
 ### Agent Runtime만 재설치
 
 ```bash
-python installer.py --install-agent-runtime
-python installer.py --install-agent-runtime langgraph
+python installer.py --runtime
+python installer.py --runtime langgraph
 ```
 
 ### 레거시 EC2
