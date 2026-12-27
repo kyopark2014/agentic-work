@@ -2301,6 +2301,11 @@ flowchart LR
   O --> R[AWS 리소스·로그]
 ```
 
+아래와 같이 A2A를 이용해 Ops Agent에 시스템 확인과 같은 작업을 시킬수 있습니다.
+
+<img width="844" height="583" alt="image" src="https://github.com/user-attachments/assets/806379fc-9aa1-452d-bb51-db8a806d13fb" />
+
+
 ### 제공하는 tool
 
 [ops_agent_tool.py](./runtime_agent/langgraph/ops_agent_tool.py)의 tool 3개가 내장 tool로 추가됩니다. Web UI에서 따로 켤 필요는 없습니다.
