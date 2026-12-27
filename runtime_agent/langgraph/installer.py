@@ -1312,6 +1312,26 @@ def create_bedrock_agentcore_invoke_policy(config):
             },
         ],
     }
+    ops_agent_space_id = (config.get("ops_agent_space_id") or "").strip()
+    if ops_agent_space_id:
+        ops_agent_region = config.get("ops_agent_region") or "us-east-1"
+        policy_document["Statement"].append(
+            {
+                # ops_agent_tool.py: A2A calls to one AWS Ops Agent space.
+                "Sid": "CallAwsOpsAgent",
+                "Effect": "Allow",
+                "Action": [
+                    "aidevops:CreateChat",
+                    "aidevops:SendMessage",
+                    "aidevops:CreateBacklogTask",
+                    "aidevops:GetBacklogTask",
+                    "aidevops:ListBacklogTasks",
+                ],
+                "Resource": [
+                    f"arn:aws:aidevops:{ops_agent_region}:{account_id}:agentspace/{ops_agent_space_id}",
+                ],
+            }
+        )
     return _upsert_managed_policy(
         account_id,
         f"AmazonBedrockAgentCoreRuntimeInvokeFor{project_name}",

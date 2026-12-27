@@ -254,11 +254,11 @@ else:
 
 
 def _load_notion_api_key(app_config: dict) -> str:
-    """Load Notion API key from config.json or Secrets Manager."""
-    key = (app_config.get("notion_api_key") or "").strip()
-    if key:
-        return key
+    """Load Notion API key from Secrets Manager only.
 
+    config.json is baked into the image and printed to the logs, so a key there
+    is deliberately ignored.
+    """
     region = app_config.get("region", "us-west-2")
     # Shared secret name — matches installer.py / Runtime IAM (notionapikey*).
     secret_name = "notionapikey"
@@ -271,7 +271,7 @@ def _load_notion_api_key(app_config: dict) -> str:
             logger.info(f"notion_api_key loaded from Secrets Manager: {secret_name}")
             return key
     except Exception as e:
-        logger.debug(f"Could not load Notion secret {secret_name}: {e}")
+        logger.warning(f"Could not load Notion secret {secret_name}: {e}")
     return ""
 
 
