@@ -2288,6 +2288,82 @@ assume-role이면 data access에는 세션 ARN이 아니라 기본 role ARN(예:
 
 레거시 collection에 `root`가 남아 있으면 Dashboards는 열리지만 least privilege에 맞지 않습니다. 신규 배포는 `root` 없이 installer가 넣는 principal만 사용하세요.
 
+## AWS Ops Agent와 연동
+
+agentic-work의 LangGraph agent는 **A2A(Agent2Agent) 1.0**으로 [AWS Ops Agent](https://docs.aws.amazon.com/devopsagent/latest/userguide/)(구 AWS DevOps Agent)를 호출합니다. 채팅에서 리소스 상태나 로그를 묻거나 인시던트 조사를 맡길 수 있습니다. Agent Space 생성 코드와 A2A 단계별 설명은 **[aws-ops-agent.md](./aws-ops-agent.md)** 를 참고하세요.
+
+```mermaid
+flowchart LR
+  U[사용자] --> W["Web UI (ECS)"]
+  W -- invoke_agent_runtime --> A["LangGraph agent<br/>(AgentCore Runtime)"]
+  A -- "@tool" --> T[ops_agent_tool.py]
+  T -- "A2A 1.0 + SigV4" --> O["AWS Ops Agent<br/>(Agent Space)"]
+  O --> R[AWS 리소스·로그]
+```
+
+### 제공하는 tool
+
+[ops_agent_tool.py](./runtime_agent/langgraph/ops_agent_tool.py)의 tool 3개가 내장 tool로 추가됩니다. Web UI에서 따로 켤 필요는 없습니다.
+
+| tool | 용도 | A2A 요청 |
+|---|---|---|
+| `ask_ops_agent` | 상태·로그·비용·아키텍처 질문에 바로 답변. `task_id`로 대화를 이어감 | `POST /a2a/message:send` (`chat`) |
+| `start_ops_investigation` | 장애의 근본 원인 조사를 시작하고 `task_id` 반환 (5~8분) | `POST /a2a/message:send` (`investigation`) |
+| `get_ops_investigation` | 조사 상태와 결과 조회 | `GET /a2a/tasks/{task_id}` |
+
+지연 대상 tool이 15개 이상이면 [Tool Search](#tool-search)에 따라 필요할 때 로드됩니다.
+
+### 연동 방법
+
+**1. Agent Space 준비**
+
+Ops Agent의 Agent Space가 있어야 합니다. 없으면 [aws-ops-agent.md의 0단계](./aws-ops-agent.md#0단계-ops-agent-만들기)를 따라 만듭니다. Space ID는 다음 명령으로 확인합니다.
+
+```bash
+aws devops-agent list-agent-spaces --region us-east-1
+```
+
+**2. 설정 추가**
+
+`runtime_agent/langgraph/config.json`에 추가합니다.
+
+```json
+"ops_agent_space_id": "<AGENT_SPACE_ID>",
+"ops_agent_region": "us-east-1"
+```
+
+`ops_agent_space_id`가 없으면 tool과 IAM 권한이 추가되지 않습니다.
+
+**3. 배포**
+
+```bash
+cd runtime_agent/langgraph
+python3 installer.py
+```
+
+installer가 Runtime Role에 해당 Agent Space 하나로 제한된 `aidevops` 권한(`CallAwsOpsAgent`)을 추가하고, 이미지를 빌드해 AgentCore Runtime을 갱신합니다. 빌드 과정에서 로컬 Docker의 사용하지 않는 이미지·컨테이너·볼륨·빌드 캐시가 정리되므로 주의하세요. Web UI(ECS)는 다시 배포할 필요가 없습니다.
+
+**4. 사용**
+
+채팅에서 리소스 이름과 리전을 넣어 요청합니다.
+
+```text
+AWS Ops Agent에게 us-west-2의 service-for-agentic-work ECS가 정상인지 물어봐줘
+us-west-2의 service-for-agentic-work가 14시부터 503을 반환해. 원인 조사를 시작해줘
+아까 시작한 조사 결과 알려줘
+```
+
+### 인증
+
+AgentCore Runtime의 IAM Role로 **SigV4** 서명(서비스 이름 `aidevops`)을 합니다. 별도 토큰을 저장하지 않습니다. 요청에는 `A2A-Version: 1.0`과 `X-Agent-Space-Id` 헤더가 들어갑니다.
+
+### 주의사항
+
+- agentic-work의 모든 사용자가 이 agent를 통해 **계정 전체의 상태와 로그**를 물을 수 있습니다. 사용자별 제한은 없습니다.
+- 채팅과 조사는 Ops Agent가 일한 시간에 따라 과금됩니다.
+- 조사가 `COMPLETED`여도 최종 결과가 없을 수 있으며, 이때 tool은 `result_available: false`를 반환합니다.
+- 연결을 끊으려면 `ops_agent_space_id`를 지우고 다시 배포합니다.
+
 ## Guardrail
 
 `installer.py`가 Amazon Bedrock Guardrail을 자동으로 생성·업데이트합니다. 사용자 입력에서 **성적 표현**과 **프롬프트 공격**(jailbreak, prompt injection)을 차단합니다.
