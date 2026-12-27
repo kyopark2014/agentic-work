@@ -16,10 +16,46 @@ const MENU_GAP = 8;
 const VIEWPORT_PAD = 8;
 /** Prefer this panel height when the viewport allows it. */
 const MENU_PREFERRED_HEIGHT = 720;
-const MENU_MIN_HEIGHT = 320;
 const MENU_MIN_WIDTH = 280;
+const MENU_ITEM_HEIGHT = 36;
+const MENU_CHROME_HEIGHT = 56;
+const MENU_FOOTER_HEIGHT = 88;
 
 type Placement = "right" | "left";
+
+function estimateMenuHeight(optionCount: number, hasFooter: boolean): number {
+  return (
+    MENU_CHROME_HEIGHT +
+    Math.max(optionCount, 1) * MENU_ITEM_HEIGHT +
+    (hasFooter ? MENU_FOOTER_HEIGHT : 0)
+  );
+}
+
+function samePosition(
+  prev: {
+    left: number;
+    top: number;
+    width: number;
+    maxHeight: number;
+    placement: Placement;
+  } | null,
+  next: {
+    left: number;
+    top: number;
+    width: number;
+    maxHeight: number;
+    placement: Placement;
+  },
+): boolean {
+  return Boolean(
+    prev &&
+      prev.left === next.left &&
+      prev.top === next.top &&
+      prev.width === next.width &&
+      prev.maxHeight === next.maxHeight &&
+      prev.placement === next.placement,
+  );
+}
 
 export function ConfigDrawer({
   title,
@@ -76,27 +112,38 @@ export function ConfigDrawer({
         ? Math.min(rect.right + MENU_GAP, window.innerWidth - width - VIEWPORT_PAD)
         : Math.max(VIEWPORT_PAD, rect.left - MENU_GAP - width);
 
-    // Tall side panel: prefer aligning near the anchor, then grow downward
-    // and shift up only as needed so it stays inside the viewport.
-    const maxHeight = Math.max(MENU_MIN_HEIGHT, preferred);
-    let top = Math.min(rect.top, window.innerHeight - VIEWPORT_PAD - maxHeight);
+    // Align with the clicked row. Shift up only when the real menu height
+    // would overflow the viewport, not when a tall reserved panel would.
+    const measuredHeight = menuRef.current?.offsetHeight ?? 0;
+    const estimatedHeight = Math.min(
+      preferred,
+      estimateMenuHeight(options.length, Boolean(footer)),
+    );
+    const layoutHeight = measuredHeight > 0 ? measuredHeight : estimatedHeight;
+
+    let top = rect.top;
+    const overflowBottom = top + layoutHeight - (window.innerHeight - VIEWPORT_PAD);
+    if (overflowBottom > 0) top -= overflowBottom;
     top = Math.max(VIEWPORT_PAD, top);
 
-    const available = Math.max(MENU_MIN_HEIGHT, window.innerHeight - top - VIEWPORT_PAD);
-    const resolvedHeight = Math.min(maxHeight, available);
+    const maxHeight = Math.min(
+      preferred,
+      Math.max(120, window.innerHeight - top - VIEWPORT_PAD),
+    );
 
-    setPosition({
+    const next = {
       left,
       top,
       width,
-      maxHeight: resolvedHeight,
+      maxHeight,
       placement,
-    });
+    };
+    setPosition((prev) => (samePosition(prev, next) ? prev : next));
   }
 
   useLayoutEffect(() => {
     updatePosition();
-  }, [anchorEl, options.length, footer]);
+  }, [anchorEl, options.length, footer, position]);
 
   useEffect(() => {
     if (!anchorEl) return;
