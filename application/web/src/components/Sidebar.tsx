@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { api, type KnowledgeWikiDistillStatus } from "../api";
 import { formatBrandTitle } from "../formatBrandTitle";
+import { BrandTitle } from "./BrandTitle";
 import { connectGoogleDrive } from "../googleDriveAuth";
 import { connectGoogleGmail } from "../googleGmailAuth";
 import { connectGoogleCalendar } from "../googleCalendarAuth";
@@ -728,7 +729,9 @@ export function Sidebar({
                 aria-expanded={brandMenuOpen}
                 onClick={toggleBrandMenu}
               >
-                <span className="brand-menu-label">{projectTitle}</span>
+                <span className="brand-menu-label">
+                  <BrandTitle title={projectTitle} />
+                </span>
                 <ChevronIcon className="brand-menu-chevron" />
               </button>
               {brandMenuOpen && (
