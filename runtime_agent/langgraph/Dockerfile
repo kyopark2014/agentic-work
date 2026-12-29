@@ -48,8 +48,8 @@ ENV NODE_PATH=/app/node_modules
 ENV PATH="/app/node_modules/.bin:${PATH}"
 
 # OpenTelemetry (ADOT + LangChain instrumentation for AgentCore Evaluations)
-RUN pip install aws-opentelemetry-distro>=0.10.0
-RUN pip install opentelemetry-instrumentation-langchain
+RUN pip install "aws-opentelemetry-distro>=0.18.0"
+RUN pip install "opentelemetry-instrumentation-langchain>=0.55.0"
 
 # architecture-drawer: local draw.io CLI (vendored drawio-jsapi)
 RUN cd skills/architecture-drawer/scripts && npm install --omit=dev
