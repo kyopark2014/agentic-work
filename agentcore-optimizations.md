@@ -225,6 +225,15 @@ client.start_recommendation(
 
 Tool description 결과는 [적용 검토](#agentic-work-적용-검토)에 있습니다.
 
+
+### 결과
+
+Recommendation에서 제공하는 Prompt 수정 결과입니다.
+
+<img width="1440" height="543" alt="image" src="https://github.com/user-attachments/assets/579cd9c6-bcb1-43d7-9376-a7fb41b114e8" />
+
+
+
 ## Create an A/B test
 
 ### 목적
@@ -504,6 +513,9 @@ skill_system_prompt = overrides.get("skill_system_prompt", SKILL_SYSTEM_PROMPT)
 - `invoke_agent` span이 오류이고 응답이 비어 있던 원인
 - 한국어 session에 대한 Insights와 Recommendation의 품질
 - Trace에 메시지 내용이 저장되므로(`OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT=true`), log group의 접근 권한과 보존 기간
+
+
+
 
 ## 참고 자료
 
