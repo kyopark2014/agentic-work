@@ -1,6 +1,6 @@
 # AgentCore Optimizations 검토
 
-2026-12-29 기준 AWS 공식 문서를 검토한 내용입니다. 문서와 코드를 읽고 운영 데이터를 조회해 정리했으며, AWS 리소스를 생성·변경하지는 않았습니다. 평가 session 분리와 evaluator 목록 외의 제안 코드는 실행하지 않았습니다.
+2026-12-29 기준 AWS 공식 문서를 검토한 내용입니다. 문서와 코드를 읽고 운영 데이터를 조회해 정리했으며, AWS 리소스를 생성·변경하지는 않았습니다. 이후 평가 session 분리, evaluator 목록 수정, tool description recommendation을 실행했으며 결과는 [적용 검토](#agentic-work-적용-검토)에 있습니다.
 
 ## 요약
 
@@ -277,7 +277,7 @@ Bundle이나 Gateway를 삭제할 때는 rule을 먼저 삭제해야 합니다.
 
 ### 해결할 문제
 
-#### 1. Session 단위가 사용자입니다 (코드 반영, 배포 전)
+#### 1. Session 단위가 사용자입니다 (배포 완료)
 
 `invoke_agent_runtime`의 `runtimeSessionId`에는 사용자 ID에서 만든 값이 들어갑니다. ([agentcore_client.py](./application/agentcore_client.py), [runtime-session-id.md](./runtime-session-id.md)) 평가는 trace의 `session.id`로 session을 묶으므로, 한 사용자의 태스크가 계속 쌓입니다.
 
@@ -288,15 +288,20 @@ Bundle이나 Gateway를 삭제할 때는 rule을 먼저 삭제해야 합니다.
 
 `runtimeSessionId`는 S3 mount의 사용자 격리 경계이므로 **바꾸면 안 됩니다.** 대신 trace의 `session.id`만 태스크 ID(payload의 `runtime_session_id`)로 바꿨습니다.
 
-**코드 반영 (2026-12-29, 배포 전)**
+**코드 반영과 배포 (2026-12-29)**
 
 - [trace_session.py](./runtime_agent/langgraph/trace_session.py)가 `session.id` baggage를 설정하고, 이미 열려 있는 현재 span의 값도 바꿉니다.
 - [agent.py](./runtime_agent/langgraph/agent.py)는 identity token 검증 뒤 태스크 ID가 정해지면 이를 호출합니다.
 - [test_trace_session.py](./runtime_agent/langgraph/test_trace_session.py)와 로컬 ADOT 실행에서, streaming 응답의 span과 log record에 태스크 ID가 붙고 동시 요청끼리 섞이지 않는 것을 확인했습니다.
 
-배포 후 확인할 사항:
+배포 후 확인 (runtime version 159, 테스트 호출 1회):
 
-- AgentCore 서비스가 직접 남기는 span과 태스크 ID 설정 전에 끝난 span에는 사용자 단위 값이 남을 수 있습니다. 이 값이 별도 session으로 평가되는지 확인합니다.
+- LangChain, Starlette, S3, Bedrock span은 task uuid로 기록됐습니다.
+- AgentCore 서비스가 남기는 `AgentCore.Runtime.Invoke` span은 사용자 단위 header 값으로 남았습니다.
+
+아직 확인할 사항:
+
+- 위 header 값의 span이 별도 session으로 평가되는지 확인합니다.
 - 태스크 하나가 긴 경우에도 평가 한도를 넘지 않는지 확인합니다.
 - CloudWatch GenAI Observability의 session 집계가 태스크 기준으로 바뀌는지 확인합니다.
 
@@ -312,7 +317,7 @@ trace 1,251개 중 980개에 `session.id`가 없었고, 이들의 최상위 span
 
 **1단계: 평가 정상화**
 
-- 문제 1, 2는 코드에 반영했으므로 배포합니다.
+- 문제 1은 배포했고, 문제 2는 코드에 반영했습니다.
 - 검증 기간에는 sampling을 10%에서 100%로 올립니다. Evaluations 비용이 늘어납니다.
 - [Dockerfile](./runtime_agent/langgraph/Dockerfile)의 `opentelemetry-instrumentation-langchain`에 `>=0.55.0`을 지정합니다.
 - 완료 기준: 태스크별로 session이 나뉘고, 한도 초과 오류가 없어야 합니다.
@@ -356,6 +361,33 @@ skill_system_prompt = overrides.get("skill_system_prompt", SKILL_SYSTEM_PROMPT)
 - variant는 runtime session ID로 고정되므로 **사용자 단위**로 배정됩니다. 7일간 session ID가 15개인 수준에서는 유의한 결과를 얻기 어렵습니다.
 - 1단계처럼 `session.id`를 바꾸면 배정 단위(사용자)와 평가 단위(태스크)가 달라집니다. 통계 해석과 variant 귀속을 먼저 확인해야 합니다.
 - 현재 ECS가 runtime을 직접 호출하므로, Gateway의 runtime target을 거치도록 바꿔야 합니다. identity token 검증과 streaming도 다시 확인해야 합니다.
+
+### Tool description recommendation 실행 결과 (2026-12-29)
+
+최근 7일 trace로 코드에 정의된 tool 17개를 대상으로 실행했습니다.
+
+| 대상 | 결과 |
+| --- | --- |
+| 17개 전체 | 실패: prompt attack protection이 차단 |
+| [web_fetch_tools.py](./runtime_agent/langgraph/web_fetch_tools.py) 4개 | 성공 |
+| `recall_memory` ([memory_tool.py](./runtime_agent/langgraph/memory_tool.py)) | 성공 |
+| `get_skill_instructions` | 실패: prompt attack protection이 차단 |
+| Ops Agent 3개 | 실패: `start_ops_investigation`, `get_ops_investigation`이 sampling된 trace에 없음 |
+| [langgraph_agent.py](./runtime_agent/langgraph/langgraph_agent.py) 8개 | 실패: `grep`, `view_image`가 sampling된 trace에 없음 |
+
+반영한 내용:
+
+| Tool | 추가한 설명 |
+| --- | --- |
+| `get_markdown` | 웹 검색으로 URL을 찾은 뒤 전체 내용이 필요할 때 사용 |
+| `get_markdown_summary` | 사용자가 URL을 주면 검색이나 코드 실행 대신 `get_markdown` 계열 사용 |
+| `get_raw_text` | HTML 페이지에는 `get_markdown` 계열 사용 |
+| `get_rendered_html` | bot 차단 등으로 빈 결과가 올 수 있음 |
+| `recall_memory` | 사용자 언어로 여러 키워드 검색, 결과가 없으면 다시 호출하지 않음 |
+
+제안 중 "web search를 함께 호출"과 "memory를 선제적으로 호출"은 호출 수를 늘릴 수 있어 제외했습니다.
+
+분석은 일부 trace만 봅니다. 최근 7일에 65회 호출된 `get_markdown_summary`를 호출된 적이 없다고 설명했으므로, 결과의 근거는 실제 trace와 대조해야 합니다.
 
 ### 판단
 

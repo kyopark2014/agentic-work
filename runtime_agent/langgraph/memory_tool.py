@@ -33,7 +33,8 @@ or anything the user previously shared (Korean: 집, 회사, 통근, 선호, 주
 Do NOT guess personal facts. Prefer retrieve first; use list if retrieve is empty.
 
 Actions:
-- retrieve: Semantic search (recommended default).
+- retrieve: Semantic search (recommended default). Write the query in the user's
+    language (usually Korean) and include several related keywords.
     Example: action="retrieve", query="집 주소 회사 위치 통근 교통"
 - list: Browse stored memory / profile records in the user namespace.
 - get: Fetch one record by memory_record_id.
@@ -46,7 +47,8 @@ Args:
     next_token: Optional pagination token
 
 Returns:
-    Dict with matching memory content or operation status
+    Dict with matching memory content or operation status. The result may be
+    empty; then continue without stored context instead of calling again.
 """
 
 

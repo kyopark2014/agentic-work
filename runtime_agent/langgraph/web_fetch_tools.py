@@ -244,7 +244,8 @@ def get_raw_text(url: str) -> str:
     """Retrieve raw text directly from a URL without any conversion.
 
     Best for JSON, XML, CSV, TSV or plain-text resources where fast, direct
-    access to the source is needed.
+    access to the source is needed. For HTML web pages, use get_markdown or
+    get_markdown_summary instead.
 
     Args:
         url: http(s) URL of the resource.
@@ -257,7 +258,8 @@ def get_rendered_html(url: str) -> str:
     """Fetch the page HTML (static, scripts removed).
 
     NOTE: JavaScript is NOT executed in this runtime, so content that is only
-    generated client-side (SPAs) will be missing.
+    generated client-side (SPAs) will be missing. Some server-rendered pages may
+    also return empty content because of bot detection or access restrictions.
 
     Args:
         url: http(s) URL of the web page.
@@ -270,6 +272,7 @@ def get_markdown(url: str) -> str:
     """Convert a web page to Markdown, preserving headings, lists, links and tables.
 
     Recommended default for reading web content. JavaScript is not executed.
+    Use it after a web search identifies URLs whose full content you need.
 
     Args:
         url: http(s) URL of the web page.
@@ -285,6 +288,9 @@ def get_markdown_summary(url: str) -> str:
 
     Drops header, footer, nav, aside and form blocks. Good for articles, blog
     posts and documentation pages. JavaScript is not executed.
+
+    When the user gives a URL to read or summarize, fetch it with this tool or
+    get_markdown rather than searching the web or running code.
 
     Args:
         url: http(s) URL of the web page.
