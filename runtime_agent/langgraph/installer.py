@@ -115,6 +115,11 @@ def _discover_youtube_advisor_runtime(region: str) -> tuple[str, str] | tuple[No
     return _discover_ob_note_mcp_runtime(region, ("youtube_advisor",))
 
 
+def _discover_local_proxy_runtime(region: str) -> tuple[str, str] | tuple[None, None]:
+    """Return ``(arn, streamable-http url)`` for local-proxy MCP, if present."""
+    return _discover_ob_note_mcp_runtime(region, ("local_proxy",))
+
+
 def _discover_tavily_search_runtime(region: str) -> tuple[str, str] | tuple[None, None]:
     """Return ``(arn, streamable-http url)`` for tavily-search MCP, if present."""
     return _discover_ob_note_mcp_runtime(region, ("tavily_search",))
@@ -176,6 +181,9 @@ def _merge_application_config(config: dict) -> dict:
         "youtube_advisor_mcp_url",
         "youtube_advisor_mcp_runtime_arn",
         "youtube_advisor_mcp_region",
+        "local_proxy_mcp_url",
+        "local_proxy_mcp_runtime_arn",
+        "local_proxy_mcp_region",
         "tavily_search_mcp_url",
         "tavily_search_mcp_runtime_arn",
         "tavily_search_mcp_region",
@@ -313,6 +321,32 @@ def _merge_application_config(config: dict) -> dict:
                     "youtube_advisor_mcp_runtime_arn": arn,
                     "youtube_advisor_mcp_url": url,
                     "youtube_advisor_mcp_region": youtube_advisor_region,
+                }
+            )
+
+    local_proxy_region = (
+        updated.get("local_proxy_mcp_region")
+        or updated.get("region")
+        or vault_region
+        or "us-west-2"
+    )
+    # Ensure local-proxy MCP endpoint is present for the agent runtime image.
+    if not (
+        updated.get("local_proxy_mcp_url")
+        or updated.get("local_proxy_mcp_runtime_arn")
+    ):
+        arn, url = _discover_local_proxy_runtime(local_proxy_region)
+        if arn and url:
+            updated["local_proxy_mcp_runtime_arn"] = arn
+            updated["local_proxy_mcp_url"] = url
+            updated["local_proxy_mcp_region"] = local_proxy_region
+            changed = True
+            print(f"✓ Discovered local-proxy MCP runtime: {arn}")
+            _persist_app_mcp_keys(
+                {
+                    "local_proxy_mcp_runtime_arn": arn,
+                    "local_proxy_mcp_url": url,
+                    "local_proxy_mcp_region": local_proxy_region,
                 }
             )
 
@@ -778,6 +812,16 @@ def _project_agent_runtime_resource_arns(config) -> list:
     if youtube_advisor_arn and youtube_advisor_arn not in arns:
         arns.append(youtube_advisor_arn)
         endpoint = f"{youtube_advisor_arn}/runtime-endpoint/*"
+        if endpoint not in arns:
+            arns.append(endpoint)
+
+    # Remote local-proxy MCP (agent-runtime IAM MCP)
+    local_proxy_arn = (config.get("local_proxy_mcp_runtime_arn") or "").strip()
+    for local_proxy_name in ("local_proxy",):
+        arns.extend(_runtime_arns(local_proxy_name))
+    if local_proxy_arn and local_proxy_arn not in arns:
+        arns.append(local_proxy_arn)
+        endpoint = f"{local_proxy_arn}/runtime-endpoint/*"
         if endpoint not in arns:
             arns.append(endpoint)
 
@@ -2737,6 +2781,8 @@ def _agent_runtime_environment_variables(config: dict) -> dict[str, str]:
         ("last30days_mcp_region", "LAST30DAYS_MCP_REGION"),
         ("youtube_advisor_mcp_url", "YOUTUBE_ADVISOR_MCP_URL"),
         ("youtube_advisor_mcp_region", "YOUTUBE_ADVISOR_MCP_REGION"),
+        ("local_proxy_mcp_url", "LOCAL_PROXY_MCP_URL"),
+        ("local_proxy_mcp_region", "LOCAL_PROXY_MCP_REGION"),
         ("tavily_search_mcp_url", "TAVILY_SEARCH_MCP_URL"),
         ("tavily_search_mcp_region", "TAVILY_SEARCH_MCP_REGION"),
         ("agentic_work_context_mcp_url", "AWS_CONTEXT_MCP_URL"),

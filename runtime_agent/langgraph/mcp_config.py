@@ -110,6 +110,7 @@ _KOREA_WEATHER_RUNTIME_NAMES = ("korea_weather",)
 _LAST30DAYS_RUNTIME_NAMES = ("last30days",)
 _YOUTUBE_ADVISOR_RUNTIME_NAMES = ("youtube_advisor",)
 _TAVILY_SEARCH_RUNTIME_NAMES = ("tavily_search",)
+_LOCAL_PROXY_RUNTIME_NAMES = ("local_proxy",)
 
 
 # (region, names) -> ARN. Only successful lookups are cached, so a transient
@@ -529,6 +530,44 @@ def get_youtube_advisor_mcp_url() -> str | None:
     return _runtime_mcp_url_from_arn(arn, r)
 
 
+def get_local_proxy_mcp_url() -> str | None:
+    """Streamable-HTTP URL for local-proxy AgentCore Runtime MCP (IAM SigV4).
+
+    Resolution order: config/env URL → config/env ARN → ListAgentRuntimes discovery
+    (agent-runtime/runtime_mcp/iam_auth/local-proxy).
+    """
+    configured = (
+        config.get("local_proxy_mcp_url")
+        or os.environ.get("local_proxy_mcp_url")
+        or os.environ.get("LOCAL_PROXY_MCP_URL")
+        or ""
+    ).strip()
+    if configured:
+        return configured
+
+    r = (
+        config.get("local_proxy_mcp_region")
+        or config.get("region")
+        or region
+        or "us-west-2"
+    )
+    arn = (
+        config.get("local_proxy_mcp_runtime_arn")
+        or os.environ.get("local_proxy_mcp_runtime_arn")
+        or os.environ.get("LOCAL_PROXY_MCP_RUNTIME_ARN")
+        or ""
+    ).strip()
+    if not arn:
+        arn = _find_agent_runtime_arn(r, _LOCAL_PROXY_RUNTIME_NAMES) or ""
+        if arn:
+            logger.info(f"Discovered local-proxy runtime: {arn}")
+            config["local_proxy_mcp_runtime_arn"] = arn
+            config["local_proxy_mcp_region"] = r
+    if not arn:
+        return None
+    return _runtime_mcp_url_from_arn(arn, r)
+
+
 def _find_tavily_search_runtime_arn(mcp_region: str) -> str | None:
     """Discover the tavily-search AgentCore Runtime ARN by name prefix."""
     return _find_agent_runtime_arn(mcp_region, _TAVILY_SEARCH_RUNTIME_NAMES)
@@ -913,6 +952,33 @@ def load_config(mcp_type):
         return {
             "mcpServers": {
                 "korea-weather": {
+                    "type": "streamable_http",
+                    "url": mcp_url,
+                    "auth_type": "aws_sigv4",
+                    "auth_region": auth_region,
+                    "auth_service": "bedrock-agentcore",
+                }
+            }
+        }
+
+    elif mcp_type in ("local-proxy", "local_proxy"):
+        # Remote AgentCore Runtime (agent-runtime/.../local-proxy).
+        mcp_url = get_local_proxy_mcp_url()
+        if not mcp_url:
+            logger.info(
+                "local-proxy MCP skipped: could not resolve local_proxy_mcp_url "
+                "(config/env ARN/URL missing and ListAgentRuntimes discovery failed)."
+            )
+            return {}
+        auth_region = (
+            config.get("local_proxy_mcp_region")
+            or config.get("region")
+            or region
+            or "us-west-2"
+        )
+        return {
+            "mcpServers": {
+                "local-proxy": {
                     "type": "streamable_http",
                     "url": mcp_url,
                     "auth_type": "aws_sigv4",
