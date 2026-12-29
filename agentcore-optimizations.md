@@ -356,7 +356,7 @@ aws bedrock-agentcore-control create-gateway-rule \
 
 - 기반은 대부분 갖춰져 있습니다. **새로 만들기보다 평가가 제대로 되도록 고치는 것이 먼저입니다.**
 - 가장 큰 문제였던 session 단위(사용자 한 명의 모든 태스크가 하나의 session)는 수정해 배포했습니다.
-- Batch insights와 recommendation을 실행했고 prompt 수정은 코드에 반영했습니다(**배포 전**). A/B test는 지금은 권장하지 않습니다.
+- Batch insights와 recommendation을 실행했고 prompt 수정은 배포했습니다(runtime version 160). A/B test는 지금은 권장하지 않습니다.
 
 ### 이미 갖춰진 것
 
@@ -439,7 +439,7 @@ trace 1,251개 중 980개에 `session.id`가 없었고, 이들의 최상위 span
 | 대상 | 적용 위치 | 상태 |
 | --- | --- | --- |
 | Tool description | `@tool` 설명 | 5개 선별 반영, 배포 |
-| System prompt 고정 부분 | [skill.py](./runtime_agent/langgraph/skill.py), [tool_search.py](./runtime_agent/langgraph/tool_search.py) | 코드 반영, 배포 전 |
+| System prompt 고정 부분 | [skill.py](./runtime_agent/langgraph/skill.py), [tool_search.py](./runtime_agent/langgraph/tool_search.py) | 배포 (runtime version 160) |
 
 System prompt는 `build_skill_prompt()`가 경로와 skill 목록을 넣고 `chat.py`가 지침을 덧붙여 만듭니다. 전체를 최적화 결과로 바꾸면 이 동적 내용이 사라지므로 **고정 부분만 대상으로 합니다.** 관련 테스트 32개가 통과했습니다. 점수 개선 여부는 아직 측정하지 않았습니다.
 
@@ -495,7 +495,7 @@ skill_system_prompt = overrides.get("skill_system_prompt", SKILL_SYSTEM_PROMPT)
 
 ### 판단
 
-다음 순서는 **prompt 수정 배포 → 새 session 축적 → batch insights와 evaluation 재실행 → 수정 전 결과와 비교**입니다. A/B test는 session이 충분히 쌓이고 Gateway 경로를 만들 이유가 생길 때 검토합니다.
+다음 순서는 **새 session 축적 → batch insights와 evaluation 재실행 → 수정 전 결과와 비교**입니다. A/B test는 session이 충분히 쌓이고 Gateway 경로를 만들 이유가 생길 때 검토합니다.
 
 ## 확인이 필요한 사항
 
