@@ -1,0 +1,51 @@
+﻿id,category,prompt,mcp_servers,skills,expected_tools,expected_keywords
+TC01,chat,안녕,,,,
+TC02,chat,휴리스틱이란?,,,,휴리스틱
+TC03,chat,원뿔의 중심각을 찾는 공식,,,,360|2π|2파이
+TC04,chat,JWT 토큰의 구조와 사용 이유는?,,,,header|헤더
+TC05,chat,oauth에서 PKCE에 대해 설명해주세요.,,,,code_verifier|code verifier
+TC06,chat,"oauth에서 access token, refresh token, id token의 용도와 사용 방법에 대해 설명해주세요.",,,,refresh
+TC07,chat,유카타 입는법 알려주세요,,,,오비|obi|띠
+TC08,chat,Good restaurants near Gangnam Station?,tavily,,,Gangnam|강남
+TC09,chat,타미플루는 어떤 약이고 어떤 효과가 있나요?,,,,인플루엔자|독감
+TC10,weather,서울 날씨는?,korea-weather,,weather|forecast,서울
+TC11,weather,제주 날씨는?,korea-weather,,weather|forecast,제주
+TC12,weather,서울과 제주의 날씨 비교해줘,korea-weather,,weather|forecast,제주
+TC13,weather,홋카이도 삿포로의 이번주 날씨를 서울과 비교해주세요.,"korea-weather,tavily",,weather|forecast|tavily|search,삿포로
+TC14,aws-docs,AWS Cognito의 OIDC 인증플로우를 설명하세요.,aws-document,,documentation,OIDC
+TC15,aws-docs,aws bedrock의 quota 증설은 어떻게 요청하나요?,aws-document,,documentation,Service Quotas|할당량
+TC16,aws-docs,aws cognito의 Pre Token Generation Lambda 는 어떤 역할을 하나요? 어떻게 설정하나요?,aws-document,,documentation,Lambda|람다
+TC17,aws-docs,aws agentcore websearch 지원 리전은?,aws-document,,documentation,us-east-1|리전
+TC18,aws-docs,Amazon Bedrock AgentCore Runtime V2의 특징과 이전 버전과의 차이는?,aws-document,,documentation,V2
+TC19,aws-docs,AWS AgentCore gateway의 passthrough 옵션의 의미와 동작에 대해 설명하세요.,aws-document,,documentation,passthrough|패스스루
+TC20,aws-docs,AWS의 ECS on EC2와 ECS Managed Instances의 차이점을 비교하세요. 둘다 S3 files를 지원하나요?,aws-document,,documentation,Managed Instances
+TC21,aws-docs,"amazon bedrock에서 TPM, RPM은 모델별인가요? 아니면 계정별인가요?",aws-document,,documentation,TPM
+TC22,aws-docs,Amazon Bedrock Data Automation이 한국어를 지원하나요?,aws-document,,documentation,한국어
+TC23,aws-docs,AWS Network Firewall은 어떤 서비스이고 어떻게 비용을 산정하나요?,aws-document,,documentation,방화벽|Firewall
+TC24,aws-docs,aws bedrock으로 모델을 호출할때에 guardrail을 쓰려면 어떻게 하나요? 어떤 api를 써야 하나요?,aws-document,,documentation,ApplyGuardrail|Converse|InvokeModel
+TC25,aws-docs,aws lambda를 생성할때에 runtime source의 AWS-managed runtimes와 Your runtimes는 어떻게 다른가요?,aws-document,,documentation,runtime|런타임
+TC26,aws-docs,agentcore runtime에서 JWT Token으로 인증하도록 하면 oauth 방식으로 인증할수 있나요?,aws-document,,documentation,JWT
+TC27,web-search,aws re:Invent 2026에 새로 나온 서비스는?,tavily,,tavily|search,re:Invent
+TC28,web-search,LG에너지솔루션이 사이버 공격을 받았다고 하는데 국내외로 검색해보세요.,tavily,,tavily|search,LG
+TC29,web-search,amazon의 strands decider에 대해 조사하세요.,tavily,,tavily|search,decider|Decider
+TC30,web-search,langgraph framework에서 근래 4개월간 변경된 주요한 개선사항을 정리하세요,tavily,,tavily|search|get_markdown|get_raw_text|get_rendered_html|fetch,LangGraph|langgraph
+TC31,web-search,Kong Gateway는 무엇인가요? LiteLLM과 어떤 차이가 있나요?,tavily,,,LiteLLM
+TC32,web-search,인천공항 제1터미널 식당에 대해 알아봐줘. 출국심사하고 점심먹으려고함,tavily,,tavily|search,터미널
+TC33,web-search,databricks의 aws와 azure architecture의 형태와 차이점을 알려주세요.,tavily,,,Azure
+TC34,web-search,claude의 artifact/design 은 어떤 기능인가요?,tavily,,tavily|search|get_markdown|get_raw_text|get_rendered_html|fetch,artifact|아티팩트
+TC35,url,https://openai.com/index/animating-worlds/ 정리해줘,tavily,,get_markdown|get_raw_text|get_rendered_html|fetch,
+TC36,url,https://www.anthropic.com/research/ai-changing-ai-research 정리해줘,tavily,,get_markdown|get_raw_text|get_rendered_html|fetch,
+TC37,url,https://strandsagents.com/blog/introducing-strands-decider-v2/ 을 정리해주세요.,tavily,,get_markdown|get_raw_text|get_rendered_html|fetch,decider|Decider
+TC38,url,https://github.com/kyopark2014/ML-Algorithms/blob/main/classification.md 요약해줘,tavily,,get_markdown|get_raw_text|get_rendered_html|fetch,분류|classification
+TC39,url,https://github.com/kyopark2014/agentic-work/blob/main/skills-over-mcp.md 를 정리하세요,tavily,,get_markdown|get_raw_text|get_rendered_html|fetch,MCP
+TC40,url,https://claude.com/ko/resources/articles/auto-model-router 정리해주세요,tavily,,get_markdown|get_raw_text|get_rendered_html|fetch,모델|model
+TC41,url,https://aws.amazon.com/ko/blogs/aws/aws-builds-for-more-ambitious-agents/ 정리하세요,tavily,,get_markdown|get_raw_text|get_rendered_html|fetch,agent|에이전트
+TC42,url,https://www.marktechpost.com/2026/12/28/what-is-a-decision-model/?amp=1 정리하세요,tavily,,get_markdown|get_raw_text|get_rendered_html|fetch,decision|결정
+TC43,url,https://mashable.com/tech/tech-trends-to-expect-ces-2027 정리하세요,tavily,,get_markdown|get_raw_text|get_rendered_html|fetch,CES
+TC44,url,https://www.businessinsider.com/bill-gates-warns-ai-nightmare-scenario-rising-cyberattacks-2026-12 설명하세요,tavily,,get_markdown|get_raw_text|get_rendered_html|fetch,Gates|게이츠
+TC45,youtube,https://www.youtube.com/watch?v=AoADQZNlbdQ 을 정리하세요.,youtube-advisor,,transcript|get_markdown|get_raw_text|get_rendered_html|fetch,
+TC46,youtube,https://youtu.be/2esNdX4-djY 정리해줘,youtube-advisor,,transcript|get_markdown|get_raw_text|get_rendered_html|fetch,
+TC47,skill,socratic tutor를 이용해 oauth 2.1에 대해 이해하고 싶어요.,,socratic-tutor,get_skill_instructions,
+TC48,skill,last30days로 agent skill 조사해줘,tavily,last30days,last30days|get_skill_instructions,skill|스킬
+TC49,tool-use,지금 현재 시각을 알려주세요.,,,get_current_time|execute_code|bash,
+TC50,tool-use,1부터 1000까지의 소수의 개수를 코드를 실행해서 확인하세요.,,,execute_code|bash,168

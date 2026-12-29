@@ -215,16 +215,84 @@ client.start_recommendation(
 
 ### agentic-work 실행 결과 (2026-12-29)
 
-**System prompt:** `SKILL_SYSTEM_PROMPT`, `SKILL_USAGE_GUIDE`, memory 지침, tool search 안내(1,637자)를 넣고, 위 batch evaluation과 `Builtin.Helpfulness`로 실행했습니다.
+System prompt와 tool description을 대상으로 7건을 실행해 3건이 성공하고 4건이 실패했습니다. 제안은 설정에 자동으로 적용되지 않으므로, 검토한 뒤 선별해 코드에 반영했습니다.
 
-| 제안 | 처리 |
-| --- | --- |
-| 단순 인사에서도 `recall_memory`를 먼저 호출 | 반영. Memory 설정이 꺼진 경우를 위해 `MEMORY_RECALL_GUIDANCE`에만 넣음 |
-| 파일 쓰기·외부 전송·삭제 전에 승인 받기 | 제외. Gmail·Calendar의 "확인 없이 실행" 지침과 충돌 |
-| 번역 결과에 한국어 설명 추가, 링크의 `Expires` 값 숨기기 | 제외. Insights에서 확인된 문제가 아님 |
+| 유형 | 대상 | 결과 |
+| --- | --- | --- |
+| System prompt | 고정 부분 1,637자 | 성공 |
+| Tool description | [web_fetch_tools.py](./runtime_agent/langgraph/web_fetch_tools.py) 4개 | 성공 |
+| Tool description | `recall_memory` ([memory_tool.py](./runtime_agent/langgraph/memory_tool.py)) | 성공 |
+| Tool description | 코드에 정의한 tool 17개 전체 | 실패: prompt attack protection이 차단 |
+| Tool description | `get_skill_instructions` | 실패: prompt attack protection이 차단 |
+| Tool description | Ops Agent 3개 | 실패: `start_ops_investigation`, `get_ops_investigation`이 sampling된 trace에 없음 |
+| Tool description | [langgraph_agent.py](./runtime_agent/langgraph/langgraph_agent.py) 8개 | 실패: `grep`, `view_image`가 sampling된 trace에 없음 |
 
-Tool description 결과는 [적용 검토](#agentic-work-적용-검토)에 있습니다.
+### System prompt 제안
 
+`SKILL_SYSTEM_PROMPT`, `SKILL_USAGE_GUIDE`, memory 지침, tool search 안내를 넣고, batch evaluation과 `Builtin.Helpfulness`로 실행했습니다.
+
+| 제안 | 제안 근거 | 처리 | 리뷰 |
+| --- | --- | --- | --- |
+| 모든 질문(단순 인사 포함)에서 `recall_memory`를 먼저 호출 | 점수가 가장 낮은 trace(0.75)는 호출하지 않았고, 가장 높은 trace(0.915)는 시작하자마자 호출 | 반영. Memory 설정이 꺼진 경우를 위해 `MEMORY_RECALL_GUIDANCE`에만 넣음 | **재검토 필요.** 모든 요청에 호출이 하나 늘고, 근거는 trace 몇 건의 점수 차이입니다. |
+| 파일 쓰기·외부 전송·삭제 전에 승인 받기 | 설명에 구체적인 실패 사례가 없음 | 제외 | Gmail·Calendar의 "확인 없이 실행" 지침과 충돌합니다. |
+| 번역 결과에 한국어 설명 추가 | 영어로만 번역한 trace 1건 | 제외 | 근거가 적습니다. |
+| 링크의 `Expires` 값 숨기기 | 유효시간을 안내한 trace 1건 | 제외 | Insights에서 확인된 문제가 아닙니다. |
+
+`recall_memory` 제안의 문장은 다음과 같습니다.
+
+```text
+사용자 입력을 받으면 즉시 recall_memory(action="retrieve", query=<사용자 질문>)를 호출하여 사용자 맥락을 확인한다.
+```
+
+### Tool description 제안
+
+| Tool | 제안 | 처리 | 리뷰 |
+| --- | --- | --- | --- |
+| `get_markdown` | 웹 읽기의 기본 도구로 쓰고, 검색으로 URL을 찾은 뒤 본문이 필요할 때 사용 | 반영 | 검색 후 본문을 읽는 순서가 명확해집니다. |
+| `get_markdown_summary` | URL을 읽거나 요약할 때 검색이나 코드 실행보다 먼저 사용 | 반영. `get_markdown`도 함께 안내 | 도구 이름만으로 URL 읽기 용도를 알기 어려워 필요한 설명입니다. |
+| `get_raw_text` | JSON, XML, CSV 같은 원문 파일에 사용하고 HTML은 `get_rendered_html` 사용 | 수정해 반영. HTML은 `get_markdown` 계열로 안내 | 본문 읽기는 Markdown 도구가 알맞습니다. |
+| `get_rendered_html` | bot 차단 등으로 빈 결과가 올 수 있음. 웹 검색을 함께 사용 | 앞 부분만 반영 | 검색 병행은 호출 수를 늘립니다. |
+| `recall_memory` | 사용자 언어로 여러 키워드 검색, 빈 결과면 재호출하지 않음. 다른 도구와 함께 선제적으로 호출 | 선제 호출을 빼고 반영 | 선제 호출은 호출 수를 늘립니다. |
+
+제안의 설명(`explanation`)은 일부 trace만 분석한 결과입니다. `get_markdown_summary`가 한 번도 호출되지 않았다고 설명했지만, 최근 7일에 65회 호출됐습니다. 근거는 실제 trace와 대조해야 합니다.
+
+### 테스트 케이스 검토 (2026-12-30)
+
+DynamoDB의 과거 질문을 바탕으로 [50개 케이스](./evaluation_tests/testcases.csv)를 만들고 [run_tests.py](./evaluation_tests/run_tests.py)로 배포된 runtime(version 162)을 호출했습니다. 모델은 Claude 5.5 Haiku, 사용자는 테스트 전용 `eval-test`이고 memory는 껐습니다.
+
+통과 기준은 응답 여부, 기대한 tool 호출, 기대 키워드입니다. **답변 품질 평가는 아닙니다.**
+
+```bash
+cd evaluation_tests
+python3 make_cases.py   # testcases.csv 생성
+python3 run_tests.py    # results.csv 생성
+```
+
+| 분류 | 케이스 | 첫 실행 통과 | AWS 문서 케이스 수정 후 |
+| --- | --- | --- | --- |
+| 일반 대화 | 9 | 9 | 9 |
+| 날씨 | 4 | 4 | 4 |
+| AWS 문서 | 13 | 0 | 13 |
+| 웹 검색 | 8 | 7 | 7 |
+| URL 요약 | 10 | 10 | 10 |
+| YouTube | 2 | 2 | 2 |
+| Skill | 2 | 2 | 2 |
+| Tool 사용 | 2 | 1 | 1 |
+| 합계 | 50 | 35 | 48 |
+
+| 실패 | 원인 | 판단 |
+| --- | --- | --- |
+| AWS 문서 13건 | 케이스에 MCP 서버 이름을 `aws documentation`으로 적었습니다. runtime이 인식하는 이름은 `aws-document`입니다. | 케이스 오류. 이름을 고쳐 13건만 다시 실행해 모두 통과 |
+| TC34 (Claude artifact 설명) | 검색하지 않고 모델 지식으로 답변 | 최신 기능 질문에 검색하지 않은 점은 확인 대상 |
+| TC49 (현재 시각) | tool 호출 없이 시각을 답변 | 답변에 시각이 포함됐으므로 기대 tool 조건이 지나쳤을 가능성 |
+
+`aws documentation`은 이전 이름이며, 2026-12-30에 조회한 DynamoDB의 task 303개에 저장돼 있습니다(`aws-document`는 4개). 현재 코드에서 이 이름을 `aws-document`로 바꾸는 처리는 찾지 못했습니다. 이런 task를 다시 사용하면 AWS 문서 tool 없이 답할 수 있으므로, 화면에서 선택값이 어떻게 전달되는지 확인이 필요합니다.
+
+#### Recommendation 반영 내용과의 관계
+
+- URL 요약 10건은 모두 통과했고 `get_markdown_summary`나 `get_markdown`을 사용했습니다. 반영 전 결과가 없어 설명 변경의 효과라고 판단할 수는 없습니다.
+- Memory를 껐으므로 `recall_memory` 제안의 효과는 확인하지 않았습니다. 켰을 때와 껐을 때의 점수와 지연 시간을 비교해야 합니다.
+- 응답 시간의 중앙값은 약 22초이고, 가장 오래 걸린 케이스는 YouTube 정리(약 650초)입니다.
 
 ### 결과
 
@@ -474,33 +542,6 @@ skill_system_prompt = overrides.get("skill_system_prompt", SKILL_SYSTEM_PROMPT)
 - variant는 runtime session ID로 고정되므로 **사용자 단위**로 배정됩니다. 7일간 session ID가 15개인 수준에서는 유의한 결과를 얻기 어렵습니다.
 - 1단계처럼 `session.id`를 바꾸면 배정 단위(사용자)와 평가 단위(태스크)가 달라집니다. 통계 해석과 variant 귀속을 먼저 확인해야 합니다.
 - 현재 ECS가 runtime을 직접 호출하므로, Gateway의 runtime target을 거치도록 바꿔야 합니다. identity token 검증과 streaming도 다시 확인해야 합니다.
-
-### Tool description recommendation 실행 결과 (2026-12-29)
-
-최근 7일 trace로 코드에 정의된 tool 17개를 대상으로 실행했습니다.
-
-| 대상 | 결과 |
-| --- | --- |
-| 17개 전체 | 실패: prompt attack protection이 차단 |
-| [web_fetch_tools.py](./runtime_agent/langgraph/web_fetch_tools.py) 4개 | 성공 |
-| `recall_memory` ([memory_tool.py](./runtime_agent/langgraph/memory_tool.py)) | 성공 |
-| `get_skill_instructions` | 실패: prompt attack protection이 차단 |
-| Ops Agent 3개 | 실패: `start_ops_investigation`, `get_ops_investigation`이 sampling된 trace에 없음 |
-| [langgraph_agent.py](./runtime_agent/langgraph/langgraph_agent.py) 8개 | 실패: `grep`, `view_image`가 sampling된 trace에 없음 |
-
-반영한 내용:
-
-| Tool | 추가한 설명 |
-| --- | --- |
-| `get_markdown` | 웹 검색으로 URL을 찾은 뒤 전체 내용이 필요할 때 사용 |
-| `get_markdown_summary` | 사용자가 URL을 주면 검색이나 코드 실행 대신 `get_markdown` 계열 사용 |
-| `get_raw_text` | HTML 페이지에는 `get_markdown` 계열 사용 |
-| `get_rendered_html` | bot 차단 등으로 빈 결과가 올 수 있음 |
-| `recall_memory` | 사용자 언어로 여러 키워드 검색, 결과가 없으면 다시 호출하지 않음 |
-
-제안 중 "web search를 함께 호출"과 "memory를 선제적으로 호출"은 호출 수를 늘릴 수 있어 제외했습니다.
-
-분석은 일부 trace만 봅니다. 최근 7일에 65회 호출된 `get_markdown_summary`를 호출된 적이 없다고 설명했으므로, 결과의 근거는 실제 trace와 대조해야 합니다.
 
 ### 판단
 

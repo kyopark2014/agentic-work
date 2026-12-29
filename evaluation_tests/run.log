@@ -1,0 +1,60 @@
+TC01 PASS 4.6s tools=0 
+TC02 PASS 8.3s tools=0 
+TC03 PASS 8.9s tools=0 
+TC04 PASS 15.5s tools=0 
+TC05 PASS 15.6s tools=0 
+TC07 PASS 16.3s tools=0 
+TC06 PASS 19.0s tools=0 
+TC09 PASS 12.1s tools=0 
+TC08 PASS 20.9s tools=1 
+TC10 PASS 25.4s tools=2 
+TC11 PASS 26.4s tools=2 
+TC12 PASS 29.2s tools=3 
+TC15 FAIL 12.0s tools=0 expected_tool_not_used
+TC14 FAIL 25.3s tools=0 expected_tool_not_used
+TC16 FAIL 15.5s tools=0 expected_tool_not_used
+TC17 FAIL 11.2s tools=1 expected_tool_not_used
+TC13 PASS 47.2s tools=5 
+TC21 FAIL 9.0s tools=0 expected_tool_not_used
+TC18 FAIL 17.6s tools=2 expected_tool_not_used
+TC19 FAIL 19.0s tools=4 expected_tool_not_used
+TC22 FAIL 12.0s tools=2 expected_tool_not_used
+TC20 FAIL 30.9s tools=11 expected_tool_not_used
+TC23 FAIL 14.4s tools=0 expected_tool_not_used
+TC24 FAIL 18.6s tools=0 expected_tool_not_used
+TC25 FAIL 10.0s tools=0 expected_tool_not_used
+TC26 FAIL 12.3s tools=0 expected_tool_not_used
+TC27 PASS 25.2s tools=2 
+TC28 PASS 28.3s tools=4 
+TC29 PASS 32.1s tools=4 
+TC31 PASS 15.5s tools=0 
+TC34 FAIL 13.7s tools=0 expected_tool_not_used
+TC30 PASS 43.1s tools=11 
+TC32 PASS 22.4s tools=2 
+TC33 PASS 23.8s tools=0 
+TC35 PASS 17.8s tools=1 
+TC36 PASS 17.4s tools=1 
+TC37 PASS 17.1s tools=1 
+TC38 PASS 14.3s tools=1 
+TC40 PASS 17.1s tools=1 
+TC41 PASS 19.1s tools=1 
+TC42 PASS 18.6s tools=1 
+TC39 PASS 34.5s tools=3 
+TC43 PASS 18.6s tools=1 
+TC44 PASS 16.0s tools=2 
+TC47 PASS 10.7s tools=1 
+TC49 FAIL 6.5s tools=0 expected_tool_not_used
+TC45 PASS 46.2s tools=2 
+TC50 PASS 22.4s tools=1 
+TC48 PASS 251.6s tools=24 
+TC46 PASS 650.5s tools=10 
+
+passed 35/50 -> /Users/ksdyb/Documents/src/agentic-work/evaluation_tests/results.csv
+  chat: 9/9
+  weather: 4/4
+  aws-docs: 0/13
+  web-search: 7/8
+  url: 10/10
+  youtube: 2/2
+  skill: 2/2
+  tool-use: 1/2
