@@ -11,6 +11,7 @@ import boto3
 from botocore.exceptions import ClientError
 
 DEFAULT_EVALUATORS = [
+    "Builtin.FailureAnalysis",
     "Builtin.Helpfulness",
     "Builtin.GoalSuccessRate",
     "Builtin.ToolSelectionAccuracy",

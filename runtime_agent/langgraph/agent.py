@@ -6,6 +6,7 @@ import traceback
 import chat
 import utils
 import runtime_identity
+from trace_session import set_trace_session_id
 try:
     from application import run_cancel
 except ImportError:
@@ -245,6 +246,7 @@ async def agent_langgraph(payload):
     if not runtime_session_id:
         runtime_session_id = chat._runtime_session_id()
     logger.info(f"runtime_session_id: {runtime_session_id}")
+    set_trace_session_id(runtime_session_id)
     chat.set_checkpoint_session_id(runtime_session_id)
     if runtime_session_id:
         run_cancel.clear(runtime_session_id)
