@@ -305,23 +305,10 @@ export const api = {
       method: "PATCH",
       body: JSON.stringify(body),
     }),
-  getGoogleDriveStatus: () =>
-    request<GoogleDriveStatus>("/api/session/google-drive"),
-  connectGoogleDrive: (body: {
-    access_token: string;
-    expires_in?: number;
-    scope?: string;
-    token_type?: string;
-  }) =>
-    request<GoogleDriveStatus>("/api/session/google-drive", {
-      method: "POST",
-      body: JSON.stringify(body),
-    }),
-  disconnectGoogleDrive: () =>
-    request<void>("/api/session/google-drive", { method: "DELETE" }),
-  getGoogleGmailStatus: () =>
-    request<GoogleDriveStatus>("/api/session/google-gmail"),
-  connectGoogleGmail: (body: {
+  getGoogleStatus: (slug: string) =>
+    request<GoogleDriveStatus>(`/api/session/${slug}`),
+  /** Stores the shared Google token (Gmail, Calendar, Drive). */
+  connectGoogle: (body: {
     access_token: string;
     expires_in?: number;
     scope?: string;
@@ -331,25 +318,12 @@ export const api = {
       method: "POST",
       body: JSON.stringify(body),
     }),
-  getGoogleCalendarStatus: () =>
-    request<GoogleDriveStatus>("/api/session/google-calendar"),
-  connectGoogleCalendar: (body: {
-    access_token: string;
-    expires_in?: number;
-    scope?: string;
-    token_type?: string;
-  }) =>
-    request<GoogleDriveStatus>("/api/session/google-calendar", {
-      method: "POST",
-      body: JSON.stringify(body),
-    }),
-  disconnectGoogleCalendar: () =>
-    request<void>("/api/session/google-calendar", { method: "DELETE" }),
-  /** Consent URL for the server-side Google OAuth flow ("google-gmail" | "google-drive"). */
+  /** Clears the shared Google token for every service. */
+  disconnectGoogle: () =>
+    request<void>("/api/session/google-gmail", { method: "DELETE" }),
+  /** Consent URL for the server-side Google OAuth flow. */
   getGoogleAuthorizeUrl: (slug: string) =>
     request<{ url: string }>(`/api/session/${slug}/authorize`),
-  disconnectGoogleGmail: () =>
-    request<void>("/api/session/google-gmail", { method: "DELETE" }),
   getNotionStatus: () => request<NotionStatus>("/api/session/notion"),
   getOAuthMcpAuthorizeUrl: (provider: "notion", write = false) =>
     request<{ url: string; manual?: boolean }>(

@@ -64,11 +64,3 @@ def test_calendar_scopes_and_selection():
     assert c.PROVIDER.name == "google_calendar"
     assert c.mcp_selected(["gcalendar"]) and c.mcp_selected(["calendar"]) and c.mcp_selected(["Google-Calendar"])
     assert not c.mcp_selected(["gmail", "drive"])
-
-
-def test_calendar_token_key_is_separate_from_gmail_and_drive():
-    from application import google_calendar_auth as c
-    from application import google_drive_auth as d
-    from application import google_gmail_auth as m
-
-    assert len({c.PROVIDER.name, d.PROVIDER.name, m.PROVIDER.name}) == 3

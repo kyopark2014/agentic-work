@@ -4,8 +4,9 @@ The browser-only GSI token client yields a ~1h access token that nothing can ren
 This module runs the authorization-code flow on the server instead, so a refresh
 token is stored and access tokens are renewed transparently (``get_access_token``).
 
-It is shared by the Gmail and Drive MCP integrations. Each is described by a
-:class:`GoogleProvider` (name, scopes, token provider key). Tokens live in the DynamoDB
+Gmail, Calendar and Drive share a single grant: any connect requests every service's
+scopes and stores one token per user (see :class:`SharedGoogleService`). Services are
+described by a :class:`GoogleProvider` (name, scopes). Tokens live in the DynamoDB
 table of ``oauth_token_store``; the AgentCore Runtime only ever sees the short-lived
 access token via the invoke payload (it can read neither the table nor the secret).
 
@@ -49,6 +50,27 @@ PENDING_TTL_SECONDS = 600
 HTTP_TIMEOUT = 20
 # Always ask for the email scope so the callback can prove whose mailbox this is.
 IDENTITY_SCOPES = ("openid", "email")
+
+_SCOPE = "https://www.googleapis.com/auth/"
+GMAIL_SCOPES = tuple(_SCOPE + s for s in ("gmail.readonly", "gmail.compose", "gmail.modify"))
+CALENDAR_SCOPES = tuple(
+    _SCOPE + s
+    for s in (
+        "calendar.calendarlist.readonly",
+        "calendar.events.freebusy",
+        "calendar.events.readonly",
+        "calendar.events",
+    )
+)
+DRIVE_SCOPES = tuple(_SCOPE + s for s in ("drive.readonly", "drive.file"))
+# Keyed by the per-service token keys used before the shared grant existed.
+SERVICE_SCOPES: dict[str, tuple[str, ...]] = {
+    "google_gmail": GMAIL_SCOPES,
+    "google_calendar": CALENDAR_SCOPES,
+    "google_drive": DRIVE_SCOPES,
+}
+SHARED_SCOPES = GMAIL_SCOPES + CALENDAR_SCOPES + DRIVE_SCOPES
+NO_SCOPE_MESSAGE = "허용된 Google 권한이 없습니다. 사용할 서비스의 권한을 모두 선택하세요."
 
 
 @dataclass(frozen=True)
@@ -315,7 +337,7 @@ class GoogleOAuth:
                     user_id,
                 )
                 raise ValueError("로그인한 계정과 같은 Google 계정으로 연결하세요.")
-        self.save_access_token(
+        self.save_grant(
             user_id,
             token.get("access_token") or "",
             expires_in=token.get("expires_in"),
@@ -324,6 +346,10 @@ class GoogleOAuth:
             refresh_token=token.get("refresh_token"),
         )
         return user_id
+
+    def save_grant(self, user_id: str, access_token: str, **kwargs: Any) -> None:
+        """Store a token the user just consented to (as opposed to a refresh)."""
+        self.save_access_token(user_id, access_token, **kwargs)
 
     # ------------------------------------------------------------ read side
     @staticmethod
@@ -419,3 +445,116 @@ class GoogleOAuth:
             return False
         names = {str(s).strip().lower() for s in mcp_servers if str(s).strip()}
         return bool(names & self.p.selected_names)
+
+
+# ------------------------------------------------------- one grant, three services
+def covers(granted: str | None, scopes: tuple[str, ...]) -> bool:
+    """True when the space-separated granted scopes include all of ``scopes``."""
+    return set(scopes) <= set((granted or "").split())
+
+
+class _SharedGoogleOAuth(GoogleOAuth):
+    """Requests every service's scopes in one consent and stores a single token."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            GoogleProvider(
+                name="google_workspace",
+                label="Google",
+                scopes=SHARED_SCOPES,
+                selected_names=frozenset(),
+            )
+        )
+
+    def save_grant(self, user_id: str, access_token: str, **kwargs: Any) -> None:
+        # OAuth 2.0 lets the server omit `scope` only when it equals the request.
+        granted = (kwargs.get("scope") or "").strip() or self.scope_string
+        covered = [name for name, scopes in SERVICE_SCOPES.items() if covers(granted, scopes)]
+        if not covered:
+            raise ValueError(NO_SCOPE_MESSAGE)
+        previous = self._read(user_id) or {}
+        if not (kwargs.get("refresh_token") or "").strip() and (
+            previous.get("refresh_token") or ""
+        ).strip():
+            kept = tuple(s for s in SHARED_SCOPES if covers(previous.get("scope"), (s,)))
+            if not covers(granted, kept):
+                # A narrower browser token must not replace a renewable, broader grant.
+                return
+        super().save_grant(user_id, access_token, **{**kwargs, "scope": granted})
+        # The shared grant supersedes earlier per-service connections. A browser
+        # token (no refresh token) does not evict a renewable legacy connection.
+        renewable = bool(((self._read(user_id) or {}).get("refresh_token") or "").strip())
+        for name in covered:
+            try:
+                legacy = oauth_token_store.get(user_id, name)
+                if legacy and (renewable or not (legacy.get("refresh_token") or "").strip()):
+                    oauth_token_store.delete(user_id, name)
+            except Exception as e:
+                logger.warning("Failed to drop legacy %s token for %s: %s", name, user_id, e)
+
+
+shared_oauth = _SharedGoogleOAuth()
+
+
+class SharedGoogleService:
+    """One service's view of the shared grant, with the :class:`GoogleOAuth` API.
+
+    The service counts as connected when the user granted all of its scopes (Google's
+    consent screen lets them untick some). A per-service token stored before the
+    shared grant keeps working for that service until a new grant covers it.
+    Connecting or disconnecting through any service applies to all of them.
+    """
+
+    is_token_fresh = staticmethod(GoogleOAuth.is_token_fresh)
+
+    def __init__(self, provider: GoogleProvider):
+        self.p = provider
+        self._legacy = GoogleOAuth(provider)
+        self.mcp_selected = self._legacy.mcp_selected
+
+    @property
+    def scope_string(self) -> str:
+        return shared_oauth.scope_string
+
+    def start(self, user_id: str, redirect_uri: str) -> str:
+        return shared_oauth.start(user_id, redirect_uri)
+
+    def finish(self, state: str, code: str) -> str:
+        return shared_oauth.finish(state, code)
+
+    def save_access_token(self, user_id: str, access_token: str, **kwargs: Any) -> None:
+        # Without a known scope list, credit only the service it was posted for.
+        kwargs["scope"] = (kwargs.get("scope") or "").strip() or " ".join(self.p.scopes)
+        shared_oauth.save_grant(user_id, access_token, **kwargs)
+
+    def clear_token(self, user_id: str) -> None:
+        shared_oauth.clear_token(user_id)
+        for name in SERVICE_SCOPES:
+            try:
+                oauth_token_store.delete(user_id, name)
+            except Exception as e:
+                logger.warning("Failed to clear legacy %s token for %s: %s", name, user_id, e)
+
+    def _source(self, user_id: str | None) -> GoogleOAuth:
+        uid = str(user_id or "").strip()
+        if not uid:
+            return self._legacy
+        record = shared_oauth._read(uid)
+        if not record or not covers(record.get("scope"), self.p.scopes):
+            return self._legacy
+        if not (record.get("refresh_token") or "").strip():
+            legacy = self._legacy._read(uid)
+            if legacy and (legacy.get("refresh_token") or "").strip():
+                return self._legacy
+        return shared_oauth
+
+    def get_access_token(
+        self, user_id: str | None, *, allow_expired: bool = False
+    ) -> Optional[str]:
+        return self._source(user_id).get_access_token(user_id, allow_expired=allow_expired)
+
+    def status_for_user(self, user_id: str | None) -> dict[str, Any]:
+        status = self._source(user_id).status_for_user(user_id)
+        # `scopes` is what a connect requests: the whole shared set.
+        status["scopes"] = list(SHARED_SCOPES)
+        return status

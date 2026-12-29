@@ -62,3 +62,21 @@ def test_gmail_scopes_and_selection():
     assert any(s.endswith("gmail.modify") for s in g.GMAIL_SCOPES)
     assert any(s.endswith("gmail.compose") for s in g.GMAIL_SCOPES)
     assert g.mcp_selected(["gmail"]) and not g.mcp_selected(["drive"])
+
+
+def test_route_trusts_google_reported_scopes(client, monkeypatch):
+    from application import google_gmail_auth
+
+    seen = {}
+    monkeypatch.setattr(
+        r, "verify_google_access_token",
+        lambda t, cid: {"email": "alice@x.com", "scope": "openid real"},
+    )
+
+    def save(uid, tok, **kw):
+        seen.update(kw)
+        raise ValueError("no scope")
+
+    monkeypatch.setattr(google_gmail_auth, "save_access_token", save)
+    res = client.post("/api/session/google-gmail", json={"access_token": "t", "scope": "claimed"})
+    assert res.status_code == 400 and seen["scope"] == "openid real"

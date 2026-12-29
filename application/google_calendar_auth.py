@@ -1,25 +1,20 @@
-"""Per-user Google Calendar OAuth tokens for the Calendar MCP.
+"""Google Calendar view of the shared per-user Google OAuth grant.
 
-The flow itself (authorization code + PKCE, refresh tokens) lives in ``google_oauth``;
-this module supplies the Calendar provider settings and keeps the public function API used
-by the routes and runtime_mode. Tokens are stored in the DynamoDB table of
-``oauth_token_store`` (provider ``google_calendar``). The AgentCore Runtime receives the
-short-lived access token via the invoke payload; it cannot read the table or the secret.
+Gmail, Calendar and Drive share one consent and one token (``oauth_token_store``
+provider ``google_workspace``); the flow lives in ``google_oauth``. This module keeps
+the public function API used by the routes and runtime_mode. A connection made before
+the shared grant (provider ``google_calendar``) keeps working for Google Calendar. The AgentCore
+Runtime receives the short-lived access token via the invoke payload; it cannot read
+the table or the secret.
 """
 
 from __future__ import annotations
 
 try:
-    from application.google_oauth import GoogleOAuth, GoogleProvider
+    from application.google_oauth import CALENDAR_SCOPES, GoogleProvider, SharedGoogleService
 except ImportError:  # flat layout
-    from google_oauth import GoogleOAuth, GoogleProvider  # type: ignore
+    from google_oauth import CALENDAR_SCOPES, GoogleProvider, SharedGoogleService  # type: ignore
 
-CALENDAR_SCOPES = (
-    "https://www.googleapis.com/auth/calendar.calendarlist.readonly",
-    "https://www.googleapis.com/auth/calendar.events.freebusy",
-    "https://www.googleapis.com/auth/calendar.events.readonly",
-    "https://www.googleapis.com/auth/calendar.events",
-)
 CALENDAR_SCOPE_STRING = " ".join(CALENDAR_SCOPES)
 
 PROVIDER = GoogleProvider(
@@ -30,7 +25,7 @@ PROVIDER = GoogleProvider(
         {"gcalendar", "calendar", "google-calendar", "google calendar", "google_calendar"}
     ),
 )
-oauth = GoogleOAuth(PROVIDER)
+oauth = SharedGoogleService(PROVIDER)
 
 start = oauth.start
 finish = oauth.finish

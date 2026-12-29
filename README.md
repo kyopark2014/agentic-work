@@ -2839,7 +2839,7 @@ https://{region}.console.aws.amazon.com/cloudwatch/home?region={region}#dashboar
 
 ## Google Drive 연결
 
-Google의 원격 Drive MCP(`https://drivemcp.googleapis.com/mcp/v1`)를 Streamable HTTP로 연결합니다. 웹 UI에서 사용자별 Google OAuth access token을 받은 뒤, AgentCore Runtime invoke payload의 `google_drive_access_token`으로 전달합니다. 상세 메모는 [google-drive-mcp.md](./google-drive-mcp.md)를 참고하세요.
+Google의 원격 Drive MCP(`https://drivemcp.googleapis.com/mcp/v1`)를 Streamable HTTP로 연결합니다. 웹 UI에서 사용자별 Google OAuth access token을 받은 뒤, AgentCore Runtime invoke payload의 `google_drive_access_token`으로 전달합니다. 상세 메모는 [google-drive-mcp.md](./google-drive-mcp.md)를 참고하세요. Gmail·Calendar·Drive는 **Google 연결 하나**를 공유합니다. 자세한 내용은 [Google 통합 연결](./gmail-mcp.md#google-통합-연결)을 참고하세요. 한 번 동의하면 세 서비스를 모두 쓸 수 있습니다.
 
 ### 1. Google Cloud 사전 설정
 
@@ -2859,9 +2859,9 @@ Google의 원격 Drive MCP(`https://drivemcp.googleapis.com/mcp/v1`)를 Streamab
 ### 2. 웹 UI에서 연결
 
 1. 로그인 후 Sidebar → **MCP** → **`gdrive` 체크**
-2. 상태가 “연결됨”이 아니면 **Drive 연결** 클릭 → Google 권한 동의 완료  
+2. 상태가 “연결됨”이 아니면 **Google 연결** 클릭 → Google 권한 동의 완료  
    (`Popup window closed`가 나오면 팝업을 닫지 말고 동의를 끝까지 완료하세요.)
-3. MCP 패널에 **「Google Drive 연결됨」**이 보이는지 확인
+3. MCP 패널에 **「Drive MCP 연결됨」**이 보이는지 확인
 4. 채팅에서 Drive 관련 요청 (예: “드라이브 최근 파일 목록 보여줘”)
 
 토큰은 약 1시간 후 만료됩니다. 만료 시 **다시 연결**하거나, `gdrive`가 선택된 채팅 전송 시 브라우저가 silent refresh를 시도합니다.
@@ -2894,7 +2894,7 @@ Web UI (GSI token client + Drive scopes)
 | [application/runtime_mode.py](./application/runtime_mode.py) | invoke 시 토큰 주입 |
 | [runtime_agent/langgraph/mcp_config.py](./runtime_agent/langgraph/mcp_config.py) | `gdrive` MCP 정의 |
 | [runtime_agent/langgraph/google_drive_bearer_auth.py](./runtime_agent/langgraph/google_drive_bearer_auth.py) | 요청마다 Bearer 주입 |
-| [application/web/src/googleDriveAuth.ts](./application/web/src/googleDriveAuth.ts) | GSI Drive 권한 요청 |
+| [application/web/src/googleAuth.ts](./application/web/src/googleAuth.ts) | Gmail·Calendar·Drive 공용 Google 연결 |
 
 ### 6. 문제 해결
 
@@ -2903,7 +2903,7 @@ Web UI (GSI token client + Drive scopes)
 | `403 access_denied` (인증 절차 미완료 / 테스터만 가능) | OAuth consent가 Testing이고 계정이 테스터 아님 | GCP → OAuth 동의 화면 → Test users에 계정 추가 |
 | UI는 “연결됨”인데 에이전트가 Drive 도구 없다고 함 | Runtime에서 Drive MCP 로드 실패, 또는 같은 session에 실패 결과가 캐시됨 | CloudWatch에서 `Failed to load MCP server 'drive'` 확인 후 **새 task**로 재시도 |
 | `drivemcp.googleapis.com` → **403 Forbidden** | Drive MCP API 미활성화, 또는 OAuth 클라이언트에 AI agent 미설정, 스코프 부족 | API 활성화 + “Use this client for an AI-powered agent” + 스코프 확인 후 **다시 연결** |
-| payload에 `gdrive` 없음 / `google_drive_access_token` 빈 문자열 | MCP에서 `gdrive` 미선택 또는 토큰 미연결 | Sidebar에서 `gdrive` 체크 + Drive 연결 |
+| payload에 `gdrive` 없음 / `google_drive_access_token` 빈 문자열 | MCP에서 `gdrive` 미선택 또는 토큰 미연결 | Sidebar에서 `gdrive` 체크 + Google 연결 |
 | `Popup window closed` | OAuth 팝업을 닫아 재인증 중단 | **다시 연결** 후 팝업에서 동의 완료 |
 
 AgentCore Runtime 로그 예:
@@ -2939,11 +2939,11 @@ https://www.googleapis.com/auth/gmail.modify
 ```
 
 2. OAuth 클라이언트에서 "AI 기반 에이전트에 이 클라이언트 사용"을 선택합니다 (Drive에서 이미 했다면 생략).
-3. Sidebar → **MCP** → `gmail`을 체크하고 **Gmail 연결**에서 로그인한 계정으로 동의합니다.
+3. Sidebar → **MCP** → `gmail`을 체크하고 **Google 연결**에서 로그인한 계정으로 동의합니다. 이미 통합 연결을 했다면 생략됩니다.
 
 ### 7. 제한
 
-- refresh token / client secret 기반 서버 갱신은 아직 없습니다. GSI access token + UI 재연결에 의존합니다.
+- 서버 OAuth로 연결하면 refresh token으로 자동 갱신됩니다. 서버가 client secret을 읽지 못할 때만 GSI access token을 사용합니다.
 - AgentCore Runtime은 앱 디스크의 토큰 파일을 읽지 않으므로, 매 invoke payload로 토큰을 전달합니다.
 - OAuth 클라이언트에 AI agent 설정이 없으면 Google이 MCP 요청을 거절할 수 있습니다.
 - Drive MCP 로드에 한 번 실패하면 동일 `runtimeSessionId`에서는 캐시된 도구 목록을 재사용할 수 있으므로, 설정 수정 후에는 **새 task**에서 확인하는 것이 안전합니다.

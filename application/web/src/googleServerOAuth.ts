@@ -1,7 +1,7 @@
 import { api, type GoogleDriveStatus } from "./api";
 
 /**
- * Server-side Google OAuth for an MCP (Gmail / Drive).
+ * Server-side Google OAuth shared by Gmail, Calendar and Drive.
  *
  * The server runs the authorization-code flow and stores a refresh token, so the
  * connection renews itself. The popup is opened synchronously (popup blockers) and

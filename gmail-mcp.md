@@ -13,12 +13,23 @@ agentic-work는 Google의 원격 Gmail MCP(`https://gmailmcp.googleapis.com/mcp/
 | 발신 정책 | **사용자 확인 없이 즉시 발신 가능** | 요청에 따른 정책. 시스템 프롬프트에서 별도 확인 단계를 요구하지 않음 |
 | 토큰 갱신 | **서버 OAuth + refresh token 자동 갱신** | 브라우저 토큰은 1시간 뒤 만료되고 실행 중에는 갱신할 수 없어, 서버가 인가 코드 흐름으로 refresh token을 받아 보관하고 만료 10분 전부터 자동 갱신 |
 
+### Google 통합 연결
+
+Gmail, Google Calendar, Google Drive는 동의 한 번과 토큰 하나를 공유합니다.
+
+- 어느 서비스에서 연결을 시작해도 세 서비스의 스코프를 모두 요청하고, 토큰을 `oauth_token_store`의 `google_workspace` 키 하나에 저장합니다.
+- UI는 `/api/session/google-gmail/authorize`와 `/api/session/google-gmail/callback`을 사용합니다. `google-drive`, `google-calendar` 경로도 같은 통합 흐름으로 동작하므로 리디렉션 URI를 새로 등록할 필요가 없습니다.
+- Google 동의 화면에서 일부 권한을 뺄 수 있습니다. 서비스는 자신의 스코프가 **모두** 허용됐을 때만 연결됨으로 처리합니다. 허용된 서비스가 하나도 없으면 저장하지 않습니다.
+- **Google 연결 해제**는 세 서비스의 연결을 모두 지웁니다. Google 쪽 승인 기록은 남으며, `include_granted_scopes=true`이므로 다시 연결하면 이전에 승인한 권한이 함께 포함됩니다.
+- 통합 전에 만든 서비스별 토큰(`google_gmail`, `google_calendar`, `google_drive`)은 해당 서비스에서 계속 쓰입니다. 새 통합 연결이 그 서비스를 포함하면 기존 토큰을 지웁니다.
+- MCP 선택은 그대로입니다. 각 MCP는 채팅에서 켠 경우에만 도구로 등록됩니다.
+
 ### 본인 메일함만 접근되는 이유
 
 1. 로그인이 Gmail 주소이므로 `user_id`는 곧 이메일 주소입니다.
 2. `POST /api/session/google-gmail`은 전달된 access token을 `verify_google_access_token`으로 검증하고(우리 OAuth client 발급분만 허용), 토큰의 `email`이 `user_id`와 다르면 `403`으로 거절합니다.
 3. Gmail MCP 자체가 토큰 소유자의 메일함에만 접근하므로, 다른 사용자의 메일함을 읽거나 보낼 수 없습니다.
-4. 토큰은 사용자별로 저장되고(`oauth_token_store`, provider `google_gmail`), invoke 때 해당 사용자의 토큰만 payload에 실립니다.
+4. 토큰은 사용자별로 저장되고(`oauth_token_store`, provider `google_workspace`), Gmail 스코프가 허용된 경우에만 invoke 때 해당 사용자의 토큰만 payload에 실립니다.
 
 ## 사전 준비 (Google Cloud)
 
@@ -51,8 +62,8 @@ agentic-work는 Google의 원격 Gmail MCP(`https://gmailmcp.googleapis.com/mcp/
 브라우저(GSI) 토큰은 약 1시간 뒤 만료되고 서버가 갱신할 수 없습니다. 에이전트 실행이 만료 시각에 걸리면 `get_thread` 등 모든 호출이 401(`-32603`)로 실패합니다. 그래서 서버가 인가 코드 흐름(PKCE)을 직접 수행합니다.
 
 ```
-UI "Gmail 연결"
-  → GET  /api/session/google-gmail/authorize   (state·PKCE 저장, access_type=offline, prompt=consent)
+UI "Google 연결"
+  → GET  /api/session/google-gmail/authorize   (세 서비스 스코프 요청, state·PKCE 저장, access_type=offline, prompt=consent)
   → 팝업: Google 동의 → GET /api/session/google-gmail/callback?code&state
        ├─ 코드 교환 (client_secret 은 서버만 보유)
        ├─ id_token 의 email == 로그인 user_id ? 저장 : 거절
@@ -81,9 +92,9 @@ Testing 상태의 앱은 refresh token이 **7일 뒤 만료**됩니다. 장기 �
 ## 사용 방법
 
 1. 웹 UI 로그인 후 Sidebar → **MCP** → `gmail` 체크
-2. 처음이면 Gmail 권한 동의 팝업이 뜹니다. MCP 드로어의 **Gmail 연결**로도 가능합니다.
-3. 팝업에서 **로그인한 계정과 같은 Google 계정**을 선택해야 합니다. 다른 계정이면 "로그인한 계정과 같은 Google 계정으로 Gmail을 연결하세요." 오류가 납니다.
-4. MCP 패널에 **「Gmail 연결됨」** 확인
+2. 처음이면 Gmail·Calendar·Drive 통합 동의 팝업이 뜹니다. 이미 Google을 연결했다면 생략됩니다. MCP 드로어의 **Google 연결**로도 가능합니다.
+3. 팝업에서 **로그인한 계정과 같은 Google 계정**을 선택해야 합니다. 다른 계정이면 "로그인한 계정과 같은 Google 계정으로 연결하세요." 오류가 납니다.
+4. MCP 패널에 **「Gmail MCP 연결됨」** 확인
 5. 채팅에서 메일 검색·읽기·발신 등을 요청합니다. 설정 변경 후에는 **새 task**를 권장합니다.
 
 예시 요청:
@@ -94,13 +105,13 @@ Testing 상태의 앱은 refresh token이 **7일 뒤 만료**됩니다. 장기 �
 
 ### 연결이 필요하면 전송을 막고 연결 UI를 엽니다
 
-`gmail`이 선택돼 있는데 연결이 없거나(미연결) 만료됐고 서버 갱신도 불가능하면, 메시지를 **보내지 않고** MCP 드로어를 자동으로 열어 "Gmail 연결" 버튼을 강조합니다. 입력한 글은 지워지지 않으므로 연결이 끝난 뒤 다시 보내면 됩니다.
+`gmail`이 선택돼 있는데 연결이 없거나(미연결) 만료됐고 서버 갱신도 불가능하면, 메시지를 **보내지 않고** MCP 드로어를 자동으로 열어 "Google 연결" 버튼을 강조합니다. 입력한 글은 지워지지 않으므로 연결이 끝난 뒤 다시 보내면 됩니다.
 
 - 판단 기준: `google_gmail_connected` / `google_gmail_fresh` / `google_gmail_refreshable`(서버 OAuth로 연결돼 자동 갱신되는 경우는 통과).
 - 팝업은 브라우저 정책상 사용자 클릭 없이 열 수 없어서, 드로어를 열고 버튼을 강조하는 방식입니다.
 - 이 확인은 브라우저의 마지막 config 기준입니다. 토큰은 있는데 MCP 서버 로드가 실패한 경우(예: Gmail MCP API 비활성화)는 연결 UI로 해결되지 않아 이 안내가 뜨지 않습니다. 그 경우는 CloudWatch `Failed to load MCP server 'gmail'`을 확인하세요.
 
-토큰은 약 1시간 후 만료됩니다. 만료 시 MCP 드로어에서 **다시 연결**하거나, `gmail`이 선택된 채팅 전송 시 브라우저가 silent refresh를 시도합니다.
+서버 OAuth로 연결하면 토큰이 자동 갱신됩니다. 브라우저 토큰(약 1시간)이 만료되면 MCP 드로어에서 **다시 연결**하거나, `gmail`이 선택된 채팅 전송 시 브라우저가 silent refresh를 시도합니다.
 
 ## 동작 흐름
 
@@ -135,7 +146,7 @@ Web UI (GSI token client + Gmail scopes)
 | `runtime_agent/langgraph/mcp_config.py` | `gmail` MCP 정의 (`google_gmail_bearer`) |
 | `runtime_agent/langgraph/langgraph_agent.py` | `google_gmail_bearer` auth 연결 |
 | `runtime_agent/langgraph/google_gmail_bearer_auth.py` (신규) | 요청마다 Bearer 주입 |
-| `application/web/src/googleGmailAuth.ts` (신규) | GSI Gmail 권한 요청/재연결 |
+| `application/web/src/googleAuth.ts` | 세 서비스 공용 연결/재연결 |
 | `application/web/src/{api,types}.ts`, `App.tsx`, `components/{Sidebar,ChatInput,OAuthMcpFooter}.tsx` | 연결 UI, 연결이 필요하면 전송 차단 + 드로어 강조 |
 | `application/test_gmail_identity.py` (신규) | 본인 계정 검증 테스트 |
 
@@ -171,11 +182,11 @@ Gmail MCP가 제공하는 도구 (공식 문서 기준):
 | UI는 “연결됨”인데 Gmail 도구 없음 | Runtime MCP 로드 실패 또는 session 캐시 | CloudWatch `Failed to load MCP server 'gmail'` 확인 후 **새 task** |
 | `gmailmcp.googleapis.com` **403** | Gmail MCP API 미활성화 / AI agent 클라이언트 미설정 / 스코프 부족 | API·OAuth 설정 후 **다시 연결** |
 | `invalid token` | OAuth 클라이언트에 **Use this client for an AI-powered agent** 미체크 | 체크하거나 에이전트 전용 클라이언트 생성 |
-| payload에 `gmail` 없음 / 토큰 빈 값 | MCP 미선택 또는 미연결 | `gmail` 체크 + Gmail 연결 |
+| payload에 `gmail` 없음 / 토큰 빈 값 | MCP 미선택 또는 미연결 | `gmail` 체크 + Google 연결 |
 | `Popup window closed` | OAuth 팝업 중단 | 다시 연결 후 동의 완료 |
-| 일정 시간 후 도구 호출 실패(`-32603`, 401) | refresh token 없이 연결한 토큰이 1시간 뒤 만료 | **Gmail 다시 연결**(서버 OAuth). 리디렉션 URI 미등록이면 `redirect_uri_mismatch` |
+| 일정 시간 후 도구 호출 실패(`-32603`, 401) | refresh token 없이 연결한 토큰이 1시간 뒤 만료 | **Google 다시 연결**(서버 OAuth). 리디렉션 URI 미등록이면 `redirect_uri_mismatch` |
 | 연결 팝업이 `redirect_uri_mismatch` | OAuth 클라이언트에 콜백 URI 미등록 | 위 "추가 설정"의 URI 등록 |
-| `invalid_grant` 로 갱신 실패 | 권한 철회 / Testing 7일 만료 | Gmail 다시 연결 |
+| `invalid_grant` 로 갱신 실패 | 권한 철회 / Testing 7일 만료 | Google 다시 연결 |
 
 로그 예:
 

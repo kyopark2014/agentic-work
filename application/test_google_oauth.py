@@ -117,8 +117,8 @@ def test_browser_token_without_refresh_is_not_refreshable(oauth):
     assert st["connected"] and st["refreshable"] is False
 
 
-# --------------------------------------------------------------- Drive on the shared flow
-def test_drive_and_gmail_use_separate_token_keys_and_scopes():
+# --------------------------------------------------------------- one shared grant
+def test_drive_and_gmail_keep_their_own_scopes_and_selection():
     from application import google_drive_auth as d
     from application import google_gmail_auth as m
 
@@ -127,19 +127,6 @@ def test_drive_and_gmail_use_separate_token_keys_and_scopes():
     assert all("gmail" in s for s in m.GMAIL_SCOPES)
     assert d.mcp_selected(["drive"]) and not d.mcp_selected(["gmail"])
     assert m.mcp_selected(["gmail"]) and not m.mcp_selected(["drive"])
-
-
-def test_drive_consent_url_requests_drive_scopes_only(monkeypatch):
-    from application import google_drive_auth as d
-
-    pending = {}
-    monkeypatch.setattr(g, "get_client", lambda: {"client_id": "cid", "client_secret": "sec"})
-    monkeypatch.setattr(g.oauth_token_store, "put_pending", lambda p, s, data: pending.__setitem__(s, (p, data)))
-    url = d.start("a@x.com", "https://app/api/session/google-drive/callback")
-    assert "drive.readonly" in url and "gmail" not in url
-    assert "access_type=offline" in url
-    (provider, data), = pending.values()
-    assert provider == "google_drive" and data["user_id"] == "a@x.com"
 
 
 def test_existing_drive_browser_token_keeps_working(monkeypatch):
@@ -158,14 +145,94 @@ def test_existing_drive_browser_token_keeps_working(monkeypatch):
     assert st["connected"] and st["fresh"] and st["refreshable"] is False
 
 
-def test_calendar_consent_url_requests_calendar_scopes_only(monkeypatch):
-    from application import google_calendar_auth as c
+KEY = "google_workspace"
 
-    pending = {}
-    monkeypatch.setattr(g, "get_client", lambda: {"client_id": "cid", "client_secret": "sec"})
-    monkeypatch.setattr(g.oauth_token_store, "put_pending", lambda p, s, d: pending.__setitem__(s, (p, d)))
-    url = c.start("a@x.com", "https://app/api/session/google-calendar/callback")
-    assert "calendar.events" in url and "gmail" not in url and "drive" not in url
-    assert "access_type=offline" in url
-    (provider, data), = pending.values()
-    assert provider == "google_calendar" and data["user_id"] == "a@x.com"
+
+@pytest.fixture
+def services(oauth):
+    from application import google_calendar_auth, google_drive_auth, google_gmail_auth
+
+    return (google_gmail_auth, google_calendar_auth, google_drive_auth)
+
+
+def _grant(oauth, monkeypatch, service, scopes, refresh="rt", token="shared"):
+    service.start("a@x.com", "https://app/cb")
+    state = next(iter(k[1] for k in oauth.pending))
+    monkeypatch.setattr(g, "_http_json", lambda u, d: {
+        "access_token": token, "refresh_token": refresh, "expires_in": 3600,
+        "id_token": _id_token("a@x.com"), "scope": " ".join(("openid", *scopes))})
+    return service.finish(state, "code")
+
+
+def test_every_service_requests_all_scopes(oauth, services):
+    from urllib.parse import parse_qs, urlparse
+
+    for service in services:
+        url = service.start("a@x.com", "https://app/cb")
+        requested = set(parse_qs(urlparse(url).query)["scope"][0].split())
+        assert requested == {"openid", "email", *g.GMAIL_SCOPES, *g.CALENDAR_SCOPES, *g.DRIVE_SCOPES}
+        assert service.status_for_user("a@x.com")["scopes"] == list(g.SHARED_SCOPES)
+
+
+def test_one_consent_connects_and_disconnects_all(oauth, services, monkeypatch):
+    _grant(oauth, monkeypatch, services[1], g.SHARED_SCOPES)
+    assert list(oauth.store) == [("a@x.com", KEY)]
+    for service in services:
+        assert service.get_access_token("a@x.com") == "shared"
+        st = service.status_for_user("a@x.com")
+        assert st["connected"] and st["fresh"] and st["refreshable"]
+    services[2].clear_token("a@x.com")
+    assert not oauth.store
+    assert not any(s.status_for_user("a@x.com")["connected"] for s in services)
+
+
+def test_partial_grant_connects_only_covered_services(oauth, services, monkeypatch):
+    gmail, calendar, drive = services
+    _grant(oauth, monkeypatch, gmail, (*g.CALENDAR_SCOPES, g.DRIVE_SCOPES[0]))
+    assert calendar.get_access_token("a@x.com") == "shared"
+    for service in (gmail, drive):
+        assert service.get_access_token("a@x.com", allow_expired=True) is None
+        assert not service.status_for_user("a@x.com")["connected"]
+
+
+def test_grant_without_any_service_is_rejected(oauth, services, monkeypatch):
+    _grant(oauth, monkeypatch, services[0], g.SHARED_SCOPES)
+    with pytest.raises(ValueError, match="권한"):
+        _grant(oauth, monkeypatch, services[0], (), token="empty")
+    assert oauth.store[("a@x.com", KEY)]["access_token"] == "shared"
+
+
+def test_shared_token_is_refreshed_once(oauth, services, monkeypatch):
+    _grant(oauth, monkeypatch, services[0], g.SHARED_SCOPES)
+    oauth.store[("a@x.com", KEY)]["expires_at"] = time.time() - 5
+    calls = []
+    monkeypatch.setattr(g, "_http_json", lambda u, d: calls.append(d) or {
+        "access_token": "new", "expires_in": 3600})
+    assert [s.get_access_token("a@x.com") for s in services] == ["new"] * 3
+    assert len(calls) == 1
+
+
+def test_legacy_connections_survive_until_covered(oauth, services, monkeypatch):
+    gmail, _, drive = services
+    legacy = {"access_token": "legacy", "refresh_token": "old", "expires_at": time.time() + 3000}
+    oauth.store[("a@x.com", "google_gmail")] = dict(legacy)
+    oauth.store[("a@x.com", "google_drive")] = dict(legacy)
+    _grant(oauth, monkeypatch, gmail, g.GMAIL_SCOPES)
+    assert ("a@x.com", "google_gmail") not in oauth.store
+    assert gmail.get_access_token("a@x.com") == "shared"
+    assert drive.get_access_token("a@x.com") == "legacy"
+    gmail.clear_token("a@x.com")
+    assert not oauth.store
+
+
+def test_browser_fallback_token_is_shared(oauth, services):
+    st = services[0].save_access_token(
+        "a@x.com", "browser", expires_in=3600, scope=" ".join(g.SHARED_SCOPES))
+    assert st["connected"] and not st["refreshable"]
+    assert services[2].get_access_token("a@x.com") == "browser"
+
+
+def test_narrow_browser_token_keeps_renewable_grant(oauth, services, monkeypatch):
+    _grant(oauth, monkeypatch, services[0], g.SHARED_SCOPES)
+    services[0].save_access_token("a@x.com", "browser", scope=" ".join(g.GMAIL_SCOPES))
+    assert services[2].get_access_token("a@x.com") == "shared"

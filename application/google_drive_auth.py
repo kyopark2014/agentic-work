@@ -1,24 +1,20 @@
-"""Per-user Google Drive OAuth tokens for the Drive MCP.
+"""Google Drive view of the shared per-user Google OAuth grant.
 
-The flow itself (authorization code + PKCE, refresh tokens) lives in ``google_oauth``;
-this module supplies the Drive provider settings and keeps the public function API used
-by the routes and runtime_mode. Tokens are stored in the DynamoDB table of
-``oauth_token_store`` (provider ``google_drive``, the same key the browser-token
-connection used, so existing connections keep working). The AgentCore Runtime receives
-the short-lived access token via the invoke payload; it cannot read the table or secret.
+Gmail, Calendar and Drive share one consent and one token (``oauth_token_store``
+provider ``google_workspace``); the flow lives in ``google_oauth``. This module keeps
+the public function API used by the routes and runtime_mode. A connection made before
+the shared grant (provider ``google_drive``) keeps working for Google Drive. The AgentCore
+Runtime receives the short-lived access token via the invoke payload; it cannot read
+the table or the secret.
 """
 
 from __future__ import annotations
 
 try:
-    from application.google_oauth import GoogleOAuth, GoogleProvider
+    from application.google_oauth import DRIVE_SCOPES, GoogleProvider, SharedGoogleService
 except ImportError:  # flat layout
-    from google_oauth import GoogleOAuth, GoogleProvider  # type: ignore
+    from google_oauth import DRIVE_SCOPES, GoogleProvider, SharedGoogleService  # type: ignore
 
-DRIVE_SCOPES = (
-    "https://www.googleapis.com/auth/drive.readonly",
-    "https://www.googleapis.com/auth/drive.file",
-)
 DRIVE_SCOPE_STRING = " ".join(DRIVE_SCOPES)
 
 PROVIDER = GoogleProvider(
@@ -27,7 +23,7 @@ PROVIDER = GoogleProvider(
     scopes=DRIVE_SCOPES,
     selected_names=frozenset({"gdrive", "drive", "google-drive", "google drive", "google_drive"}),
 )
-oauth = GoogleOAuth(PROVIDER)
+oauth = SharedGoogleService(PROVIDER)
 
 start = oauth.start
 finish = oauth.finish

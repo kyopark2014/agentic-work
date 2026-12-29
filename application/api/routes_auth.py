@@ -201,6 +201,7 @@ def verify_google_access_token(token: str, client_id: str) -> dict:
         "name": profile.get("name"),
         "picture": profile.get("picture"),
         "sub": profile.get("sub") or tokeninfo.get("sub"),
+        "scope": (tokeninfo.get("scope") or "").strip(),
         "email_verified": True,
     }
 
@@ -522,6 +523,23 @@ def clear_session(request: Request, response: Response) -> None:
     cloudfront_cookies.clear_signed_cookies(response, secure=secure)
 
 
+def _save_google_browser_token(module, user_id: str, access_token: str, profile: dict, body) -> dict:
+    """Store a verified browser token as the shared Google grant.
+
+    Which services it unlocks comes from the scopes Google reports for the token.
+    """
+    try:
+        return module.save_access_token(
+            user_id,
+            access_token,
+            expires_in=body.expires_in,
+            scope=profile.get("scope") or body.scope,
+            token_type=body.token_type,
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+
+
 @router.get("/google-drive", response_model=GoogleDriveStatusResponse)
 def get_google_drive_status(request: Request) -> GoogleDriveStatusResponse:
     user_id = require_user_id(request)
@@ -564,7 +582,7 @@ def connect_google_drive(
             )
             raise HTTPException(
                 status_code=403,
-                detail="로그인한 계정과 같은 Google 계정으로 Drive를 연결하세요.",
+                detail="로그인한 계정과 같은 Google 계정으로 연결하세요.",
             )
 
     try:
@@ -572,13 +590,7 @@ def connect_google_drive(
     except ImportError:
         import google_drive_auth
 
-    status = google_drive_auth.save_access_token(
-        user_id,
-        access_token,
-        expires_in=body.expires_in,
-        scope=body.scope,
-        token_type=body.token_type,
-    )
+    status = _save_google_browser_token(google_drive_auth, user_id, access_token, profile, body)
     return GoogleDriveStatusResponse(**status)
 
 
@@ -635,7 +647,7 @@ def connect_google_gmail(
             )
             raise HTTPException(
                 status_code=403,
-                detail="로그인한 계정과 같은 Google 계정으로 Gmail을 연결하세요.",
+                detail="로그인한 계정과 같은 Google 계정으로 연결하세요.",
             )
 
     try:
@@ -643,13 +655,7 @@ def connect_google_gmail(
     except ImportError:
         import google_gmail_auth
 
-    status = google_gmail_auth.save_access_token(
-        user_id,
-        access_token,
-        expires_in=body.expires_in,
-        scope=body.scope,
-        token_type=body.token_type,
-    )
+    status = _save_google_browser_token(google_gmail_auth, user_id, access_token, profile, body)
     return GoogleDriveStatusResponse(**status)
 
 
@@ -676,7 +682,11 @@ def _google_oauth_popup_html(label: str, kind: str, ok: bool, message: str) -> R
 
 
 def _register_google_oauth_routes(slug: str, module: str, label: str) -> None:
-    """Server-side Google OAuth routes (authorize + callback) for one Google MCP."""
+    """Server-side Google OAuth routes (authorize + callback).
+
+    Every slug runs the same shared consent for Gmail, Calendar and Drive. The
+    per-service slugs stay because they are the redirect URIs registered in Google.
+    """
 
     def authorize(request: Request) -> McpOAuthAuthorizeResponse:
         """Return the Google consent URL for the server-side flow (opened in a popup)."""
@@ -722,9 +732,9 @@ def _register_google_oauth_routes(slug: str, module: str, label: str) -> None:
     router.add_api_route(f"/{slug}/callback", callback, methods=["GET"])
 
 
-_register_google_oauth_routes("google-gmail", "google_gmail_auth", "Gmail")
-_register_google_oauth_routes("google-drive", "google_drive_auth", "Google Drive")
-_register_google_oauth_routes("google-calendar", "google_calendar_auth", "Google Calendar")
+_register_google_oauth_routes("google-gmail", "google_gmail_auth", "Google")
+_register_google_oauth_routes("google-drive", "google_drive_auth", "Google")
+_register_google_oauth_routes("google-calendar", "google_calendar_auth", "Google")
 
 
 @router.get("/google-calendar", response_model=GoogleDriveStatusResponse)
@@ -761,15 +771,9 @@ def connect_google_calendar(
             )
             raise HTTPException(
                 status_code=403,
-                detail="로그인한 계정과 같은 Google 계정으로 Calendar를 연결하세요.",
+                detail="로그인한 계정과 같은 Google 계정으로 연결하세요.",
             )
-    status = _google_auth_module("google_calendar_auth").save_access_token(
-        user_id,
-        access_token,
-        expires_in=body.expires_in,
-        scope=body.scope,
-        token_type=body.token_type,
-    )
+    status = _save_google_browser_token(_google_auth_module("google_calendar_auth"), user_id, access_token, profile, body)
     return GoogleDriveStatusResponse(**status)
 
 

@@ -24,6 +24,9 @@ interface Props {
   onCancelManual?: () => void;
   /** Set when a send was blocked because this connection is needed: highlight + focus. */
   attention?: boolean;
+  /** Overrides the generated status sentence. */
+  statusText?: string;
+  disconnectLabel?: string;
 }
 
 /** Connection status + connect/disconnect buttons shown under the MCP drawer. */
@@ -43,6 +46,8 @@ export function OAuthMcpFooter({
   onSubmitManual,
   onCancelManual,
   attention,
+  statusText,
+  disconnectLabel,
 }: Props) {
   const [pasted, setPasted] = useState("");
   const connectRef = useRef<HTMLButtonElement | null>(null);
@@ -51,11 +56,11 @@ export function OAuthMcpFooter({
   }, [attention]);
   const buttonLabel = connectLabel || label;
   // Keep the same "{mcp} MCP …" sentence shape for connected / expired / needed.
-  const status = connected
+  const status = statusText ?? (connected
     ? fresh
       ? `${mcpName} MCP 연결됨${supportsWrite ? (write ? " (읽기+쓰기)" : " (읽기 전용)") : ""}`
       : `${mcpName} MCP 토큰 만료 — 다시 연결하세요`
-    : `${mcpName} MCP 사용 전 ${label} 연결 필요`;
+    : `${mcpName} MCP 사용 전 ${label} 연결 필요`);
 
   return (
     <div className={attention ? "config-popover-footer-attention" : undefined}>
@@ -80,7 +85,7 @@ export function OAuthMcpFooter({
         ) : null}
         {connected ? (
           <button type="button" disabled={busy} onClick={onDisconnect}>
-            연결 해제
+            {disconnectLabel ?? "연결 해제"}
           </button>
         ) : null}
       </div>

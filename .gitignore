@@ -9,6 +9,8 @@ allowlist.json
 *.pyc
 graph/corpus/
 graph/out/
+config.json
+*config.json
 
 # TypeScript incremental build cache
 *.tsbuildinfo

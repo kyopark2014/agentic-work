@@ -2,9 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent as Reac
 import { api, type KnowledgeWikiDistillStatus } from "../api";
 import { formatBrandTitle } from "../formatBrandTitle";
 import { BrandTitle } from "./BrandTitle";
-import { connectGoogleDrive } from "../googleDriveAuth";
-import { connectGoogleGmail } from "../googleGmailAuth";
-import { connectGoogleCalendar } from "../googleCalendarAuth";
+import { connectGoogle, googleServices } from "../googleAuth";
 import { connectMcpOAuth } from "../mcpOAuth";
 import { OAuthMcpFooter } from "./OAuthMcpFooter";
 import { useTheme } from "../hooks/useTheme";
@@ -120,12 +118,8 @@ export function Sidebar({
 }: Props) {
   const skillBtnRef = useRef<HTMLButtonElement>(null);
   const mcpBtnRef = useRef<HTMLButtonElement>(null);
-  const [driveBusy, setDriveBusy] = useState(false);
-  const [driveError, setDriveError] = useState<string | null>(null);
-  const [gmailBusy, setGmailBusy] = useState(false);
-  const [gmailError, setGmailError] = useState<string | null>(null);
-  const [calendarBusy, setCalendarBusy] = useState(false);
-  const [calendarError, setCalendarError] = useState<string | null>(null);
+  const [googleBusy, setGoogleBusy] = useState(false);
+  const [googleError, setGoogleError] = useState<string | null>(null);
   const [notionBusy, setNotionBusy] = useState(false);
   const [notionError, setNotionError] = useState<string | null>(null);
   const modelBtnRef = useRef<HTMLButtonElement>(null);
@@ -175,6 +169,39 @@ export function Sidebar({
   const { theme, setTheme } = useTheme();
   const skills = activeTask?.skills ?? config?.default_skills ?? [];
   const mcpServers = activeTask?.mcp_servers ?? config?.default_mcp_servers ?? [];
+
+  const allGoogle = googleServices(config);
+  const selectedGoogle = allGoogle.filter((s) => mcpServers.includes(s.mcp));
+  const missingGoogle = selectedGoogle.filter((s) => !(s.connected && s.fresh));
+  const googleNames = (list: typeof allGoogle) => list.map((s) => s.label).join("·");
+  const anyGoogleConnected = allGoogle.some((s) => s.connected);
+  const googleStatusText = !missingGoogle.length
+    ? `${googleNames(selectedGoogle)} MCP 연결됨`
+    : missingGoogle.every((s) => s.connected)
+      ? "Google 토큰 만료 — 다시 연결하세요"
+      : anyGoogleConnected
+        ? `${googleNames(missingGoogle)} 권한이 필요합니다`
+        : `${googleNames(selectedGoogle)} MCP 사용 전 Google 연결 필요`;
+
+  async function runGoogleConnect(selected: string[]) {
+    if (!config?.google_client_id) {
+      setGoogleError("Google client id가 설정되지 않았습니다.");
+      return;
+    }
+    setGoogleError(null);
+    setGoogleBusy(true);
+    try {
+      const denied = await connectGoogle(config.google_client_id, config, selected);
+      if (onRefreshConfig) await onRefreshConfig();
+      if (denied.length) {
+        setGoogleError(`${googleNames(denied)} 권한이 모두 허용되지 않았습니다.`);
+      }
+    } catch (err) {
+      setGoogleError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setGoogleBusy(false);
+    }
+  }
   const modelName = activeTask?.model_name ?? config?.default_model ?? "";
   const projectTitle = formatBrandTitle(config?.projectName ?? "agent");
   const brandTitle = formatBrandTitle(config?.projectName ?? "agent", userId);
@@ -220,6 +247,18 @@ export function Sidebar({
     config?.default_gateway_model,
     onPatchTask,
   ]);
+
+  // A blocked send opens the MCP drawer from outside; its anchor lives in Settings.
+  const [mcpAnchor, setMcpAnchor] = useState<HTMLButtonElement | null>(null);
+  useEffect(() => {
+    if (connectNeeded) {
+      setBrandMenuOpen(false);
+      setSettingsExpanded(true);
+    }
+  }, [connectNeeded]);
+  useLayoutEffect(() => {
+    setMcpAnchor(settingsExpanded ? mcpBtnRef.current : null);
+  }, [settingsExpanded]);
 
   useLayoutEffect(() => {
     if (!settingsExpanded) {
@@ -1135,15 +1174,15 @@ export function Sidebar({
           title="MCP"
           options={config.mcp_servers}
           selected={mcpServers}
-          anchorEl={mcpBtnRef.current}
+          anchorEl={mcpAnchor}
           onChange={async (next) => {
             if (!activeTask) return;
-            const enablingDrive =
-              next.includes("gdrive") && !mcpServers.includes("gdrive");
-            const enablingGmail =
-              next.includes("gmail") && !mcpServers.includes("gmail");
-            const enablingCalendar =
-              next.includes("gcalendar") && !mcpServers.includes("gcalendar");
+            const enablingGoogle = googleServices(config).some(
+              (s) =>
+                next.includes(s.mcp) &&
+                !mcpServers.includes(s.mcp) &&
+                !(s.connected && s.fresh),
+            );
             const enablingNotion =
               next.includes("notion-remote") &&
               !mcpServers.includes("notion-remote");
@@ -1163,66 +1202,8 @@ export function Sidebar({
                 setNotionBusy(false);
               }
             }
-            if (
-              enablingCalendar &&
-              config.google_client_id &&
-              !(config.google_calendar_connected && config.google_calendar_fresh)
-            ) {
-              setCalendarError(null);
-              setCalendarBusy(true);
-              try {
-                await connectGoogleCalendar(
-                  config.google_client_id,
-                  config.google_calendar_scopes,
-                );
-                if (onRefreshConfig) await onRefreshConfig();
-              } catch (err) {
-                setCalendarError(err instanceof Error ? err.message : String(err));
-              } finally {
-                setCalendarBusy(false);
-              }
-            }
-            if (
-              enablingGmail &&
-              config.google_client_id &&
-              !(config.google_gmail_connected && config.google_gmail_fresh)
-            ) {
-              setGmailError(null);
-              setGmailBusy(true);
-              try {
-                await connectGoogleGmail(
-                  config.google_client_id,
-                  config.google_gmail_scopes,
-                );
-                if (onRefreshConfig) await onRefreshConfig();
-              } catch (err) {
-                setGmailError(err instanceof Error ? err.message : String(err));
-              } finally {
-                setGmailBusy(false);
-              }
-            }
-            if (
-              enablingDrive &&
-              config.google_client_id &&
-              !(config.google_drive_connected && config.google_drive_fresh)
-            ) {
-              setDriveError(null);
-              setDriveBusy(true);
-              try {
-                const status = await connectGoogleDrive(
-                  config.google_client_id,
-                  config.google_drive_scopes,
-                );
-                if (onRefreshConfig) await onRefreshConfig();
-                else {
-                  // Keep local config in sync if parent refresh is unavailable.
-                  void status;
-                }
-              } catch (err) {
-                setDriveError(err instanceof Error ? err.message : String(err));
-              } finally {
-                setDriveBusy(false);
-              }
+            if (enablingGoogle && config.google_client_id) {
+              await runGoogleConnect(next);
             }
           }}
           onClose={handleDrawerClose}
@@ -1262,140 +1243,31 @@ export function Sidebar({
                 }}
               />
             ) : null}
-            {mcpServers.includes("gdrive") ? (
+            {selectedGoogle.length ? (
               <OAuthMcpFooter
-                label="Google Drive"
-                mcpName="gdrive"
-                attention={connectNeeded === "gdrive"}
-                connectLabel="Drive"
-                connected={Boolean(config.google_drive_connected)}
-                fresh={Boolean(config.google_drive_fresh)}
-                busy={driveBusy}
+                label="Google"
+                mcpName="Google"
+                attention={missingGoogle.some((s) => s.mcp === connectNeeded)}
+                connected={anyGoogleConnected}
+                fresh={!missingGoogle.length}
+                statusText={googleStatusText}
+                disconnectLabel="Google 연결 해제"
+                busy={googleBusy}
                 error={
-                  driveError ||
+                  googleError ||
                   (!config.google_client_id ? "Google client id가 설정되지 않았습니다." : null)
                 }
-                onConnect={async () => {
-                  if (!config.google_client_id) {
-                    setDriveError("Google client id가 설정되지 않았습니다.");
-                    return;
-                  }
-                  setDriveError(null);
-                  setDriveBusy(true);
-                  try {
-                    await connectGoogleDrive(
-                      config.google_client_id,
-                      config.google_drive_scopes,
-                    );
-                    if (onRefreshConfig) await onRefreshConfig();
-                  } catch (err) {
-                    setDriveError(err instanceof Error ? err.message : String(err));
-                  } finally {
-                    setDriveBusy(false);
-                  }
-                }}
+                onConnect={() => runGoogleConnect(mcpServers)}
                 onDisconnect={async () => {
-                  setDriveError(null);
-                  setDriveBusy(true);
+                  setGoogleError(null);
+                  setGoogleBusy(true);
                   try {
-                    await api.disconnectGoogleDrive();
+                    await api.disconnectGoogle();
                     if (onRefreshConfig) await onRefreshConfig();
                   } catch (err) {
-                    setDriveError(err instanceof Error ? err.message : String(err));
+                    setGoogleError(err instanceof Error ? err.message : String(err));
                   } finally {
-                    setDriveBusy(false);
-                  }
-                }}
-              />
-            ) : null}
-            {mcpServers.includes("gcalendar") ? (
-              <OAuthMcpFooter
-                label="Google Calendar"
-                mcpName="gcalendar"
-                attention={connectNeeded === "gcalendar"}
-                connectLabel="Calendar"
-                connected={Boolean(config.google_calendar_connected)}
-                fresh={Boolean(config.google_calendar_fresh)}
-                busy={calendarBusy}
-                error={
-                  calendarError ||
-                  (!config.google_client_id ? "Google client id가 설정되지 않았습니다." : null)
-                }
-                onConnect={async () => {
-                  if (!config.google_client_id) {
-                    setCalendarError("Google client id가 설정되지 않았습니다.");
-                    return;
-                  }
-                  setCalendarError(null);
-                  setCalendarBusy(true);
-                  try {
-                    await connectGoogleCalendar(
-                      config.google_client_id,
-                      config.google_calendar_scopes,
-                    );
-                    if (onRefreshConfig) await onRefreshConfig();
-                  } catch (err) {
-                    setCalendarError(err instanceof Error ? err.message : String(err));
-                  } finally {
-                    setCalendarBusy(false);
-                  }
-                }}
-                onDisconnect={async () => {
-                  setCalendarError(null);
-                  setCalendarBusy(true);
-                  try {
-                    await api.disconnectGoogleCalendar();
-                    if (onRefreshConfig) await onRefreshConfig();
-                  } catch (err) {
-                    setCalendarError(err instanceof Error ? err.message : String(err));
-                  } finally {
-                    setCalendarBusy(false);
-                  }
-                }}
-              />
-            ) : null}
-            {mcpServers.includes("gmail") ? (
-              <OAuthMcpFooter
-                label="Gmail"
-                mcpName="gmail"
-                attention={connectNeeded === "gmail"}
-                connectLabel="Gmail"
-                connected={Boolean(config.google_gmail_connected)}
-                fresh={Boolean(config.google_gmail_fresh)}
-                busy={gmailBusy}
-                error={
-                  gmailError ||
-                  (!config.google_client_id ? "Google client id가 설정되지 않았습니다." : null)
-                }
-                onConnect={async () => {
-                  if (!config.google_client_id) {
-                    setGmailError("Google client id가 설정되지 않았습니다.");
-                    return;
-                  }
-                  setGmailError(null);
-                  setGmailBusy(true);
-                  try {
-                    await connectGoogleGmail(
-                      config.google_client_id,
-                      config.google_gmail_scopes,
-                    );
-                    if (onRefreshConfig) await onRefreshConfig();
-                  } catch (err) {
-                    setGmailError(err instanceof Error ? err.message : String(err));
-                  } finally {
-                    setGmailBusy(false);
-                  }
-                }}
-                onDisconnect={async () => {
-                  setGmailError(null);
-                  setGmailBusy(true);
-                  try {
-                    await api.disconnectGoogleGmail();
-                    if (onRefreshConfig) await onRefreshConfig();
-                  } catch (err) {
-                    setGmailError(err instanceof Error ? err.message : String(err));
-                  } finally {
-                    setGmailBusy(false);
+                    setGoogleBusy(false);
                   }
                 }}
               />

@@ -20,9 +20,7 @@ import {
   stabilizeMessageKeys,
 } from "./services/messageService";
 import { api } from "./api";
-import { refreshGoogleDriveIfNeeded } from "./googleDriveAuth";
-import { refreshGoogleGmailIfNeeded } from "./googleGmailAuth";
-import { refreshGoogleCalendarIfNeeded } from "./googleCalendarAuth";
+import { googleServices, refreshGoogleIfNeeded } from "./googleAuth";
 import type { AppConfig, ElicitationAction, Message, Task } from "./types";
 import { hasAuthenticatedConfig } from "./types";
 import { Sidebar, type DrawerKind } from "./components/Sidebar";
@@ -752,108 +750,29 @@ export default function App() {
     }
   }
 
-  async function ensureGoogleDriveToken(taskId: string) {
-    const task = tasks.find((t) => t.id === taskId);
-    const mcp = task?.mcp_servers ?? [];
-    if (!mcp.includes("gdrive")) return;
+  async function ensureGoogleToken(taskId: string) {
+    const mcp = tasks.find((t) => t.id === taskId)?.mcp_servers ?? [];
     const clientId = config?.google_client_id?.trim();
-    if (!clientId) return;
+    if (!config || !clientId) return;
     try {
-      const status = await refreshGoogleDriveIfNeeded(clientId, {
-        connected: Boolean(config?.google_drive_connected),
-        fresh: Boolean(config?.google_drive_fresh),
-        refreshable: Boolean(config?.google_drive_refreshable),
-        scopes: config?.google_drive_scopes,
-      });
-      if (status && (!config?.google_drive_connected || !config?.google_drive_fresh)) {
-        await refreshConfig();
-      }
+      const status = await refreshGoogleIfNeeded(clientId, config, mcp);
+      if (status) await refreshConfig();
     } catch (err) {
-      uiError("google-drive:refresh failed", err);
+      uiError("google:refresh failed", err);
       // Continue; backend may still have a usable stored token.
     }
   }
 
   /**
-   * First selected Google MCP ("gmail" | "gdrive") that has no usable connection, or null.
+   * First selected Google MCP that has no usable connection, or null.
    * A refreshable token renews on the server; a fresh one is usable as is.
    */
-  function googleConnectionNeeded(taskId: string): "gmail" | "gdrive" | "gcalendar" | null {
+  function googleConnectionNeeded(taskId: string): string | null {
     const selected = tasks.find((t) => t.id === taskId)?.mcp_servers ?? [];
-    const usable = (c?: boolean, fresh?: boolean, refreshable?: boolean) =>
-      Boolean(c && (refreshable || fresh));
-    if (
-      selected.includes("gmail") &&
-      !usable(
-        config?.google_gmail_connected,
-        config?.google_gmail_fresh,
-        config?.google_gmail_refreshable,
-      )
-    ) {
-      return "gmail";
-    }
-    if (
-      selected.includes("gdrive") &&
-      !usable(
-        config?.google_drive_connected,
-        config?.google_drive_fresh,
-        config?.google_drive_refreshable,
-      )
-    ) {
-      return "gdrive";
-    }
-    if (
-      selected.includes("gcalendar") &&
-      !usable(
-        config?.google_calendar_connected,
-        config?.google_calendar_fresh,
-        config?.google_calendar_refreshable,
-      )
-    ) {
-      return "gcalendar";
-    }
-    return null;
-  }
-
-  async function ensureGoogleGmailToken(taskId: string) {
-    const task = tasks.find((t) => t.id === taskId);
-    const mcp = task?.mcp_servers ?? [];
-    if (!mcp.includes("gmail")) return;
-    const clientId = config?.google_client_id?.trim();
-    if (!clientId) return;
-    try {
-      const status = await refreshGoogleGmailIfNeeded(clientId, {
-        connected: Boolean(config?.google_gmail_connected),
-        fresh: Boolean(config?.google_gmail_fresh),
-        refreshable: Boolean(config?.google_gmail_refreshable),
-        scopes: config?.google_gmail_scopes,
-      });
-      if (status && (!config?.google_gmail_connected || !config?.google_gmail_fresh)) {
-        await refreshConfig();
-      }
-    } catch (err) {
-      uiError("google-gmail:refresh failed", err);
-    }
-  }
-
-  async function ensureGoogleCalendarToken(taskId: string) {
-    const task = tasks.find((t) => t.id === taskId);
-    if (!(task?.mcp_servers ?? []).includes("gcalendar")) return;
-    const clientId = config?.google_client_id?.trim();
-    if (!clientId) return;
-    try {
-      const status = await refreshGoogleCalendarIfNeeded(clientId, {
-        connected: Boolean(config?.google_calendar_connected),
-        fresh: Boolean(config?.google_calendar_fresh),
-        refreshable: Boolean(config?.google_calendar_refreshable),
-        scopes: config?.google_calendar_scopes,
-      });
-      if (status && (!config?.google_calendar_connected || !config?.google_calendar_fresh)) {
-        await refreshConfig();
-      }
-    } catch (err) {
-      uiError("google-calendar:refresh failed", err);
-    }
+    const missing = googleServices(config).find(
+      (s) => selected.includes(s.mcp) && !(s.connected && (s.refreshable || s.fresh)),
+    );
+    return missing?.mcp ?? null;
   }
 
   async function dispatchSend(
@@ -862,9 +781,7 @@ export default function App() {
     files: string[] = [],
     elicitationAction?: ElicitationAction,
   ) {
-    await ensureGoogleDriveToken(taskId);
-    await ensureGoogleGmailToken(taskId);
-    await ensureGoogleCalendarToken(taskId);
+    await ensureGoogleToken(taskId);
     const displayPrompt = buildDisplayPrompt(prompt, files);
     uiLog("chat:handleSend", { taskId, prompt: displayPrompt, files, elicitationAction });
     if (activeTaskIdRef.current === taskId && !elicitationAction) {
@@ -1119,7 +1036,16 @@ export default function App() {
               }
             : undefined
         }
-        onRefreshConfig={refreshConfig}
+        onRefreshConfig={async () => {
+          const latest = await api.getConfig();
+          // Keep the selection made in a draft composer while refreshing status.
+          setConfig((prev) =>
+            prev && hasAuthenticatedConfig(prev) && hasAuthenticatedConfig(latest)
+              ? applyPatchToConfigDefaults(latest, { mcp_servers: prev.default_mcp_servers })
+              : latest,
+          );
+          return latest;
+        }}
         sidebarResizing={sidebarResizing}
         onSidebarResizeStart={onSidebarResizeStart}
         onSidebarResizeReset={onSidebarResizeReset}

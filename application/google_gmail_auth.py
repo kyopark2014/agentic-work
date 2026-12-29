@@ -1,24 +1,20 @@
-"""Per-user Gmail OAuth tokens for the Gmail MCP.
+"""Gmail view of the shared per-user Google OAuth grant.
 
-The flow itself (authorization code + PKCE, refresh tokens) lives in ``google_oauth``;
-this module supplies the Gmail provider settings and keeps the public function API used
-by the routes and runtime_mode. Tokens are stored in the DynamoDB table of
-``oauth_token_store`` (provider ``google_gmail``). The AgentCore Runtime receives the
-short-lived access token via the invoke payload; it cannot read the table or the secret.
+Gmail, Calendar and Drive share one consent and one token (``oauth_token_store``
+provider ``google_workspace``); the flow lives in ``google_oauth``. This module keeps
+the public function API used by the routes and runtime_mode. A connection made before
+the shared grant (provider ``google_gmail``) keeps working for Gmail. The AgentCore
+Runtime receives the short-lived access token via the invoke payload; it cannot read
+the table or the secret.
 """
 
 from __future__ import annotations
 
 try:
-    from application.google_oauth import GoogleOAuth, GoogleProvider
+    from application.google_oauth import GMAIL_SCOPES, GoogleProvider, SharedGoogleService
 except ImportError:  # flat layout
-    from google_oauth import GoogleOAuth, GoogleProvider  # type: ignore
+    from google_oauth import GMAIL_SCOPES, GoogleProvider, SharedGoogleService  # type: ignore
 
-GMAIL_SCOPES = (
-    "https://www.googleapis.com/auth/gmail.readonly",
-    "https://www.googleapis.com/auth/gmail.compose",
-    "https://www.googleapis.com/auth/gmail.modify",
-)
 GMAIL_SCOPE_STRING = " ".join(GMAIL_SCOPES)
 
 PROVIDER = GoogleProvider(
@@ -27,7 +23,7 @@ PROVIDER = GoogleProvider(
     scopes=GMAIL_SCOPES,
     selected_names=frozenset({"gmail", "google-gmail", "google gmail", "google_gmail"}),
 )
-oauth = GoogleOAuth(PROVIDER)
+oauth = SharedGoogleService(PROVIDER)
 
 start = oauth.start
 finish = oauth.finish

@@ -2,7 +2,7 @@
 
 MCP 이름은 `gcalendar`입니다(Gmail은 `gmail`, Drive는 `gdrive`). 기존 이름 `calendar`/`drive`는 별칭으로 계속 인식하지만, UI 목록은 새 이름만 표시하므로 저장된 task는 다시 체크해야 합니다.
 
-agentic-work는 Google의 원격 Calendar MCP(`https://calendarmcp.googleapis.com/mcp/v1`)를 Streamable HTTP로 연결합니다. 구조는 [Gmail MCP](./gmail-mcp.md), [Google Drive MCP](./google-drive-mcp.md)와 같습니다. 서버가 Google OAuth(인가 코드 + PKCE)로 refresh token을 받아 보관하고, 갱신된 access token을 AgentCore Runtime invoke payload로 전달하면 Runtime이 요청마다 Bearer로 주입합니다.
+agentic-work는 Google의 원격 Calendar MCP(`https://calendarmcp.googleapis.com/mcp/v1`)를 Streamable HTTP로 연결합니다. 구조는 [Gmail MCP](./gmail-mcp.md), [Google Drive MCP](./google-drive-mcp.md)와 같습니다. 서버가 Google OAuth(인가 코드 + PKCE)로 refresh token을 받아 보관하고, 갱신된 access token을 AgentCore Runtime invoke payload로 전달하면 Runtime이 요청마다 Bearer로 주입합니다. Gmail·Calendar·Drive는 **Google 연결 하나**를 공유합니다. 자세한 내용은 [Google 통합 연결](./gmail-mcp.md#google-통합-연결)을 참고하세요.
 
 공식 문서: [Configure the Calendar MCP server](https://developers.google.com/workspace/calendar/api/guides/configure-mcp-server)
 
@@ -14,7 +14,7 @@ agentic-work는 Google의 원격 Calendar MCP(`https://calendarmcp.googleapis.co
 | 접근 범위 | **로그인한 본인의 캘린더만** | 연결 시 토큰의 Google 계정 email이 로그인 id와 같아야 저장됨(다르면 거절) |
 | 쓰기 정책 | 일정 생성·수정·응답은 **사용자 확인 없이 허용**, **삭제만 화면 승인 후 실행** | 요청에 따른 정책. 시스템 프롬프트에서 별도 확인 단계를 요구하지 않음 |
 | 토큰 갱신 | 서버 OAuth + refresh token 자동 갱신 | 만료 10분 전부터 갱신. 서버가 secret을 못 읽으면 브라우저 토큰(약 1시간)으로 전환 |
-| 코드 구조 | Gmail 구조를 복제 | 서비스별 모듈을 독립적으로 유지(공용화는 하지 않음) |
+| 코드 구조 | 인증은 Gmail·Drive와 통합, Runtime 쪽은 서비스별 유지 | 동의와 토큰 저장은 한 곳에서 처리 |
 
 ## 사전 준비 (Google Cloud)
 
@@ -33,18 +33,18 @@ agentic-work는 Google의 원격 Calendar MCP(`https://calendarmcp.googleapis.co
    - **승인된 리디렉션 URI**에 아래 추가 (서버 OAuth 콜백)
 
 ```
-https://cowork.my-agentic-ai.click/api/session/google-calendar/callback
-http://localhost:8501/api/session/google-calendar/callback     # 로컬 테스트용(선택)
+https://cowork.my-agentic-ai.click/api/session/google-gmail/callback     # 통합 연결용 (Gmail과 동일)
+http://localhost:8501/api/session/google-gmail/callback     # 로컬 테스트용(선택)
 ```
 
 ## 사용 방법
 
 1. 웹 UI 로그인 후 Sidebar → **MCP** → `gcalendar` 체크
-2. 처음이면 Google Calendar 권한 동의 팝업이 뜹니다. MCP 드로어의 **Calendar 연결**로도 가능합니다.
+2. 처음이면 Gmail·Calendar·Drive 통합 동의 팝업이 뜹니다. 이미 Google을 연결했다면 생략됩니다. MCP 드로어의 **Google 연결**로도 가능합니다.
 3. 팝업에서 **로그인한 계정과 같은 Google 계정**을 선택해야 합니다. 다르면 "로그인한 계정과 같은 Google 계정으로 연결하세요."로 거절됩니다.
 4. 채팅에서 일정 조회·생성 등을 요청합니다. 설정 변경 후에는 **새 task**를 권장합니다.
 
-`gcalendar`가 선택돼 있는데 연결이 없거나 만료됐고 서버 갱신도 불가능하면, 메시지를 보내지 않고 MCP 드로어를 열어 "Calendar 연결" 버튼을 강조합니다. 입력한 글은 유지됩니다.
+`gcalendar`가 선택돼 있는데 연결이 없거나 만료됐고 서버 갱신도 불가능하면, 메시지를 보내지 않고 MCP 드로어를 열어 "Google 연결" 버튼을 강조합니다. 입력한 글은 유지됩니다.
 
 예시 요청:
 
@@ -56,12 +56,12 @@ http://localhost:8501/api/session/google-calendar/callback     # 로컬 테스�
 ## 동작 흐름
 
 ```
-UI "Calendar 연결"
-  → GET  /api/session/google-calendar/authorize   (state·PKCE 저장, access_type=offline, prompt=consent)
-  → 팝업: Google 동의 → GET /api/session/google-calendar/callback?code&state
+UI "Google 연결"
+  → GET  /api/session/google-gmail/authorize   (세 서비스 스코프 요청, state·PKCE 저장, access_type=offline, prompt=consent)
+  → 팝업: Google 동의 → GET /api/session/google-gmail/callback?code&state
        ├─ 코드 교환 (client_secret 은 서버만 보유)
        ├─ id_token 의 email == 로그인 user_id ? 저장 : 거절
-       └─ access_token + refresh_token 저장 (DynamoDB oauth-tokens, provider google_calendar)
+       └─ access_token + refresh_token 저장 (DynamoDB oauth-tokens, provider google_workspace)
   → chat invoke
   → runtime_mode: get_access_token() (만료 10분 전이면 refresh token 으로 갱신)
   → AgentCore payload.google_calendar_access_token
@@ -85,9 +85,9 @@ UI "Calendar 연결"
 | `runtime_agent/langgraph/agent.py`, `chat.py` | 토큰 수신(`GOOGLE_CALENDAR_ACCESS_TOKEN`), 토큰 없으면 제외, 에이전트 캐시에 인증 상태 반영, 시스템 프롬프트 |
 | `runtime_agent/langgraph/mcp_config.py`, `langgraph_agent.py` | `gcalendar` MCP 정의, `google_calendar_bearer` 인증 연결 |
 | `runtime_agent/langgraph/google_calendar_bearer_auth.py` (신규) | 요청마다 Bearer 주입 |
-| `application/web/src/googleCalendarAuth.ts` (신규) | 서버 OAuth 우선, 실패 시 GSI 토큰 |
+| `application/web/src/googleAuth.ts` | 서버 OAuth 우선, 실패 시 GSI 토큰 |
 | `application/web/src/{api,types}.ts`, `App.tsx`, `components/Sidebar.tsx` | 연결 UI, 전송 전 연결 확인 |
-| `application/test_calendar_identity.py` (신규) | 본인 계정만 연결, 스코프/선택/토큰 키 분리 |
+| `application/test_calendar_identity.py` (신규) | 본인 계정만 연결, 스코프/선택, 공유 토큰 |
 
 ## 도구
 
@@ -125,8 +125,8 @@ UI "Calendar 연결"
 | `calendarmcp.googleapis.com` 403 / `Failed to load MCP server 'gcalendar'` | Calendar MCP API 미활성화(본문에 `has not been used in project … or it is disabled`) | 콘솔에서 두 API 활성화. 같은 microVM은 실패한 빌드를 60초 뒤부터 다시 시도 |
 | 연결 팝업 `redirect_uri_mismatch` | OAuth 클라이언트에 콜백 URI 미등록 | 위 "사전 준비"의 URI 등록 |
 | "로그인한 계정과 같은 Google 계정으로…" | 팝업에서 다른 계정 선택 | 로그인한 계정으로 다시 연결 |
-| 도구 호출이 401로 실패 | refresh token 없이 연결한 토큰이 1시간 뒤 만료 | Calendar 다시 연결(서버 OAuth) |
-| `invalid_grant`로 갱신 실패 | 권한 철회 / Testing 7일 만료 | Calendar 다시 연결 |
+| 도구 호출이 401로 실패 | refresh token 없이 연결한 토큰이 1시간 뒤 만료 | Google 다시 연결(서버 OAuth) |
+| `invalid_grant`로 갱신 실패 | 권한 철회 / Testing 7일 만료 | Google 다시 연결 |
 | UI는 연결됨인데 Calendar 도구 없음 | Runtime MCP 로드 실패 | CloudWatch `Failed to load MCP server 'gcalendar'` 확인 후 새 task |
 
 로그 예:
@@ -140,7 +140,7 @@ HTTP Request: POST https://calendarmcp.googleapis.com/mcp/v1 "HTTP/1.1 403 Forbi
 ## 제한
 
 - 서버 OAuth로 연결한 경우에만 자동 갱신됩니다. refresh token이 없는 연결은 약 1시간 뒤 만료됩니다.
-- 코드를 Gmail 구조 그대로 복제했기 때문에, 토큰 변수와 Bearer 클래스가 서비스마다 따로 있습니다. 네 번째 Google MCP를 붙일 때는 공용화를 검토하세요.
+- Runtime 쪽 토큰 변수와 Bearer 클래스는 서비스마다 따로 있습니다. 새 Google MCP를 통합 연결에 넣으려면 `google_oauth.py`의 `SERVICE_SCOPES`/`SHARED_SCOPES`와 `googleAuth.ts`에 추가하세요. 기존 사용자는 새 서비스에 대해 한 번 더 동의해야 합니다.
 - 도구 이름과 스코프는 공식 문서와 `tools/list` 응답을 기준으로 했습니다. 실제 연결 후 동작은 아직 확인하지 않았습니다.
 
 ## 테스트
