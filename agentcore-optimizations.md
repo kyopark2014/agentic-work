@@ -427,7 +427,7 @@ trace 1,251개 중 980개에 `session.id`가 없었고, 이들의 최상위 span
 
 - 문제 1은 배포했고, 문제 2는 코드에 반영했습니다.
 - 검증 기간에는 sampling을 10%에서 100%로 올립니다. Evaluations 비용이 늘어납니다.
-- [Dockerfile](./runtime_agent/langgraph/Dockerfile)의 `opentelemetry-instrumentation-langchain`에 `>=0.55.0`을 지정합니다.
+- [Dockerfile](./runtime_agent/langgraph/Dockerfile)의 `opentelemetry-instrumentation-langchain>=0.55.0` 지정은 배포했습니다(runtime version 161).
 - 완료 기준: 태스크별로 session이 나뉘고, 한도 초과 오류가 없어야 합니다.
 
 **2단계: Insights 확인**
