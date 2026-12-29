@@ -499,12 +499,13 @@ SKILL_SYSTEM_PROMPT = (
 # Injected only when the Settings Memory toggle is on (see chat.append_tool_guidance_to_prompt).
 MEMORY_RECALL_GUIDANCE = (
     "## Memory\n"
-    "답변 전에 MCP 도구 recall_memory(action=\"retrieve\", query=<사용자 질문>)를 "
-    "1회 이상 호출하세요.\n"
+    "모든 질문(단순 인사 포함)에서 다른 도구 호출이나 답변보다 먼저 MCP 도구 "
+    "recall_memory(action=\"retrieve\", query=<사용자 질문>)를 호출하세요.\n"
     "execute_code 안에서 recall_memory를 호출하지 마세요 "
     "(execute_code 환경에는 정의되어 있지 않습니다).\n"
-    "skill 지침이 없는 질문이더라도 사용자 맥락이 필요하면 recall_memory로 "
-    "먼저 조회한 뒤 답변하세요. 개인 정보·선호·위치는 추측하지 마세요.\n"
+    "개인 정보·선호·위치는 추측하지 마세요.\n"
+    "조회한 기억은 어느 회사·프로젝트·시점의 것인지 확인하고, 서로 다른 맥락을 "
+    "섞지 마세요. 어느 것인지 불분명하면 사용자에게 물어보세요.\n"
 )
 
 # Injected when skill "diagram-style" is selected (see chat.append_tool_guidance_to_prompt).
@@ -520,7 +521,9 @@ DIAGRAM_STYLE_GUIDANCE = (
 SKILL_USAGE_GUIDE = (
     "\n## Skill 사용 가이드\n"
     "위의 <available_skills>에 나열된 skill이 사용자의 요청과 관련될 때:\n"
-    "1. 먼저 get_skill_instructions 도구로 해당 skill의 상세 지침을 로드하세요.\n"
+    "1. 먼저 get_skill_instructions 도구로 해당 skill의 상세 지침을 로드하세요. "
+    "날씨 조회처럼 MCP 도구를 바로 호출할 수 있어도 관련 skill이 있으면 "
+    "지침을 로드한 뒤 호출합니다.\n"
     "2. 응답의 SKILL_DIR=... 절대경로를 쓰세요. bash에서는 호출마다 "
     "SKILL_DIR=<path> 를 커맨드 앞에 붙이세요(프로세스 전역 export 금지; "
     "skill은 병렬로 돌 수 있음). builtin은 $SKILLS_DIR/<name>, "

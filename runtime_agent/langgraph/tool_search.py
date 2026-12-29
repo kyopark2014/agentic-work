@@ -328,6 +328,8 @@ def catalog_hint(deferred: list, tool_servers: dict[str, str]) -> str:
         "아래 tool은 context 절약을 위해 지연 로드됩니다. 사용하기 전에 "
         f'{SEARCH_TOOL_NAME}(server="서버명") 또는 {SEARCH_TOOL_NAME}(query="키워드")로 '
         "먼저 로드한 뒤 호출하세요. 로드한 tool은 이후 계속 사용할 수 있습니다.",
+        "키워드 검색에서 원하는 tool을 찾지 못하면 아래 목록의 서버명으로 다시 로드하세요. "
+        "그래도 없을 때만 사용할 수 없다고 답하고, 시도한 검색을 알려주세요.",
     ]
     for server in sorted(groups, key=lambda s: (s == "builtin", s)):
         names = groups[server]

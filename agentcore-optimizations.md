@@ -1,6 +1,8 @@
-# AgentCore Optimizations 검토
+# AgentCore Optimization
 
-2026-12-29 기준 AWS 공식 문서를 검토한 내용입니다. 문서와 코드를 읽고 운영 데이터를 조회해 정리했으며, AWS 리소스를 생성·변경하지는 않았습니다. 이후 평가 session 분리, evaluator 목록 수정, tool description recommendation을 실행했으며 결과는 [적용 검토](#agentic-work-적용-검토)에 있습니다.
+Amazon Bedrock [AgentCore optimization](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/optimization.html)은 운영 중인 agent의 품질을 데이터로 개선하는 기능입니다. agent trace로 실패 패턴을 찾고, system prompt와 tool description 같은 설정의 개선안을 만든 뒤, 실험으로 검증합니다.
+
+이 문서는 2026-12-29 기준 AWS 공식 문서와 agentic-work의 Runtime, tracing, online evaluation을 기준으로 적용 방향을 정리합니다. 평가 session 분리, insights와 recommendation 실행 결과는 [적용 검토](#agentic-work-적용-검토)에 있습니다.
 
 ## 요약
 
@@ -8,18 +10,26 @@
 - 모델을 학습시키지 않습니다. 바뀌는 대상은 **system prompt, tool description, model ID 같은 설정**이며, A/B test의 target 방식을 쓰면 코드 변경도 비교할 수 있습니다.
 - AgentCore Runtime 밖(Lambda, EKS, ECS 등)의 agent도 사용할 수 있습니다.
 - 서울 리전을 포함해 [지원 리전](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/agentcore-regions.html)이 넓습니다. 중국과 GovCloud는 지원하지 않습니다.
-- agentic-work는 Runtime, tracing, online evaluation이 이미 있습니다. **먼저 평가 session 단위를 고쳐야 합니다.** ([적용 검토](#agentic-work-적용-검토))
+- agentic-work는 Runtime, tracing, online evaluation이 이미 있습니다. 평가 session을 task 단위로 고친 뒤 insights와 recommendation을 실행했고, A/B test는 아직 실행할 수 없습니다. ([적용 검토](#agentic-work-적용-검토))
 
 ## 전체 흐름
 
-```text
-agent trace (CloudWatch)
-   │
-   ▼
-Insights ──► Recommendation ──► Configuration bundle ──► Gateway
-(실패 원인)    (prompt/tool        (설정 버전)              │
-               설명 개선안)                               ├─ A/B test (검증)
-                                                          └─ Gateway rule (승자 적용)
+```mermaid
+flowchart TD
+    Trace["agent trace (CloudWatch)"]
+    Insights["Insights<br/>(실패 원인)"]
+    Rec["Recommendation<br/>(prompt/tool 설명 개선안)"]
+    Bundle["Configuration bundle<br/>(설정 버전)"]
+    Gateway["Gateway"]
+    AB["A/B test (검증)"]
+    Rule["Gateway rule (승자 적용)"]
+
+    Trace --> Insights
+    Insights --> Rec
+    Rec --> Bundle
+    Bundle --> Gateway
+    Gateway --> AB
+    Gateway --> Rule
 ```
 
 콘솔의 "How it works" 그림에 있는 항목은 다음과 같습니다.
@@ -47,33 +57,39 @@ Insights ──► Recommendation ──► Configuration bundle ──► Gatew
 
 IAM 권한은 `bedrock-agentcore`의 `*ConfigurationBundle*`, `*Recommendation*`, `*ABTest*` 작업과 CloudWatch Logs 조회 권한이 필요합니다.
 
-## 사용 방법
+## Generate insights
 
-### 1. Insights: 실패 패턴 찾기
+### 목적
 
-`Builtin.FailureAnalysis` evaluator가 실패한 session을 모아 원인(root cause)과 수정 제안을 만듭니다.
+운영 session 여러 개를 한 번에 분석해 **반복되는 실패 패턴, 근본 원인, 수정 제안**을 찾습니다. 점수만으로는 알 수 없는 "왜 실패했는가"를 알려 주므로, 무엇을 고칠지 정하는 첫 단계입니다. 목표를 달성한 session에서도 절차 위반을 찾아낼 수 있습니다.
+
+### 사용법
 
 | 방식 | 설명 | 용도 |
 | --- | --- | --- |
-| Online | 실시간 트래픽을 sampling해 계속 갱신합니다. | 상시 모니터링 |
+| Online | 실시간 트래픽을 sampling해 계속 분석합니다. | 상시 모니터링 |
 | Batch | 지정한 기간이나 session을 한 번 분석합니다. | 배포 후 점검, 장애 조사 |
 
-계정·리전마다 있는 **Agent Insight Store**는 기본값이 `DISABLED`입니다. Online insights는 먼저 켜야 합니다. ([Insights prerequisites](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/insights-prerequisites.html))
+1. Observability와 Transaction Search를 켜고 trace가 쌓였는지 확인합니다(호출 후 2~5분 뒤 반영).
+2. Online 방식은 계정·리전의 **Agent Insight Store**(기본값 `DISABLED`)를 먼저 켭니다. ([Insights prerequisites](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/insights-prerequisites.html))
+3. 콘솔의 **Generate insights** 버튼 또는 API로 실행합니다.
+4. 결과의 영향 session 수와 root cause를 보고, 실제 trace와 대조합니다.
 
 ```bash
 agentcore --region us-west-2 eval insight-store update \
   --id default-insight-store --enablement-status ENABLED
 ```
 
-Batch 분석 예시입니다. ([Insights in batch evaluation](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/batch-evaluations-insights.html))
+### 코드: batch 실행과 결과 조회
 
 ```python
+import time
 import boto3
 
 client = boto3.client("bedrock-agentcore", region_name="us-west-2")
 
-response = client.start_batch_evaluation(
-    batchEvaluationName="MyFailureAnalysis",
+batch = client.start_batch_evaluation(
+    batchEvaluationName="my_insights",
     evaluators=[
         {"evaluatorId": "Builtin.FailureAnalysis"},
         {"evaluatorId": "Builtin.GoalSuccessRate"},
@@ -82,88 +98,165 @@ response = client.start_batch_evaluation(
         "cloudWatchLogs": {
             "serviceNames": ["<service-name>"],
             "logGroupNames": ["<log-group-name>"],
-            "filterConfig": {
-                "timeRange": {
-                    "startTime": "2026-12-01T00:00:00Z",
-                    "endTime": "2026-12-29T00:00:00Z",
-                }
-            },
+            "filterConfig": {"sessionIds": ["<session-id>"]},  # 기간은 timeRange로 지정
         }
     },
 )
-# get_batch_evaluation(batchEvaluationId=...)의 insightResults에서 결과를 확인합니다.
+batch_id = batch["batchEvaluationId"]
+
+while True:
+    job = client.get_batch_evaluation(batchEvaluationId=batch_id)
+    if job["status"] in ("COMPLETED", "COMPLETED_WITH_ERRORS", "FAILED", "STOPPED"):
+        break
+    time.sleep(10)
+
+for insight in job.get("insightResults", []):
+    print(insight["name"], insight["affectedSessionCount"])
+    for cause in insight.get("rootCauses", []):
+        print(" -", cause["name"], "->", cause.get("suggestedFix"))
+
+# Agent Insight Store에 저장된 결과
+client.list_agent_insights(batchEvaluationId=batch_id)
 ```
 
-AWS 블로그와 FAQ에는 failure 외에 user intent, execution summary(trajectory) 분석도 소개되어 있습니다. 다만 현재 개발자 가이드의 batch insights 표에는 `Builtin.FailureAnalysis`만 있으므로, 나머지는 콘솔에서 제공 여부를 확인해야 합니다.
+`Builtin.FailureAnalysis`의 점수는 **높을수록 나쁩니다**(실패가 발견된 비율). AWS 블로그에는 user intent, execution summary 분석도 소개되어 있지만, 이 문서에서는 failure analysis만 실행했습니다. Online 방식은 online evaluation 설정에 evaluator를 넣어 사용합니다.
 
-### 2. Recommendations: 개선안 생성
+### agentic-work 실행 결과 (2026-12-29)
+
+배포 전의 작은 session 10개를 분석했습니다. 10개 모두 완료됐고, GoalSuccessRate는 1.0이었지만 session의 60%에서 실패가 발견됐습니다.
+
+| 발견 사항 | 영향 session | 조치 |
+| --- | --- | --- |
+| 한국 날씨에서 skill 지침 로드를 건너뜀 | 2 | `SKILL_USAGE_GUIDE` 보강 |
+| system prompt가 요구하는 `recall_memory` 호출 누락 | 2 | `MEMORY_RECALL_GUIDANCE` 보강 |
+| 서로 다른 회사의 memory 기록을 섞음 | 1 | `MEMORY_RECALL_GUIDANCE` 보강 |
+| 키워드 검색 한 번으로 tool이 없다고 판단 | 1 | tool search 안내 보강 |
+| `invoke_agent` span이 오류이고 응답이 비어 있음 | 1 | 미조치. runtime 코드 확인 필요 |
+
+Session 수가 적으므로 비율은 참고값입니다.
+
+## Create recommendation
+
+### 목적
+
+실제 trace와 목표 evaluator를 근거로 **system prompt 또는 tool description의 개선안**을 만듭니다. Insights가 "무엇이 문제인가"를 알려 준다면, recommendation은 "문장을 어떻게 바꿀 것인가"를 제안합니다. 설정을 자동으로 바꾸지는 않습니다.
+
+### 사용법
 
 | 유형 | 입력 | evaluator |
 | --- | --- | --- |
 | `SYSTEM_PROMPT_RECOMMENDATION` | 현재 prompt + trace | 필수, 정확히 1개 |
 | `TOOL_DESCRIPTION_RECOMMENDATION` | 현재 tool 이름·설명 + trace | 불필요 |
 
-Trace는 CloudWatch Logs, inline span, batch evaluation, online evaluation 중에서 지정합니다.
+1. 최적화할 대상을 정합니다. 동적으로 조립되는 prompt는 고정 부분만 넣습니다.
+2. Trace 원천을 고릅니다: CloudWatch Logs, inline span, batch evaluation, online evaluation.
+3. System prompt라면 evaluator를 고릅니다. 작업 완료가 중요하면 `Builtin.GoalSuccessRate`, 대화 품질이 중요하면 `Builtin.Helpfulness`를 씁니다. `Builtin.FailureAnalysis`는 최적화 기준으로 쓸 수 없습니다.
+4. 콘솔의 **Create recommendation** 버튼 또는 API로 실행합니다.
+5. 개선안과 `explanation`을 검토하고, 필요한 부분만 적용한 뒤 테스트합니다.
 
-Evaluator가 최적화 방향을 결정합니다. ([System prompt recommendation](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/recommendations-system-prompt.html))
+### 코드: system prompt
 
-- 완료할 작업이 분명한 agent: `Builtin.GoalSuccessRate`
-- 대화 품질이 중요한 agent: `Builtin.Helpfulness`
-- 도메인 기준이 있는 경우: custom evaluator (숫자 점수를 반환해야 함)
-
-`Builtin.FailureAnalysis`는 숫자 점수가 아니므로 최적화 기준으로 쓸 수 없습니다.
+Batch evaluation 결과를 trace 원천으로 쓰는 예입니다. ([System prompt recommendation](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/recommendations-system-prompt.html))
 
 ```python
-from datetime import datetime, timedelta, timezone
-
-now = datetime.now(timezone.utc)
-
-response = client.start_recommendation(
+rec = client.start_recommendation(
     name="my_prompt_rec",
     type="SYSTEM_PROMPT_RECOMMENDATION",
     recommendationConfig={
         "systemPromptRecommendationConfig": {
             "systemPrompt": {"text": "<현재 system prompt>"},
             "agentTraces": {
-                "cloudwatchLogs": {
-                    "logGroupArns": ["<log-group-arn>"],
-                    "serviceNames": ["<service-name>"],
-                    "startTime": now - timedelta(days=7),
-                    "endTime": now,
-                }
+                "batchEvaluation": {"batchEvaluationArn": job["batchEvaluationArn"]}
             },
-            "evaluationConfig": {
-                "evaluators": [
-                    {"evaluatorArn": "arn:aws:bedrock-agentcore:::evaluator/Builtin.GoalSuccessRate"}
-                ]
-            },
+            "evaluationConfig": {"evaluators": [
+                {"evaluatorArn": "arn:aws:bedrock-agentcore:::evaluator/Builtin.Helpfulness"}
+            ]},
         }
     },
 )
 
-# 비동기 작업입니다. status가 COMPLETED가 될 때까지 조회합니다.
-result = client.get_recommendation(recommendationId=response["recommendationId"])
+while True:
+    got = client.get_recommendation(recommendationId=rec["recommendationId"])
+    if got["status"] in ("COMPLETED", "FAILED"):
+        break
+    time.sleep(10)
+
+result = got["recommendationResult"]["systemPromptRecommendationResult"]
+print(result.get("recommendedSystemPrompt"), result.get("explanation"))
 ```
 
-결과에는 `recommendedSystemPrompt`와 `explanation`이 있습니다. LLM이 생성한 것이므로 **검토하고 테스트한 뒤 적용**해야 합니다.
+### 코드: tool description
 
-Tool description은 `toolDescriptionRecommendationConfig`에 `toolName`과 설명 목록을 전달합니다. 비슷한 tool 사이의 선택 혼동을 줄이는 방향으로 설명을 다시 씁니다. ([Tool description recommendation](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/recommendations-tool-description.html))
+CloudWatch Logs를 trace 원천으로 쓰는 예입니다. ([Tool description recommendation](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/recommendations-tool-description.html))
 
-### 3. Configuration bundle: 설정 분리
+```python
+from datetime import datetime, timedelta, timezone
+
+now = datetime.now(timezone.utc)
+
+client.start_recommendation(
+    name="my_tool_desc_rec",
+    type="TOOL_DESCRIPTION_RECOMMENDATION",
+    recommendationConfig={
+        "toolDescriptionRecommendationConfig": {
+            "toolDescription": {"toolDescriptionText": {"tools": [
+                {"toolName": "get_markdown", "toolDescription": {"text": "<현재 설명>"}},
+            ]}},
+            "agentTraces": {"cloudwatchLogs": {
+                "logGroupArns": ["<aws/spans ARN>", "<runtime log group ARN>"],
+                "serviceNames": ["<service-name>"],
+                "startTime": now - timedelta(days=7),
+                "endTime": now,
+            }},
+        }
+    },
+)
+```
+
+### agentic-work 실행 결과 (2026-12-29)
+
+**System prompt:** `SKILL_SYSTEM_PROMPT`, `SKILL_USAGE_GUIDE`, memory 지침, tool search 안내(1,637자)를 넣고, 위 batch evaluation과 `Builtin.Helpfulness`로 실행했습니다.
+
+| 제안 | 처리 |
+| --- | --- |
+| 단순 인사에서도 `recall_memory`를 먼저 호출 | 반영. Memory 설정이 꺼진 경우를 위해 `MEMORY_RECALL_GUIDANCE`에만 넣음 |
+| 파일 쓰기·외부 전송·삭제 전에 승인 받기 | 제외. Gmail·Calendar의 "확인 없이 실행" 지침과 충돌 |
+| 번역 결과에 한국어 설명 추가, 링크의 `Expires` 값 숨기기 | 제외. Insights에서 확인된 문제가 아님 |
+
+Tool description 결과는 [적용 검토](#agentic-work-적용-검토)에 있습니다.
+
+## Create an A/B test
+
+### 목적
+
+개선안이 **실제 트래픽에서 더 나은지** 통계적으로 확인합니다. Gateway가 session을 control과 treatment로 나누고, online evaluation 점수를 비교해 p-value를 계산합니다.
+
+| 방식 | 비교 대상 | Online evaluation 설정 |
+| --- | --- | --- |
+| [Configuration bundle](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/ab-testing-config-bundle.html) | 같은 runtime, 다른 bundle 버전 (prompt, model ID, tool 설명) | 1개 공유 |
+| [Target-based](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/ab-testing-target-based.html) | 다른 runtime endpoint (코드, framework, model 변경) | variant마다 1개 |
+
+### 사용법
+
+1. Gateway에 agent runtime을 HTTP target으로 등록합니다.
+2. Online evaluation 설정을 만듭니다. 테스트 중에는 sampling 100%를 권장합니다.
+3. 콘솔의 **Create A/B test** 버튼 또는 API로 생성합니다. IAM role이 필요합니다.
+4. Gateway URL로 트래픽을 보냅니다. 같은 runtime session ID는 항상 같은 variant로 갑니다.
+5. 결과를 조회합니다. p-value < 0.05이면 유의한 차이입니다.
+6. Test를 중지하고, 승자를 Gateway rule로 적용합니다.
+
+Gateway당 A/B test는 1개이고, variant는 control 1개와 treatment 1개입니다.
+
+### 코드: configuration bundle
+
+Bundle을 만들고, agent가 SDK로 읽습니다. Gateway가 요청의 W3C baggage header에 bundle ARN과 버전을 넣습니다. ([Use configuration bundles at runtime](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/configuration-bundles-runtime.html))
 
 ```bash
 agentcore eval config-bundle create \
   --name customerSupportControl \
-  --components '{
-    "<runtime-arn>": {
-      "configuration": {
-        "system_prompt": "You are a helpful customer support assistant."
-      }
-    }
-  }' --json
+  --components '{"<runtime-arn>": {"configuration": {"system_prompt": "You are a helpful assistant."}}}' \
+  --json
 ```
-
-Gateway가 요청의 W3C baggage header에 bundle ARN과 버전을 넣고, agent는 SDK로 읽습니다. ([Use configuration bundles at runtime](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/configuration-bundles-runtime.html))
 
 ```python
 from bedrock_agentcore.runtime import BedrockAgentCoreContext
@@ -172,40 +265,45 @@ config = BedrockAgentCoreContext.get_config_bundle()  # bundle이 없으면 {}
 system_prompt = config.get("system_prompt", DEFAULT_SYSTEM_PROMPT)
 ```
 
-Tool description은 MCP target의 경우 Gateway가 `tools/list` 응답에서 바꿔 주므로 agent 코드를 수정하지 않아도 됩니다.
+### 코드: A/B test 생성, 조회, 중지
 
-### 4. A/B test: 실제 트래픽으로 검증
+```python
+test = client.create_ab_test(
+    name="myPromptTest",
+    gatewayArn="<gateway-arn>",
+    roleArn="<ab-test-role-arn>",
+    evaluationConfig={"onlineEvaluationConfigArn": "<online-eval-arn>"},
+    variants=[
+        {"name": "C", "weight": 80, "variantConfiguration": {"configurationBundle": {
+            "bundleArn": "<control-bundle-arn>", "bundleVersion": "<version-id>"}}},
+        {"name": "T1", "weight": 20, "variantConfiguration": {"configurationBundle": {
+            "bundleArn": "<treatment-bundle-arn>", "bundleVersion": "<version-id>"}}},
+    ],
+    enableOnCreate=True,
+)
 
-| 방식 | 비교 대상 | Online evaluation 설정 |
-| --- | --- | --- |
-| [Configuration bundle](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/ab-testing-config-bundle.html) | 같은 runtime, 다른 bundle 버전 | 1개 공유 |
-| [Target-based](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/ab-testing-target-based.html) | 다른 endpoint (코드, framework, model 변경) | variant마다 1개 |
+result = client.get_ab_test(abTestId=test["abTestId"])
+for metric in result.get("results", {}).get("evaluatorMetrics", []):
+    for v in metric["variantResults"]:
+        print(metric["evaluatorArn"], v["variantName"], v["sampleSize"],
+              v["mean"], v.get("pValue"), v["isSignificant"])
 
-순서는 다음과 같습니다.
-
-1. Gateway에 agent를 HTTP target으로 등록합니다.
-2. Online evaluation 설정을 만듭니다. 테스트 중에는 sampling 100%를 권장합니다.
-3. A/B test를 생성합니다. 기본적으로 바로 시작됩니다.
-4. Gateway URL로 트래픽을 보냅니다. 같은 session ID는 항상 같은 variant로 갑니다.
-5. 결과를 조회합니다. p-value < 0.05이면 유의한 차이입니다.
-6. Test를 중지하고, 승자를 Gateway rule로 적용합니다.
-
-```bash
-agentcore eval ab-test config-based run \
-  --name customerSupportPromptTest \
-  --gateway <gateway-id> \
-  --control '{"config-bundle":"<control-id>","bundle-version":"<version-id>"}' \
-  --treatment '{"config-bundle":"<treatment-id>","bundle-version":"<version-id>"}' \
-  --online-eval <online-eval-config-id> \
-  --treatment-weight 20
-
-agentcore eval ab-test get  --id <ab-test-id>
-agentcore eval ab-test stop --id <ab-test-id>
+client.update_ab_test(abTestId=test["abTestId"], executionStatus="STOPPED")
 ```
 
-결과는 session이 끝났다고 판단되는 idle timeout이 지난 뒤 약 15분 안에 나타납니다.
+Target-based 방식은 variant의 `variantConfiguration`을 `{"target": {"name": "<gateway-target>"}}`로 지정하고, `evaluationConfig`에 `perVariantOnlineEvaluationConfig`를 씁니다. Target은 다음과 같이 등록합니다.
 
-**Test를 중지하면 트래픽은 기본 설정으로 돌아갑니다.** Treatment가 이겼다면 rule을 만들어야 반영됩니다.
+```python
+control = boto3.client("bedrock-agentcore-control", region_name="us-west-2")
+control.create_gateway_target(
+    gatewayIdentifier="<gateway-id>",
+    name="agent-control",
+    targetConfiguration={"http": {"agentcoreRuntime": {
+        "arn": "<runtime-arn>", "qualifier": "<endpoint-name>"}}},
+)
+```
+
+결과는 session idle timeout이 지난 뒤 약 15분 안에 나타납니다. **Test를 중지하면 트래픽은 기본 설정으로 돌아갑니다.** 승자를 반영하려면 rule을 만듭니다. Bundle이나 Gateway를 삭제할 때는 rule을 먼저 삭제합니다.
 
 ```bash
 aws bedrock-agentcore-control create-gateway-rule \
@@ -215,7 +313,17 @@ aws bedrock-agentcore-control create-gateway-rule \
   --actions '[{"configurationBundle":{"staticOverride":{"bundleArn":"<arn>","bundleVersion":"<version-id>"}}}]'
 ```
 
-Bundle이나 Gateway를 삭제할 때는 rule을 먼저 삭제해야 합니다.
+### agentic-work 적용 판단 (2026-12-29)
+
+**아직 실행할 수 없습니다.**
+
+| 필요한 것 | 현재 상태 |
+| --- | --- |
+| Runtime을 HTTP target으로 둔 Gateway | 없음. 기존 `agent-gateway`는 MCP용 |
+| Gateway를 거치는 호출 | ECS가 runtime을 직접 호출 |
+| Variant 배정 단위 | `runtimeSessionId`가 사용자 단위라 배정이 사용자별로 고정 |
+| 표본 | 최근 2시간의 task session이 2개 |
+| Configuration bundle | 없음. agent가 bundle을 읽는 코드도 없음 |
 
 ## 비용과 제한
 
@@ -242,13 +350,13 @@ Bundle이나 Gateway를 삭제할 때는 rule을 먼저 삭제해야 합니다.
 
 ## agentic-work 적용 검토
 
-2026-12-29에 코드를 읽고, us-west-2의 평가 설정과 최근 7일 CloudWatch 데이터를 조회(읽기 전용)한 결과입니다.
+2026-12-29에 코드를 읽고 us-west-2의 평가 설정과 CloudWatch 데이터를 조회한 결과입니다. 아래 "현재 데이터"는 수정 전에 조회한 값입니다.
 
 ### 결론
 
 - 기반은 대부분 갖춰져 있습니다. **새로 만들기보다 평가가 제대로 되도록 고치는 것이 먼저입니다.**
-- 가장 큰 문제는 session 단위입니다. 사용자 한 명의 모든 태스크가 평가에서 **하나의 session**으로 묶입니다.
-- Insights와 Recommendation은 이 문제를 고친 뒤 진행하고, A/B test는 지금은 권장하지 않습니다.
+- 가장 큰 문제였던 session 단위(사용자 한 명의 모든 태스크가 하나의 session)는 수정해 배포했습니다.
+- Batch insights와 recommendation을 실행했고 prompt 수정은 코드에 반영했습니다(**배포 전**). A/B test는 지금은 권장하지 않습니다.
 
 ### 이미 갖춰진 것
 
@@ -324,20 +432,16 @@ trace 1,251개 중 980개에 `session.id`가 없었고, 이들의 최상위 span
 
 **2단계: Insights 확인**
 
-새 session이 쌓인 뒤 Agent Insight를 확인합니다. 기존 데이터는 session ID가 바뀌지 않습니다.
-
-```bash
-agentcore eval insight list --application-name agentic_work.DEFAULT
-```
+배포 전의 작은 session으로 batch insights를 실행했습니다([결과](#generate-insights)). 새 task 단위 session이 더 쌓이면 다시 실행해 비교합니다.
 
 **3단계: Recommendation**
 
-| 대상 | 적용 위치 |
-| --- | --- |
-| Tool description | [langgraph_agent.py](./runtime_agent/langgraph/langgraph_agent.py) 등의 `@tool` 설명 |
-| System prompt 고정 부분 | [skill.py](./runtime_agent/langgraph/skill.py)의 `SKILL_SYSTEM_PROMPT`, `SKILL_USAGE_GUIDE` |
+| 대상 | 적용 위치 | 상태 |
+| --- | --- | --- |
+| Tool description | `@tool` 설명 | 5개 선별 반영, 배포 |
+| System prompt 고정 부분 | [skill.py](./runtime_agent/langgraph/skill.py), [tool_search.py](./runtime_agent/langgraph/tool_search.py) | 코드 반영, 배포 전 |
 
-System prompt는 `build_skill_prompt()`가 경로와 skill 목록을 넣고 `chat.py`가 지침을 덧붙여 만듭니다. 전체를 최적화 결과로 바꾸면 이 동적 내용이 사라지므로 **고정 부분만 대상으로 합니다.** 결과는 검토 후 코드에 직접 반영합니다.
+System prompt는 `build_skill_prompt()`가 경로와 skill 목록을 넣고 `chat.py`가 지침을 덧붙여 만듭니다. 전체를 최적화 결과로 바꾸면 이 동적 내용이 사라지므로 **고정 부분만 대상으로 합니다.** 관련 테스트 32개가 통과했습니다. 점수 개선 여부는 아직 측정하지 않았습니다.
 
 **4단계: Batch evaluation으로 회귀 확인**
 
@@ -391,13 +495,13 @@ skill_system_prompt = overrides.get("skill_system_prompt", SKILL_SYSTEM_PROMPT)
 
 ### 판단
 
-**1단계를 먼저 진행하는 것을 권장합니다.** 코드 변경이 작고, 이후 단계가 모두 이 데이터에 의존합니다. Recommendation은 session을 최대 20개만 sampling하므로, session이 태스크 단위여야 쓸 만한 입력이 됩니다.
+다음 순서는 **prompt 수정 배포 → 새 session 축적 → batch insights와 evaluation 재실행 → 수정 전 결과와 비교**입니다. A/B test는 session이 충분히 쌓이고 Gateway 경로를 만들 이유가 생길 때 검토합니다.
 
 ## 확인이 필요한 사항
 
 - 기능별 GA/preview 상태: 출시 블로그는 preview로 안내했고, 일부 SDK 기능에도 preview 표시가 있습니다.
 - 데이터 처리 리전: Evaluations는 cross-region inference를 사용할 수 있으므로, 데이터 위치 제약이 있으면 [문서](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/cross-region-inference.html)를 확인해야 합니다.
-- Agent Insight가 0건인 이유 (평가 오류, sampling, 실패 없음 중 무엇인지)
+- `invoke_agent` span이 오류이고 응답이 비어 있던 원인
 - 한국어 session에 대한 Insights와 Recommendation의 품질
 - Trace에 메시지 내용이 저장되므로(`OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT=true`), log group의 접근 권한과 보존 기간
 
