@@ -80,7 +80,6 @@ reasoning_mode = 'Disable'
 debug_messages = []  # List to store debug messages
 
 config = utils.load_config()
-print(f"config: {config}")
 
 projectName = config.get("projectName", "es")
 bedrock_region = config.get("region", "ap-northeast-2")

@@ -275,6 +275,29 @@ tool_search.py (신규)
 - **근거 없음:** 정확도와 지연 시간은 아직 측정하지 않았습니다.
 - 따라서 이 기능의 주된 이득은 비용보다 **context 여유와 tool 선택 정확도**로 보는 것이 맞습니다. 실제 서버 구성으로 `search_tools` 흐름 전체를 돌려 로드 횟수와 지연 시간까지 재는 것이 다음 단계입니다.
 
+## 8. 적용: Bedrock 지연 로드 (2026-12-29)
+
+구현은 [tool_search.py](./runtime_agent/langgraph/tool_search.py)와 [langgraph_agent.py](./runtime_agent/langgraph/langgraph_agent.py)의 `call_model`에 있습니다. 3절의 "LangChain 지원 미확인"은 확인되어, 아래 방식을 적용했습니다. 6, 7절의 측정값은 이 변경 전의 방식입니다.
+
+| 경로 | 방식 |
+|---|---|
+| Bedrock Claude, InvokeModel (`ChatBedrock`) | 모든 tool을 `defer_loading`으로 보내고, `search_tools` 결과를 `tool_reference`로 바꿔 전송 |
+| Bedrock Claude, Converse (guardrail 사용. 기본값이 켜짐이며 `guardrail_id`가 있을 때) | 찾은 tool을 `bind_tools`에 추가하고, `search_tools` 앞에 `cachePoint` |
+| GPT, Kimi, Nova, Ergo, LLM gateway | 기존 방식 |
+
+- InvokeModel은 `tools` 배열이 바뀌지 않아, tool을 로드해도 이전 cache를 읽습니다.
+- State에는 텍스트 결과가 남고 모델에 보내기 직전에만 변환합니다. 검색 결과가 압축되면 모델이 다시 검색해야 합니다.
+- 한국어 query는 tool 설명에 한글 앞 두 글자로도 매칭합니다.
+
+`us.anthropic.claude-sonnet-5`, stub tool로 agent graph를 실행한 `cache read / write`입니다.
+
+| 호출 | InvokeModel | Converse |
+|---|---|---|
+| 날씨 tool 로드 직후 | 3,296 / 177 | 2,504 / 945 |
+| drive tool 로드 직후 | 3,606 / 1,201 | 2,504 / 2,814 |
+
+실제 MCP 서버와 웹 UI, AgentCore Runtime 배포 환경에서는 확인하지 않았습니다. 검색 알고리즘 검토 등 상세 내용은 agent-skills의 `tool-search.md`를 참고하세요.
+
 ## 다운로드 링크 유효시간 설정
 
 `upload_file_to_s3`가 돌려주는 Download URL은 더 이상 `Expires in`을 응답에 넣지 않습니다. 사용자가 클릭하는 링크는 앱의 `/api/artifacts/download/...`가 클릭 시점에 다시 서명하기 때문입니다.
