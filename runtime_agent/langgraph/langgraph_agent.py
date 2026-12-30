@@ -1887,8 +1887,8 @@ def _cap_tool_node_result(result, *, summarize: bool = False):
 # non-Claude models (ValidationException: "Extended TTL prompt caching is
 # only supported for Anthropic models"). Default ephemeral is treated as 5m.
 # Claude models in info.py (Fable/Mythos 5.x, Opus 4.5-5, Sonnet 4.5-5,
-# Haiku 4.5) support 1h. Nova ignores ttl (implicit cache); Ergo accepts
-# default ephemeral only.
+# Haiku 4.5) support 1h. Nova ignores ttl (implicit cache). Amazon Ergo
+# rejects cachePoint entirely (ValidationException), so it is excluded.
 PROMPT_CACHE_CONTROL = {"type": "ephemeral", "ttl": "1h"}
 PROMPT_CACHE_CONTROL_DEFAULT = {"type": "ephemeral"}
 
@@ -1897,8 +1897,13 @@ GPT_PROMPT_CACHE_OPTIONS = {"mode": "explicit", "ttl": "30m"}
 
 
 def _supports_bedrock_prompt_caching(model_type: str | None) -> bool:
-    """Claude/Nova/Ergo via ChatBedrock / ChatBedrockConverse cache_control."""
-    return model_type in ("claude", "nova", "ergo")
+    """Claude/Nova via ChatBedrock / ChatBedrockConverse cache_control.
+
+    Amazon Ergo rejects Converse ``cachePoint`` on toolConfig when tools
+    are bound. Binding ``cache_control`` then fails every turn with
+    ValidationException and the UI shows ``답변을 찾지 못하였습니다.``.
+    """
+    return model_type in ("claude", "nova")
 
 
 def _bedrock_prompt_cache_control(model_type: str | None) -> dict:
@@ -2593,7 +2598,7 @@ async def call_model(state: State, config):
     use_gpt_cache = _supports_gpt_explicit_caching(active_model_type, active_model_id)
     if use_bedrock_cache:
         # ChatBedrock: marks last message; ChatBedrockConverse: system+tools+last.
-        # Claude: 1h TTL; Nova/Ergo: default ephemeral (no Extended TTL).
+        # Claude: 1h TTL; Nova: default ephemeral (no Extended TTL).
         model = model.bind(cache_control=_bedrock_prompt_cache_control(active_model_type))
     elif use_gpt_cache:
         model = model.bind(
