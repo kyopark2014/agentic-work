@@ -15,6 +15,9 @@ def server(monkeypatch):
 
     def handler(request):
         seen.append(request)
+        if "events" in reply:
+            stream = "".join(f"data: {json.dumps(event)}\n\n" for event in reply["events"])
+            return httpx2.Response(reply["status"], text=stream)
         return httpx2.Response(reply["status"], json=reply["body"])
 
     real_client = httpx2.AsyncClient
@@ -33,19 +36,43 @@ def _task(state, text="", metadata=None):
     return {"id": "task-1", "status": {"state": state}, "artifacts": artifacts}
 
 
-def test_chat_sends_a2a_message_and_returns_answer(server):
+def _update(state, text=""):
+    status = {"state": state}
+    if text:
+        status["message"] = {"role": "ROLE_AGENT", "parts": [{"text": text}]}
+    return {"statusUpdate": {"taskId": "task-1", "status": status}}
+
+
+def test_chat_streams_a2a_message_and_returns_answer(server):
     seen, reply = server
-    reply["body"] = {"task": _task("TASK_STATE_COMPLETED", "healthy")}
+    reply["events"] = [
+        {"task": _task("TASK_STATE_WORKING")},
+        _update("TASK_STATE_WORKING", "checking"),
+        _update("TASK_STATE_WORKING", "healthy"),
+        _update("TASK_STATE_COMPLETED"),
+    ]
     out = asyncio.run(ops_agent_tool.ask_ops_agent.ainvoke({"question": "ok?", "task_id": "prev"}))
-    assert out == {"task_id": "task-1", "state": "COMPLETED", "text": "healthy"}
+    assert out == {"task_id": "task-1", "state": "COMPLETED", "text": "checking\nhealthy"}
     request = seen[0]
-    assert str(request.url) == "https://connect.aidevops.us-east-1.api.aws/a2a/message:send"
+    assert str(request.url) == "https://connect.aidevops.us-east-1.api.aws/a2a/message:stream"
     assert request.headers["A2A-Version"] == "1.0"
     assert request.headers["X-Agent-Space-Id"] == "space-1"
     body = json.loads(request.content)
     assert body["tenant"] == "chat"
     assert body["message"]["role"] == "ROLE_USER"
     assert body["message"]["taskId"] == "prev"
+
+
+def test_chat_cut_off_keeps_the_partial_answer(server):
+    _, reply = server
+    reply["events"] = [
+        {"task": _task("TASK_STATE_WORKING")},
+        _update("TASK_STATE_WORKING", "checking"),
+    ]
+    out = asyncio.run(ops_agent_tool.ask_ops_agent.ainvoke({"question": "ok?"}))
+    assert out["state"] == "ERROR"
+    assert out["task_id"] == "task-1"
+    assert out["partial_text"] == "checking"
 
 
 def test_investigation_start_and_poll(server):

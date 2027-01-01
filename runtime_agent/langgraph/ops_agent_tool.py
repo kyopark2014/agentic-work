@@ -8,6 +8,7 @@ The Space region comes from ``ops_agent_region`` / ``OPS_AGENT_REGION``
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import os
 import re
@@ -21,9 +22,10 @@ from agentcore_sigv4_auth import AgentCoreSigV4Auth
 
 logger = logging.getLogger("ops_agent_tool")
 
-# Chat message:send blocks until Ops Agent finishes. Deep lookups and
-# investigation-like chats often exceed a few minutes, so wait up to the
-# same 20-minute idle window used by the web SSE client.
+# Deep lookups and investigation-like chats often exceed a few minutes, so wait
+# up to the same 20-minute window used by the web SSE client. Chat uses
+# message:stream because a blocking message:send was disconnected at about
+# 5 minutes without a response.
 _TIMEOUT = 1200
 # Keep the app↔agent SSE / ALB idle timer alive while A2A is quiet.
 _HEARTBEAT_SECONDS = 60
@@ -71,16 +73,19 @@ async def _await_with_heartbeat(coro):
         raise
 
 
-async def _request(method: str, path: str, **kwargs) -> dict:
+def _client() -> httpx2.AsyncClient:
     space_id, region = _settings()
+    return httpx2.AsyncClient(
+        base_url=f"https://connect.aidevops.{region}.api.aws",
+        auth=AgentCoreSigV4Auth(region, service="aidevops"),
+        headers={"A2A-Version": "1.0", "X-Agent-Space-Id": space_id},
+        timeout=_TIMEOUT,
+    )
 
+
+async def _request(method: str, path: str, **kwargs) -> dict:
     async def _do() -> dict:
-        async with httpx2.AsyncClient(
-            base_url=f"https://connect.aidevops.{region}.api.aws",
-            auth=AgentCoreSigV4Auth(region, service="aidevops"),
-            headers={"A2A-Version": "1.0", "X-Agent-Space-Id": space_id},
-            timeout=_TIMEOUT,
-        ) as client:
+        async with _client() as client:
             response = await client.request(method, path, **kwargs)
         if response.status_code >= 400:
             raise RuntimeError(f"HTTP {response.status_code}: {response.text[:500]}")
@@ -89,7 +94,7 @@ async def _request(method: str, path: str, **kwargs) -> dict:
     return await _await_with_heartbeat(_do())
 
 
-async def _send(tenant: str, text: str, task_id: str = "") -> dict:
+def _message(text: str, task_id: str = "") -> dict:
     message = {
         "messageId": str(uuid.uuid4()),
         "role": "ROLE_USER",
@@ -97,8 +102,64 @@ async def _send(tenant: str, text: str, task_id: str = "") -> dict:
     }
     if task_id:
         message["taskId"] = task_id
-    body = await _request("POST", "/a2a/message:send", json={"tenant": tenant, "message": message})
-    return body["task"]
+    return message
+
+
+def _texts(container: dict) -> list[str]:
+    return [part["text"] for part in container.get("parts", []) if part.get("text")]
+
+
+async def _stream_chat(text: str, task_id: str = "") -> dict:
+    """Send a chat message over SSE and collect the answer into one result."""
+    body = {"tenant": "chat", "message": _message(text, task_id)}
+    result = {"task_id": "", "state": "", "text": ""}
+    texts: list[str] = []
+
+    async def _read() -> None:
+        async with _client() as client:
+            async with client.stream("POST", "/a2a/message:stream", json=body) as response:
+                if response.status_code >= 400:
+                    detail = (await response.aread()).decode(errors="replace")
+                    raise RuntimeError(f"HTTP {response.status_code}: {detail[:500]}")
+                async for line in response.aiter_lines():
+                    if not line.startswith("data:"):
+                        continue
+                    event = json.loads(line[5:])
+                    if "error" in event:
+                        raise RuntimeError(str(event["error"])[:500])
+                    task = event.get("task")
+                    update = event.get("statusUpdate")
+                    artifact = event.get("artifactUpdate")
+                    if task:
+                        result["task_id"] = task["id"]
+                    for item in (task, update, artifact):
+                        if item and item.get("taskId"):
+                            result["task_id"] = item["taskId"]
+                    status = (task or update or {}).get("status")
+                    if status:
+                        result["state"] = status["state"].removeprefix("TASK_STATE_")
+                        texts.extend(_texts(status.get("message") or {}))
+                    if artifact:
+                        texts.extend(_texts(artifact.get("artifact") or {}))
+
+    try:
+        await _await_with_heartbeat(asyncio.wait_for(_read(), _TIMEOUT))
+        if result["state"] in ("", "SUBMITTED", "WORKING"):
+            raise RuntimeError("the stream ended before the answer was complete")
+    except Exception as exc:
+        # Keep what already arrived: asking again starts the work over and bills it again.
+        failed = _error(exc)
+        failed["task_id"] = result["task_id"]
+        if texts:
+            failed["partial_text"] = "\n".join(texts)
+        return failed
+    result["text"] = "\n".join(texts)
+    return result
+
+
+async def _send(tenant: str, text: str) -> dict:
+    body = {"tenant": tenant, "message": _message(text)}
+    return (await _request("POST", "/a2a/message:send", json=body))["task"]
 
 
 def _result(task: dict) -> dict:
@@ -134,7 +195,7 @@ async def ask_ops_agent(question: str, task_id: str = "") -> dict:
         task_id: task_id from a previous answer, to continue that conversation.
     """
     try:
-        return _result(await _send("chat", question, task_id))
+        return await _stream_chat(question, task_id)
     except Exception as exc:
         return _error(exc)
 
