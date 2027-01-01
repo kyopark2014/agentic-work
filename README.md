@@ -2312,7 +2312,7 @@ flowchart LR
 
 | tool | 용도 | A2A 요청 |
 |---|---|---|
-| `ask_ops_agent` | 상태·로그·비용·아키텍처 질문에 바로 답변. `task_id`로 대화를 이어감 | `POST /a2a/message:send` (`chat`) |
+| `ask_ops_agent` | 상태·로그·비용·아키텍처 질문에 바로 답변. `task_id`로 대화를 이어감. 최대 1200초 대기, 대기 중 60초마다 heartbeat | `POST /a2a/message:send` (`chat`) |
 | `start_ops_investigation` | 장애의 근본 원인 조사를 시작하고 `task_id` 반환 (5~8분) | `POST /a2a/message:send` (`investigation`) |
 | `get_ops_investigation` | 조사 상태와 결과 조회 | `GET /a2a/tasks/{task_id}` |
 

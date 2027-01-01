@@ -520,7 +520,7 @@ async def agent_langgraph(payload):
             return {"value": parsed}
 
         # call_model이 chain.astream을 쓰므로 LLM 토큰/청크가 그래프로 전달됨 (langgraph_agent.call_model)
-        # "custom" carries bash keepalive pings while a long shell command is quiet.
+        # "custom" carries keepalive pings while bash or Ops Agent A2A is quiet.
         async for stream in _astream_with_auto_approval(
             app, inputs, config, ["messages", "custom"]
         ):

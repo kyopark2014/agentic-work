@@ -83,3 +83,33 @@ def test_tools_are_attached_only_when_configured(monkeypatch):
     assert ops_agent_tool.get_ops_agent_tools() == []
     monkeypatch.setattr(ops_agent_tool.utils, "load_config", lambda: {"ops_agent_space_id": "s"})
     assert len(ops_agent_tool.get_ops_agent_tools()) == 3
+
+
+def test_chat_timeout_matches_web_sse_idle_window():
+    assert ops_agent_tool._TIMEOUT == 1200
+    assert ops_agent_tool._HEARTBEAT_SECONDS == 60
+
+
+def test_heartbeat_is_emitted_while_waiting(monkeypatch):
+    pings = []
+    monkeypatch.setattr(ops_agent_tool, "_HEARTBEAT_SECONDS", 0.05)
+    monkeypatch.setattr(
+        ops_agent_tool,
+        "_stream_writer",
+        lambda: (lambda payload: pings.append(payload)),
+    )
+
+    async def slow():
+        await asyncio.sleep(0.18)
+        return {"ok": True}
+
+    out = asyncio.run(ops_agent_tool._await_with_heartbeat(slow()))
+    assert out == {"ok": True}
+    assert pings
+    assert all(payload == {"ping": True} for payload in pings)
+
+
+def test_empty_timeout_error_includes_exception_type():
+    out = ops_agent_tool._error(TimeoutError())
+    assert out["state"] == "ERROR"
+    assert "TimeoutError" in out["text"]

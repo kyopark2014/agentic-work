@@ -7,6 +7,7 @@ The Space region comes from ``ops_agent_region`` / ``OPS_AGENT_REGION``
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 import re
@@ -20,7 +21,12 @@ from agentcore_sigv4_auth import AgentCoreSigV4Auth
 
 logger = logging.getLogger("ops_agent_tool")
 
-_TIMEOUT = 300
+# Chat message:send blocks until Ops Agent finishes. Deep lookups and
+# investigation-like chats often exceed a few minutes, so wait up to the
+# same 20-minute idle window used by the web SSE client.
+_TIMEOUT = 1200
+# Keep the app↔agent SSE / ALB idle timer alive while A2A is quiet.
+_HEARTBEAT_SECONDS = 60
 _TASK_ID = re.compile(r"[A-Za-z0-9_-]+")
 
 
@@ -32,18 +38,55 @@ def _settings() -> tuple[str, str]:
     return space_id, region
 
 
+def _stream_writer():
+    """LangGraph custom stream writer, or None outside a graph run."""
+    try:
+        from langgraph.config import get_stream_writer
+
+        return get_stream_writer()
+    except Exception:
+        return None
+
+
+async def _await_with_heartbeat(coro):
+    """Await ``coro``, emitting SSE pings while the A2A call is quiet."""
+    writer = _stream_writer()
+    task = asyncio.ensure_future(coro)
+    try:
+        while True:
+            done, _pending = await asyncio.wait({task}, timeout=_HEARTBEAT_SECONDS)
+            if done:
+                return task.result()
+            if writer is not None:
+                try:
+                    writer({"ping": True})
+                except Exception:
+                    logger.debug("ops agent keepalive write failed", exc_info=True)
+    except asyncio.CancelledError:
+        task.cancel()
+        try:
+            await task
+        except (asyncio.CancelledError, Exception):
+            pass
+        raise
+
+
 async def _request(method: str, path: str, **kwargs) -> dict:
     space_id, region = _settings()
-    async with httpx2.AsyncClient(
-        base_url=f"https://connect.aidevops.{region}.api.aws",
-        auth=AgentCoreSigV4Auth(region, service="aidevops"),
-        headers={"A2A-Version": "1.0", "X-Agent-Space-Id": space_id},
-        timeout=_TIMEOUT,
-    ) as client:
-        response = await client.request(method, path, **kwargs)
-    if response.status_code >= 400:
-        raise RuntimeError(f"HTTP {response.status_code}: {response.text[:500]}")
-    return response.json()
+
+    async def _do() -> dict:
+        async with httpx2.AsyncClient(
+            base_url=f"https://connect.aidevops.{region}.api.aws",
+            auth=AgentCoreSigV4Auth(region, service="aidevops"),
+            headers={"A2A-Version": "1.0", "X-Agent-Space-Id": space_id},
+            timeout=_TIMEOUT,
+        ) as client:
+            response = await client.request(method, path, **kwargs)
+        if response.status_code >= 400:
+            raise RuntimeError(f"HTTP {response.status_code}: {response.text[:500]}")
+        return response.json()
+
+    return await _await_with_heartbeat(_do())
 
 
 async def _send(tenant: str, text: str, task_id: str = "") -> dict:
@@ -72,17 +115,19 @@ def _result(task: dict) -> dict:
 
 
 def _error(exc: Exception) -> dict:
-    logger.warning("Ops Agent request failed: %s", exc)
-    return {"state": "ERROR", "text": f"Ops Agent request failed: {exc}"}
+    detail = str(exc).strip() or type(exc).__name__
+    logger.warning("Ops Agent request failed: %s", detail)
+    return {"state": "ERROR", "text": f"Ops Agent request failed: {detail}"}
 
 
 @tool
 async def ask_ops_agent(question: str, task_id: str = "") -> dict:
     """Ask AWS Ops Agent about this AWS account: resource health, logs, cost, architecture, topology.
 
-    Use for read-only operational questions; the answer usually takes under a few minutes.
-    For root cause analysis of an incident use start_ops_investigation instead.
-    The returned text may include the agent's intermediate step notes before the answer.
+    Use for read-only operational questions. The answer can take several minutes, and this
+    tool waits up to 20 minutes. For root cause analysis of an incident use
+    start_ops_investigation instead. The returned text may include the agent's intermediate
+    step notes before the answer.
 
     Args:
         question: A self-contained question naming the resource, region and time range.
