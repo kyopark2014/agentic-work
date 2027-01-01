@@ -11,6 +11,7 @@ graph/corpus/
 graph/out/
 config.json
 *config.json
-
+.claude/
+.pytest_cache/
 # TypeScript incremental build cache
 *.tsbuildinfo
