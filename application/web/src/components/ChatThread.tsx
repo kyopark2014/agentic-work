@@ -110,8 +110,10 @@ export function ChatThread({
           )}
           {!loading && messages.length === 0 && !streaming && (
             <div className="empty-state">
-              <p>Amazon Bedrock AgentCore 기반 에이전트입니다.</p>
-              <p>Settings에서 Skill과 MCP를, 입력창에서 모델을 고르고 대화를 시작하세요.</p>
+              <p className="empty-state-title">Amazon Bedrock AgentCore 기반 에이전트입니다.</p>
+              <p className="empty-state-sub">
+                Settings에서 Skill과 MCP를, 입력창에서 모델을 고르고 대화를 시작하세요.
+              </p>
             </div>
           )}
           {!loading &&
@@ -119,9 +121,6 @@ export function ChatThread({
               <MessageFromRecord
                 key={m.id}
                 message={m}
-                compactTaskId={
-                  taskId && !streaming && i === messages.length - 1 ? taskId : undefined
-                }
                 onElicitationAnswer={
                   !streaming && i === messages.length - 1 ? onElicitationAnswer : undefined
                 }

@@ -19,7 +19,6 @@ import type {
 import { ElicitationCard } from "./ElicitationCard";
 import { MermaidBlock } from "./MermaidBlock";
 import { ToolTimeline } from "./ToolTimeline";
-import { ContextBar, fmt } from "./AgentActivityStrip";
 
 interface Props {
   role: "user" | "assistant";
@@ -28,8 +27,10 @@ interface Props {
   toolEvents?: ToolEvent[];
   /** True while this message is still streaming (pending tool calls show a spinner). */
   live?: boolean;
-  /** Set on the latest assistant message only: shows the Compact button. */
-  compactTaskId?: string;
+  /** ISO timestamp shown on hover with the copy action. */
+  createdAt?: string;
+  /** True while a recovered record is still being generated. */
+  inProgress?: boolean;
   /** Answers an approval card; only the latest message gets one. */
   onElicitationAnswer?: (action: ElicitationAction) => void;
 }
@@ -414,8 +415,12 @@ function MarkdownText({ content }: { content: string }) {
 
 async function copyTextToClipboard(text: string): Promise<void> {
   if (navigator.clipboard?.writeText) {
-    await navigator.clipboard.writeText(text);
-    return;
+    try {
+      await navigator.clipboard.writeText(text);
+      return;
+    } catch {
+      // Fall through when the Clipboard API is blocked or the document is unfocused.
+    }
   }
 
   // Fallback for older browsers / non-secure contexts
@@ -426,8 +431,11 @@ async function copyTextToClipboard(text: string): Promise<void> {
   textarea.style.left = "-9999px";
   document.body.appendChild(textarea);
   textarea.select();
-  document.execCommand("copy");
+  const copied = document.execCommand("copy");
   document.body.removeChild(textarea);
+  if (!copied) {
+    throw new Error("Copy failed");
+  }
 }
 
 const SVG_COPY_STYLE_PROPS = [
@@ -545,6 +553,117 @@ const COPY_ICON = (
     />
   </svg>
 );
+
+function isSameLocalDay(a: Date, b: Date): boolean {
+  return (
+    a.getFullYear() === b.getFullYear() &&
+    a.getMonth() === b.getMonth() &&
+    a.getDate() === b.getDate()
+  );
+}
+
+function formatMessageTime(value: string | undefined): { label: string; dateTime: string } | null {
+  if (!value) return null;
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return null;
+  const now = new Date();
+  const time = date.toLocaleTimeString("ko-KR", {
+    hour: "numeric",
+    minute: "2-digit",
+    hour12: true,
+  });
+  if (isSameLocalDay(date, now)) {
+    return { dateTime: date.toISOString(), label: time };
+  }
+  const sameYear = date.getFullYear() === now.getFullYear();
+  const day = date.toLocaleDateString("ko-KR", {
+    month: "long",
+    day: "numeric",
+    ...(sameYear ? {} : { year: "numeric" }),
+  });
+  return { dateTime: date.toISOString(), label: `${day} ${time}` };
+}
+
+/** Collect the visible assistant text, matching what the timeline actually renders. */
+function collectAssistantCopyText(content: string, toolEvents: ToolEvent[]): string {
+  const visibleEvents = filterSupersededTextEvents(toolEvents, content);
+  const parts: string[] = [];
+  for (const event of visibleEvents) {
+    if (event.type === "text" && (event.data ?? "").trim()) {
+      parts.push((event.data ?? "").trim());
+    }
+  }
+  const normalizedContent = normalizeText(content);
+  const covered = visibleEvents.some(
+    (event) => event.type === "text" && normalizeText(event.data ?? "") === normalizedContent,
+  );
+  if (normalizedContent && !covered) {
+    parts.push(content.trim());
+  }
+  if (parts.length === 0) return content.trim();
+  return parts.join("\n\n");
+}
+
+function MessageActions({
+  copyText,
+  createdAt,
+}: {
+  copyText: string;
+  createdAt?: string;
+}) {
+  const [copied, setCopied] = useState(false);
+  const copiedTimerRef = useRef<number | null>(null);
+  const time = formatMessageTime(createdAt);
+
+  useEffect(() => {
+    return () => {
+      if (copiedTimerRef.current != null) {
+        window.clearTimeout(copiedTimerRef.current);
+      }
+    };
+  }, []);
+
+  async function handleCopy() {
+    if (!copyText) return;
+    try {
+      await copyTextToClipboard(copyText);
+      setCopied(true);
+      if (copiedTimerRef.current != null) {
+        window.clearTimeout(copiedTimerRef.current);
+      }
+      copiedTimerRef.current = window.setTimeout(() => {
+        setCopied(false);
+        copiedTimerRef.current = null;
+      }, 1500);
+    } catch (err) {
+      console.error("Copy failed", err);
+    }
+  }
+
+  if (!copyText && !time) return null;
+
+  return (
+    <div className={`message-actions${copied ? " is-copied" : ""}`}>
+      {copyText ? (
+        <button
+          type="button"
+          className="message-copy-btn"
+          onClick={() => void handleCopy()}
+          aria-label={copied ? "복사됨" : "복사"}
+          title={copied ? "복사됨" : "복사"}
+        >
+          {COPY_ICON}
+          <span>{copied ? "복사됨" : "복사"}</span>
+        </button>
+      ) : null}
+      {time ? (
+        <time className="message-time" dateTime={time.dateTime}>
+          {time.label}
+        </time>
+      ) : null}
+    </div>
+  );
+}
 
 function getSelectedTextInElement(element: HTMLElement): string {
   const selection = window.getSelection();
@@ -749,19 +868,16 @@ function extractElicitation(events: ToolEvent[]): {
 }
 
 export function MessageBubble(props: Props) {
-  const { rest: withoutCtx, context: persisted } = extractContext(props.toolEvents ?? []);
+  const { rest: withoutCtx } = extractContext(props.toolEvents ?? []);
   const { rest, request: elicitation } = extractElicitation(withoutCtx);
-  // Breakdown recomputed by Compact; shown in both the summary line and the bar.
-  const [compacted, setCompacted] = useState<ContextBreakdown | null>(null);
-  const context = compacted ?? persisted;
   const bubbleBody = <MessageBubbleBody {...props} toolEvents={rest} />;
-  const bubble = elicitation ? (
+  return elicitation ? (
     <>
       {bubbleBody}
       <div className="message-row assistant">
         <ElicitationCard
           request={elicitation}
-          actionable={!!props.onElicitationAnswer && (props.live || !!props.compactTaskId)}
+          actionable={!!props.onElicitationAnswer}
           onAnswer={props.onElicitationAnswer}
         />
       </div>
@@ -769,30 +885,17 @@ export function MessageBubble(props: Props) {
   ) : (
     bubbleBody
   );
-  if (!context || props.role !== "assistant" || props.live) return bubble;
-  return (
-    <>
-      {bubble}
-      <div className="message-context-row">
-        <details className="message-context">
-          <summary>
-            컨텍스트 구성 = {context.total.toLocaleString()} tokens
-            {context.context_window
-              ? ` (${((context.total / context.context_window) * 100).toFixed(1)}% of ${fmt(context.context_window)})`
-              : ""}
-          </summary>
-          <ContextBar
-            context={context}
-            compactTaskId={props.compactTaskId}
-            onContextChange={setCompacted}
-          />
-        </details>
-      </div>
-    </>
-  );
 }
 
-function MessageBubbleBody({ role, content, images = [], toolEvents = [], live = false }: Props) {
+function MessageBubbleBody({
+  role,
+  content,
+  images = [],
+  toolEvents = [],
+  live = false,
+  createdAt,
+  inProgress = false,
+}: Props) {
   const visibleEvents = filterSupersededTextEvents(toolEvents, content);
   const hasTimelineText = visibleEvents.some((event) => event.type === "text");
   const normalizedContent = normalizeText(content);
@@ -800,6 +903,13 @@ function MessageBubbleBody({ role, content, images = [], toolEvents = [], live =
     (event) => event.type === "text" && normalizeText(event.data ?? "") === normalizedContent,
   );
   const showTrailingContent = normalizedContent.length > 0 && !contentCoveredByTimeline;
+  const assistantActions =
+    role === "assistant" && !live && !inProgress ? (
+      <MessageActions
+        copyText={collectAssistantCopyText(content, toolEvents)}
+        createdAt={createdAt}
+      />
+    ) : null;
 
   if (hasTimelineText) {
     return (
@@ -814,6 +924,7 @@ function MessageBubbleBody({ role, content, images = [], toolEvents = [], live =
             <div className="message-bubble">{content}</div>
           ))}
         {images.length > 0 && <AttachmentMedia refs={images} />}
+        {assistantActions}
       </div>
     );
   }
@@ -833,27 +944,27 @@ function MessageBubbleBody({ role, content, images = [], toolEvents = [], live =
           <div className="message-bubble">{content}</div>
         ))}
       {role !== "user" && images.length > 0 && <AttachmentMedia refs={images} />}
+      {assistantActions}
     </div>
   );
 }
 
 export function MessageFromRecord({
   message,
-  compactTaskId,
   onElicitationAnswer,
 }: {
   message: Message;
-  compactTaskId?: string;
   onElicitationAnswer?: (action: ElicitationAction) => void;
 }) {
   return (
     <MessageBubble
-      compactTaskId={compactTaskId}
       onElicitationAnswer={onElicitationAnswer}
       role={message.role}
       content={message.content}
       images={message.images}
       toolEvents={message.tool_events}
+      createdAt={message.created_at}
+      inProgress={message.status === "streaming"}
     />
   );
 }

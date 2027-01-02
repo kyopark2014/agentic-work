@@ -12,6 +12,8 @@ interface Props {
   footer?: ReactNode;
   /** "above" opens over the anchor, right-aligned (composer controls). */
   side?: "beside" | "above";
+  /** "menu" is a compact macOS-style list for the composer model picker. */
+  variant?: "default" | "menu";
 }
 
 const MENU_GAP = 8;
@@ -69,8 +71,11 @@ export function ConfigDrawer({
   onClose,
   footer,
   side = "beside",
+  variant = "default",
 }: Props) {
+  const isMenu = variant === "menu";
   const menuRef = useRef<HTMLDivElement>(null);
+  const didScrollSelectedRef = useRef(false);
   const [position, setPosition] = useState<{
     left: number;
     top: number;
@@ -102,17 +107,24 @@ export function ConfigDrawer({
     );
 
     if (side === "above") {
-      const width = Math.min(MENU_MIN_WIDTH, window.innerWidth - VIEWPORT_PAD * 2);
-      const left = Math.max(
-        VIEWPORT_PAD,
-        Math.min(rect.right - width, window.innerWidth - width - VIEWPORT_PAD),
-      );
-      const maxHeight = Math.max(120, Math.min(preferred, rect.top - MENU_GAP - VIEWPORT_PAD));
+      const measuredWidth = menuRef.current?.offsetWidth ?? 0;
+      const width = isMenu
+        ? Math.min(
+            Math.max(measuredWidth || 196, 168),
+            window.innerWidth - VIEWPORT_PAD * 2,
+          )
+        : Math.min(MENU_MIN_WIDTH, window.innerWidth - VIEWPORT_PAD * 2);
+      const anchorTop = rect.top;
+      const menuGap = isMenu ? 6 : MENU_GAP;
+      const left = Math.max(VIEWPORT_PAD, Math.min(rect.right - width, window.innerWidth - width - VIEWPORT_PAD));
+      const rowHeight = isMenu ? 26 : MENU_ITEM_HEIGHT;
+      const chrome = isMenu ? 12 : estimateMenuHeight(0, Boolean(footer)) - MENU_ITEM_HEIGHT;
+      const maxHeight = Math.max(120, Math.min(preferred, anchorTop - menuGap - VIEWPORT_PAD));
       const height = Math.min(
-        menuRef.current?.offsetHeight || estimateMenuHeight(options.length, Boolean(footer)),
+        menuRef.current?.offsetHeight || chrome + options.length * rowHeight,
         maxHeight,
       );
-      const top = Math.max(VIEWPORT_PAD, rect.top - MENU_GAP - height);
+      const top = Math.max(VIEWPORT_PAD, anchorTop - menuGap - height);
       const next = { left, top, width, maxHeight, placement: "above" as const };
       setPosition((prev) => (samePosition(prev, next) ? prev : next));
       return;
@@ -163,7 +175,12 @@ export function ConfigDrawer({
 
   useLayoutEffect(() => {
     updatePosition();
-  }, [anchorEl, options.length, footer, position]);
+    if (!isMenu || didScrollSelectedRef.current) return;
+    const selectedEl = menuRef.current?.querySelector<HTMLElement>("[aria-checked='true']");
+    if (!selectedEl) return;
+    selectedEl.scrollIntoView({ block: "nearest" });
+    didScrollSelectedRef.current = true;
+  }, [anchorEl, options.length, footer, position, isMenu]);
 
   useEffect(() => {
     if (!anchorEl) return;
@@ -198,27 +215,30 @@ export function ConfigDrawer({
   return createPortal(
     <div
       ref={menuRef}
-      className={`config-popover is-side is-${position.placement}`}
-      role="dialog"
+      className={`config-popover is-side is-${position.placement}${isMenu ? " is-menu" : ""}`}
+      role={isMenu ? "menu" : "dialog"}
       aria-label={title}
       style={{
         left: position.left,
         top: position.top,
-        width: position.width,
+        width: isMenu ? "max-content" : position.width,
+        maxWidth: isMenu ? "min(320px, calc(100vw - 16px))" : undefined,
         maxHeight: position.maxHeight,
       }}
     >
-      <div className="config-popover-header">
-        <span className="config-popover-title">{title}</span>
-        <button
-          type="button"
-          className="config-popover-close"
-          aria-label="닫기"
-          onClick={onClose}
-        >
-          ×
-        </button>
-      </div>
+      {isMenu ? null : (
+        <div className="config-popover-header">
+          <span className="config-popover-title">{title}</span>
+          <button
+            type="button"
+            className="config-popover-close"
+            aria-label="닫기"
+            onClick={onClose}
+          >
+            ×
+          </button>
+        </div>
+      )}
       <div className="config-popover-list">
         {options.length === 0 ? (
           <div className="config-popover-empty">선택할 항목이 없습니다.</div>
@@ -235,8 +255,15 @@ export function ConfigDrawer({
                   aria-checked={isSelected}
                   onClick={() => toggle(option)}
                 >
+                  {isMenu ? (
+                    <span className="config-popover-check" aria-hidden="true">
+                      {isSelected ? "✓" : ""}
+                    </span>
+                  ) : null}
                   <span>{option}</span>
-                  {isSelected && <span className="config-popover-check" aria-hidden="true">✓</span>}
+                  {!isMenu && isSelected ? (
+                    <span className="config-popover-check" aria-hidden="true">✓</span>
+                  ) : null}
                 </button>
               );
             }
