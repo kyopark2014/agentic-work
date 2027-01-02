@@ -28,6 +28,8 @@ interface Props {
   taskTitle: string;
   onMenuClick?: () => void;
   sidebarHidden?: boolean;
+  /** Show the context breakdown under each reply. */
+  showContextUsage?: boolean;
   footer?: ReactNode;
   onElicitationAnswer?: (action: ElicitationAction) => void;
 }
@@ -41,6 +43,7 @@ export function ChatThread({
   taskTitle,
   onMenuClick,
   sidebarHidden = false,
+  showContextUsage = false,
   footer,
   onElicitationAnswer,
 }: Props) {
@@ -121,6 +124,10 @@ export function ChatThread({
               <MessageFromRecord
                 key={m.id}
                 message={m}
+                showContext={showContextUsage}
+                compactTaskId={
+                  taskId && !streaming && i === messages.length - 1 ? taskId : undefined
+                }
                 onElicitationAnswer={
                   !streaming && i === messages.length - 1 ? onElicitationAnswer : undefined
                 }

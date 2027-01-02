@@ -46,3 +46,22 @@ export function setSidebarCollapsed(collapsed: boolean): void {
   }
 }
 
+
+const CONTEXT_USAGE_KEY = "agentic-work:context-usage";
+
+/** Per-reply context breakdown in the chat thread. Off unless the user turns it on. */
+export function getShowContextUsage(): boolean {
+  try {
+    return localStorage.getItem(CONTEXT_USAGE_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+export function setShowContextUsage(show: boolean): void {
+  try {
+    localStorage.setItem(CONTEXT_USAGE_KEY, show ? "1" : "0");
+  } catch {
+    /* ignore */
+  }
+}

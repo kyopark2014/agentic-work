@@ -36,6 +36,8 @@ import {
   getSidebarWidth,
   setSidebarCollapsed as persistSidebarCollapsed,
   setSidebarWidth as persistSidebarWidth,
+  getShowContextUsage,
+  setShowContextUsage,
 } from "./sidebarSettings";
 import { dismissMcpAppFullscreen } from "./mcpAppDisplay";
 
@@ -73,6 +75,7 @@ const RUN_RECOVERY_MAX_ATTEMPTS = 1200;
 export default function App() {
   const [userId, setUserId] = useState<string | null>(null);
   const [knowledgeGraphEnabled, setKnowledgeGraphEnabled] = useState(true);
+  const [showContextUsage, setShowContextUsageState] = useState(getShowContextUsage);
   const [authReady, setAuthReady] = useState(false);
   const [bootError, setBootError] = useState<string | null>(null);
   const [config, setConfig] = useState<AppConfig | null>(null);
@@ -1026,6 +1029,11 @@ export default function App() {
         onPatchTask={handlePatchTask}
         onDeleteTask={handleDeleteTask}
         onLogout={handleLogout}
+        showContextUsage={showContextUsage}
+        onToggleContextUsage={(show) => {
+          setShowContextUsage(show);
+          setShowContextUsageState(show);
+        }}
         knowledgeGraphEnabled={knowledgeGraphEnabled}
         onPatchKnowledgeGraphEnabled={async (enabled) => {
           setKnowledgeGraphEnabled(enabled);
@@ -1072,6 +1080,7 @@ export default function App() {
             messages={messages}
             loading={messagesLoading}
             streaming={showWaiting}
+            showContextUsage={showContextUsage}
             streamText={activeStream.streamText}
             streamEvents={activeStream.streamEvents}
             taskTitle={activeTask?.title ?? "New task"}

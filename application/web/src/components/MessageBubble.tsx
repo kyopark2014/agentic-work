@@ -17,6 +17,7 @@ import type {
   ToolEvent,
 } from "../types";
 import { ElicitationCard } from "./ElicitationCard";
+import { ContextBar, fmt } from "./AgentActivityStrip";
 import { MermaidBlock } from "./MermaidBlock";
 import { ToolTimeline } from "./ToolTimeline";
 
@@ -31,6 +32,10 @@ interface Props {
   createdAt?: string;
   /** True while a recovered record is still being generated. */
   inProgress?: boolean;
+  /** Show this reply's context breakdown. */
+  showContext?: boolean;
+  /** Set on the latest reply only: shows the Compact button. */
+  compactTaskId?: string;
   /** Answers an approval card; only the latest message gets one. */
   onElicitationAnswer?: (action: ElicitationAction) => void;
 }
@@ -867,11 +872,40 @@ function extractElicitation(events: ToolEvent[]): {
   return { rest: events.filter((e) => e.type !== "elicitation"), request };
 }
 
+function MessageContext({
+  context: persisted,
+  compactTaskId,
+}: {
+  context: ContextBreakdown;
+  compactTaskId?: string;
+}) {
+  // Breakdown recomputed by Compact; shown in both the summary line and the bar.
+  const [compacted, setCompacted] = useState<ContextBreakdown | null>(null);
+  const context = compacted ?? persisted;
+  return (
+    <div className="message-context-row">
+      <details className="message-context">
+        <summary>
+          컨텍스트 구성 = {context.total.toLocaleString()} tokens
+          {context.context_window
+            ? ` (${((context.total / context.context_window) * 100).toFixed(1)}% of ${fmt(context.context_window)})`
+            : ""}
+        </summary>
+        <ContextBar
+          context={context}
+          compactTaskId={compactTaskId}
+          onContextChange={setCompacted}
+        />
+      </details>
+    </div>
+  );
+}
+
 export function MessageBubble(props: Props) {
-  const { rest: withoutCtx } = extractContext(props.toolEvents ?? []);
+  const { rest: withoutCtx, context } = extractContext(props.toolEvents ?? []);
   const { rest, request: elicitation } = extractElicitation(withoutCtx);
   const bubbleBody = <MessageBubbleBody {...props} toolEvents={rest} />;
-  return elicitation ? (
+  const bubble = elicitation ? (
     <>
       {bubbleBody}
       <div className="message-row assistant">
@@ -884,6 +918,13 @@ export function MessageBubble(props: Props) {
     </>
   ) : (
     bubbleBody
+  );
+  if (!props.showContext || !context || props.role !== "assistant" || props.live) return bubble;
+  return (
+    <>
+      {bubble}
+      <MessageContext context={context} compactTaskId={props.compactTaskId} />
+    </>
   );
 }
 
@@ -952,12 +993,18 @@ function MessageBubbleBody({
 export function MessageFromRecord({
   message,
   onElicitationAnswer,
+  showContext,
+  compactTaskId,
 }: {
   message: Message;
+  showContext?: boolean;
+  compactTaskId?: string;
   onElicitationAnswer?: (action: ElicitationAction) => void;
 }) {
   return (
     <MessageBubble
+      showContext={showContext}
+      compactTaskId={compactTaskId}
       onElicitationAnswer={onElicitationAnswer}
       role={message.role}
       content={message.content}
