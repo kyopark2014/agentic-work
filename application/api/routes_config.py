@@ -16,7 +16,7 @@ try:
         local_auth_bypass_enabled,
         require_user_id,
     )
-    from application.api.routes_admin import is_admin_user, require_admin
+    from application.api.routes_admin import is_admin_request, require_admin
     from application.llm_gateway_models import ui_models_for_gateway_ids
 except ImportError:
     import cognito_auth  # type: ignore
@@ -26,7 +26,7 @@ except ImportError:
         local_auth_bypass_enabled,
         require_user_id,
     )
-    from routes_admin import is_admin_user, require_admin  # type: ignore
+    from routes_admin import is_admin_request, require_admin  # type: ignore
     from llm_gateway_models import ui_models_for_gateway_ids  # type: ignore
 
 
@@ -347,8 +347,7 @@ def get_config(request: Request):
 
     return {
         **public,
-        "is_admin": is_admin_user(session_user)
-        or local_auth_bypass_enabled(request),
+        "is_admin": is_admin_request(request, session_user),
 
         "skills": skill_options,
         "mcp_servers": mcp_options,

@@ -10,7 +10,7 @@ allowlist.json
 graph/corpus/
 graph/out/
 config.json
-*config.json
+aws_context_config.json
 .claude/
 .pytest_cache/
 # TypeScript incremental build cache
