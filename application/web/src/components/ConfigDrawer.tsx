@@ -10,6 +10,8 @@ interface Props {
   onChange: (next: string[]) => void;
   onClose: () => void;
   footer?: ReactNode;
+  /** "above" opens over the anchor, right-aligned (composer controls). */
+  side?: "beside" | "above";
 }
 
 const MENU_GAP = 8;
@@ -21,7 +23,7 @@ const MENU_ITEM_HEIGHT = 36;
 const MENU_CHROME_HEIGHT = 56;
 const MENU_FOOTER_HEIGHT = 88;
 
-type Placement = "right" | "left";
+type Placement = "right" | "left" | "above";
 
 function estimateMenuHeight(optionCount: number, hasFooter: boolean): number {
   return (
@@ -66,6 +68,7 @@ export function ConfigDrawer({
   onChange,
   onClose,
   footer,
+  side = "beside",
 }: Props) {
   const menuRef = useRef<HTMLDivElement>(null);
   const [position, setPosition] = useState<{
@@ -97,6 +100,23 @@ export function ConfigDrawer({
       MENU_PREFERRED_HEIGHT,
       Math.floor(window.innerHeight - VIEWPORT_PAD * 2),
     );
+
+    if (side === "above") {
+      const width = Math.min(MENU_MIN_WIDTH, window.innerWidth - VIEWPORT_PAD * 2);
+      const left = Math.max(
+        VIEWPORT_PAD,
+        Math.min(rect.right - width, window.innerWidth - width - VIEWPORT_PAD),
+      );
+      const maxHeight = Math.max(120, Math.min(preferred, rect.top - MENU_GAP - VIEWPORT_PAD));
+      const height = Math.min(
+        menuRef.current?.offsetHeight || estimateMenuHeight(options.length, Boolean(footer)),
+        maxHeight,
+      );
+      const top = Math.max(VIEWPORT_PAD, rect.top - MENU_GAP - height);
+      const next = { left, top, width, maxHeight, placement: "above" as const };
+      setPosition((prev) => (samePosition(prev, next) ? prev : next));
+      return;
+    }
 
     const spaceRight = Math.max(0, window.innerWidth - rect.right - MENU_GAP - VIEWPORT_PAD);
     const spaceLeft = Math.max(0, rect.left - MENU_GAP - VIEWPORT_PAD);

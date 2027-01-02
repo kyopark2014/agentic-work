@@ -1080,6 +1080,18 @@ export default function App() {
                 onStop={handleStop}
                 onSend={handleSend}
                 taskId={activeTaskId}
+                modelName={activeTask?.model_name ?? config?.default_model ?? ""}
+                modelOptions={
+                  activeTask?.llm_gateway_enabled && config?.gateway_models?.length
+                    ? config.gateway_models
+                    : (config?.models ?? [])
+                }
+                modelTitle={activeTask?.llm_gateway_enabled ? "Model (LLM Gateway)" : "Model"}
+                onModelChange={
+                  activeTask
+                    ? (model_name) => void handlePatchTask(activeTask.id, { model_name })
+                    : undefined
+                }
               />
             }
           />
